@@ -45,8 +45,8 @@ test('both ways of drawing the disc close the gap, and the stars settle into dot
 
 // The arms. Brandon, 2026-11-29, after three rounds of arm-by-arm fits and added pieces: "u need
 // to like rework it from scratch it should look basically symmetrical its been a mess every
-// time". The model is now one logarithmic spiral turned a quarter turn four times, with the
-// Sun's arm as a single smooth branch between its two neighbors.
+// time". The model is now one logarithmic spiral turned a quarter turn four times. The Sun's own
+// small arm is not drawn: "If the sun doesnt need to be in an arm, dont put it in an arm".
 const rad = Math.PI / 180, kpc = m.kpc;
 // A place in the model as [kpc from the centre, degrees round from the Sun's line].
 const polar = (at) => [Math.hypot(m.sunToCentre - at[0], at[1]) / kpc, Math.atan2(at[1], m.sunToCentre - at[0]) / rad];
@@ -58,7 +58,8 @@ const nearest = (point, name) => Math.min(...line(name).map((at) => off(point, a
 const turned = (at, degrees) => { const [R, a] = polar(at), b = (a + degrees) * rad; return [m.sunToCentre - R * kpc * Math.cos(b), R * kpc * Math.sin(b)]; };
 
 test('the four arms are one spiral, a quarter turn apart', () => {
-  assert.deepEqual([...new Set(m.lanes.map((lane) => lane.of))], [...main, 'Local arm']);
+  assert.deepEqual([...new Set(m.lanes.map((lane) => lane.of))], main);
+  assert.deepEqual(m.labels.map((label) => label.name), main);
   for (let i = 0; i < 4; i++) {
     const next = main[(i + 1) % 4];
     let checked = 0;
@@ -84,8 +85,7 @@ test('the four arms are one spiral, a quarter turn apart', () => {
 });
 
 test('the dots are as symmetrical as the lines', () => {
-  // Arm dots counted in four quarters of the disc: no quarter is far from the mean. The Local
-  // arm's quarter has its dots besides.
+  // Arm dots counted in four quarters of the disc: no quarter is far from the mean.
   const quarters = [0, 0, 0, 0];
   for (let i = 0; i < m.count; i++) {
     if (m.kind[i] > 1) continue;
@@ -93,7 +93,7 @@ test('the dots are as symmetrical as the lines', () => {
     if (R > 4 && R < 14) quarters[Math.floor(((a + 360) % 360) / 90)]++;
   }
   const mean = quarters.reduce((sum, n) => sum + n, 0) / 4;
-  for (const n of quarters) assert.ok(Math.abs(n - mean) < .2 * mean, quarters.join(' '));
+  for (const n of quarters) assert.ok(Math.abs(n - mean) < .06 * mean, quarters.join(' '));
 });
 
 test('the arms pass the Sun where they have been measured', () => {
@@ -104,53 +104,37 @@ test('the arms pass the Sun where they have been measured', () => {
   assert.ok(onSunsLine('Perseus arm').some((R) => Math.abs(R - 10.07) < .05), String(onSunsLine('Perseus arm')));
 });
 
-test('the Local arm is one branch from the Sagittarius arm, past the Sun, into the Perseus arm', () => {
-  const local = m.lanes.filter((lane) => lane.of === 'Local arm');
-  assert.equal(local.length, 1);
-  const at = local[0].at;
-  assert.equal(local[0].round, true);
-  // Its light begins inside the Sagittarius arm's and ends inside the Perseus arm's.
-  assert.ok(nearest(at[0], 'Sagittarius arm') < .7, `${nearest(at[0], 'Sagittarius arm')} kpc from the Sagittarius arm`);
-  assert.ok(nearest(at[at.length - 1], 'Perseus arm') < .9, `${nearest(at[at.length - 1], 'Perseus arm')} kpc from the Perseus arm`);
-  // Its centre line starts on the Sagittarius arm's and ends on the Perseus arm's.
-  assert.ok(nearest(m.local[0], 'Sagittarius arm') < .1 && nearest(m.local[m.local.length - 1], 'Perseus arm') < .1);
-  // In between it never doubles back: always outward, always the same way round.
-  const points = at.map(polar);
-  for (let i = 1; i < points.length; i++) {
-    assert.ok(points[i][0] > points[i - 1][0], `not outward at point ${i}`);
-    assert.ok(points[i][1] < points[i - 1][1], `not onward at point ${i}`);
-  }
-  // No kinks: the direction never turns by more than 2° from one half-degree step to the next.
-  for (let i = 2; i < at.length; i++) {
-    const heading = (a, b) => Math.atan2(b[1] - a[1], b[0] - a[0]) / rad;
-    let bend = heading(at[i - 1], at[i]) - heading(at[i - 2], at[i - 1]);
-    bend -= 360 * Math.round(bend / 360);
-    assert.ok(Math.abs(bend) < 2, `a bend of ${bend.toFixed(1)}° at point ${i}`);
-  }
-  // The Sun is toward its inner edge: a third to half a kiloparsec inside its centre line.
-  const sun = Math.min(...at.map((point) => off(point, [0, 0])));
-  assert.ok(sun > .3 && sun < .5, `${sun} kpc`);
-  // It goes through the places where it has been measured (see galaxy.js for the sources).
-  const place = (R, a) => [m.sunToCentre - R * kpc * Math.cos(a * rad), R * kpc * Math.sin(a * rad)];
-  for (const [R, a, within] of [[7.03, 24, .2], [6.62, 32, .2], [10, -20, .3], [11.33, -35, .4]]) {
-    const miss = Math.min(...m.local.map((point) => off(point, place(R, a))));
-    assert.ok(miss < within, `${miss.toFixed(2)} kpc from the measured place at ${a}°`);
-  }
-  // Lighter than the main arms, not faint.
-  assert.equal(local[0].strength, .75);
-  // Dots all along it.
-  const dotsBy = (point) => { let n = 0; for (let i = 0; i < m.count; i++) if (m.kind[i] < 2 && Math.hypot(m.X[i] - point[0], m.Y[i] - point[1]) < .35 * kpc) n++; return n; };
-  for (let i = 0; i < at.length; i += 6) assert.ok(dotsBy(at[i]) >= 8, `${dotsBy(at[i])} dots by point ${i} of the Local arm`);
+test('nothing branches: the Sun sits between two arms and has no arm of its own', () => {
+  // Brandon, 2026-11-29: "do you not see how every other arm has no branches, yet the arm the
+  // solar system is on inexplicably branches off another arm for no reason?" and "If the sun
+  // doesnt need to be in an arm, dont put it in an arm". The Local arm is real but small; it
+  // is not drawn. No loose piece, spur, bridge or fifth arm.
+  assert.equal(m.lanes.some((lane) => lane.round), false);
+  assert.equal(m.local, undefined);
+  assert.equal(m.spur, undefined);
+  // The Sun is in the gap: over a kiloparsec from the nearest arm's centre line, with the
+  // Sagittarius arm inside it and the Perseus arm outside.
+  const sun = [0, 0];
+  assert.ok(nearest(sun, 'Sagittarius arm') > 1.1 && nearest(sun, 'Sagittarius arm') < 1.4, `${nearest(sun, 'Sagittarius arm')} kpc`);
+  assert.ok(nearest(sun, 'Perseus arm') > 1.7 && nearest(sun, 'Perseus arm') < 2, `${nearest(sun, 'Perseus arm')} kpc`);
+  // Every arm dot belongs to one of the four spirals: the dots between the arms are only the
+  // wide scatter each arm has, the same in the Sun's gap as in the gap a half turn away.
+  const between = (centre) => { let n = 0; for (let i = 0; i < m.count; i++) if (m.kind[i] < 2 && Math.hypot(m.X[i] - centre[0], m.Y[i] - centre[1]) < .6 * kpc) n++; return n; };
+  const here = between(sun), opposite = between(turned(sun, 180)), quarter = between(turned(sun, 90));
+  assert.ok(here < 1.6 * Math.max(opposite, quarter) + 6, `${here} arm dots by the Sun, ${quarter} and ${opposite} in the same gap elsewhere`);
+  // And the middle of the gap is much emptier than an arm.
+  const onArm = between(line('Perseus arm').find((at) => Math.abs(polar(at)[1]) < .3 && Math.abs(polar(at)[0] - 10.07) < .1));
+  assert.ok(here < .45 * onArm, `${here} by the Sun, ${onArm} on the Perseus arm`);
 });
 
 test('no arm ends in the open disc', () => {
   // Brandon, 2026-11-29: "now it just ends in the middle of the galaxy". Every arm's light must
   // end by the bar, at the disc's edge, or inside another arm's light.
-  for (const name of [...main, 'Local arm']) {
+  for (const name of main) {
     const at = line(name);
     for (const end of [at[0], at[at.length - 1]]) {
       const R = polar(end)[0];
-      const other = Math.min(...[...main, 'Local arm'].filter((arm) => arm !== name).map((arm) => nearest(end, arm)));
+      const other = Math.min(...main.filter((arm) => arm !== name).map((arm) => nearest(end, arm)));
       assert.ok(R < 4 || R > 14 || other < .9, `${name} ends ${R.toFixed(1)} kpc from the centre, ${other.toFixed(2)} kpc from any other arm`);
     }
   }
@@ -163,8 +147,8 @@ test('the notes say the arms are drawn as a model', async () => {
   const galaxy = NOTES['milky way'].body.join(' ');
   assert.match(galaxy, /one regular spiral/);
   assert.match(galaxy, /real arms are less even/);
-  const local = NOTES['local arm'].body.join(' ');
-  assert.doesNotMatch(local, /short spiral arm|larger Perseus/);
-  assert.match(local, /leaves the Sagittarius arm, passes the Sun and runs into the Perseus arm/);
-  assert.match(local, /has not been measured/);
+  assert.match(galaxy, /The Sun sits between the Sagittarius and Perseus arms/);
+  const local = NOTES['local arm'];
+  assert.equal(local.kind, 'Measured, not drawn');
+  assert.match(local.body.join(' '), /It is not drawn here/);
 });

@@ -43,85 +43,128 @@ test('both ways of drawing the disc close the gap, and the stars settle into dot
   assert.match(journey, /limits=\[\.\.\.starCatalog\.limits,/);
 });
 
-test('the Local arm is drawn as full as the arms either side of it', () => {
-  // Brandon, 2026-11-25: "so the sun really sits between two brighter arms of the milky way as
-  // shown?" It does not: the Local arm forms stars as actively as Sagittarius and Perseus (Xu et
-  // al. 2013), and an earlier version drew it at 55% of them. Reid et al. 2019, Table 2.
-  const rad = Math.PI / 180;
-  const fitted = (kink, Rkink, below, above) => (a) => Rkink * Math.exp(-(a - kink) * rad * Math.tan((a < kink ? below : above) * rad));
-  const arms = { sagittarius: fitted(24, 6.04, 17.1, 1), local: fitted(9, 8.26, 11.4, 11.4), perseus: fitted(40, 8.87, 10.3, 8.7) };
-  // Arm dots per kiloparsec of arm, over the 25° of each arm that runs past the Sun.
-  const density = {};
-  for (const [name, fit] of Object.entries(arms)) {
-    let dots = 0, length = 0;
-    for (let a = 0; a < 25; a += .5) length += Math.hypot(fit(a + .5) - fit(a), fit(a) * .5 * rad);
-    for (let i = 0; i < m.count; i++) {
-      if (m.kind[i] > 1) continue;
-      const x = m.sunToCentre - m.X[i], y = m.Y[i], R = Math.hypot(x, y) / m.kpc, a = Math.atan2(y, x) / rad;
-      if (a > 0 && a < 25 && Math.abs(R - fit(a)) < .5) dots++;
+// The arms. Brandon, 2026-11-29, after three rounds of arm-by-arm fits and added pieces: "u need
+// to like rework it from scratch it should look basically symmetrical its been a mess every
+// time". The model is now one logarithmic spiral turned a quarter turn four times, with the
+// Sun's arm as a single smooth branch between its two neighbors.
+const rad = Math.PI / 180, kpc = m.kpc;
+// A place in the model as [kpc from the centre, degrees round from the Sun's line].
+const polar = (at) => [Math.hypot(m.sunToCentre - at[0], at[1]) / kpc, Math.atan2(at[1], m.sunToCentre - at[0]) / rad];
+const off = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) / kpc;
+const line = (name) => m.lanes.filter((lane) => lane.of === name).flatMap((lane) => lane.at);
+const main = ['Norma arm', 'Scutum–Centaurus arm', 'Sagittarius arm', 'Perseus arm'];
+const nearest = (point, name) => Math.min(...line(name).map((at) => off(point, at)));
+// A point turned about the centre, in the direction of rotation.
+const turned = (at, degrees) => { const [R, a] = polar(at), b = (a + degrees) * rad; return [m.sunToCentre - R * kpc * Math.cos(b), R * kpc * Math.sin(b)]; };
+
+test('the four arms are one spiral, a quarter turn apart', () => {
+  assert.deepEqual([...new Set(m.lanes.map((lane) => lane.of))], [...main, 'Local arm']);
+  for (let i = 0; i < 4; i++) {
+    const next = main[(i + 1) % 4];
+    let checked = 0;
+    for (const at of line(main[i])) {
+      const R = polar(at)[0];
+      if (R < 4.5 || R > 13) continue;
+      checked++;
+      assert.ok(nearest(turned(at, 90), next) < .1, `${main[i]} at ${R.toFixed(1)} kpc, turned a quarter turn, is ${nearest(turned(at, 90), next).toFixed(2)} kpc off the ${next}`);
     }
-    density[name] = dots / length;
+    assert.ok(checked > 100, `${main[i]}: ${checked} points`);
   }
-  const beside = (density.sagittarius + density.perseus) / 2;
-  assert.ok(density.local > .8 * beside && density.local < 1.2 * beside, JSON.stringify(density));
-  // The light along it is as strong.
-  const light = m.lanes.find((lane) => lane.of === 'Local arm');
-  assert.equal(light.strength, 1);
-  assert.equal(light.round, true);
-  assert.match(journey, /g\.lineCap=lane\.round\?'round':'butt'/);
+  // Each arm is a logarithmic spiral of the one pitch, about 13°.
+  assert.ok(m.pitch > 12.5 && m.pitch < 14.2, `pitch ${m.pitch}°`);
+  for (const name of main) {
+    const points = line(name).map(polar).filter(([R]) => R > 4.5 && R < 13);
+    for (let i = 40; i < points.length; i += 40) {
+      let turn = points[i - 40][1] - points[i][1];
+      turn -= 360 * Math.round(turn / 360);
+      const pitch = Math.atan(Math.log(points[i][0] / points[i - 40][0]) / (turn * rad)) / rad;
+      assert.ok(Math.abs(pitch - m.pitch) < .2, `${name}: pitch ${pitch.toFixed(2)}° at ${points[i][0].toFixed(1)} kpc`);
+    }
+  }
 });
 
-test('the note on the Local arm does not call it short or minor', async () => {
-  const { NOTES } = await import('../scale/notes.js');
-  const text = NOTES['local arm'].body.join(' ');
-  assert.doesNotMatch(text, /short spiral arm|larger Perseus/);
-  assert.match(text, /bridges to the Sagittarius arm/);
-  assert.match(text, /runs into the stretch that radio maps give to the Perseus arm/);
-  assert.match(text, /as actively as its neighbors/);
+test('the dots are as symmetrical as the lines', () => {
+  // Arm dots counted in four quarters of the disc: no quarter is far from the mean. The Local
+  // arm's quarter has its dots besides.
+  const quarters = [0, 0, 0, 0];
+  for (let i = 0; i < m.count; i++) {
+    if (m.kind[i] > 1) continue;
+    const [R, a] = polar([m.X[i], m.Y[i]]);
+    if (R > 4 && R < 14) quarters[Math.floor(((a + 360) % 360) / 90)]++;
+  }
+  const mean = quarters.reduce((sum, n) => sum + n, 0) / 4;
+  for (const n of quarters) assert.ok(Math.abs(n - mean) < .2 * mean, quarters.join(' '));
 });
 
-test('the Local arm is tied to the arms either side of it', () => {
-  // Brandon, 2026-11-26: "Do you not notice how the arm the sun sits in connects to nothing on
-  // either end????" It runs into the Perseus arm's line past the Sun (Poggio et al. 2021;
-  // arXiv:2605.12603) and a spur bridges it to the Sagittarius arm (Xu et al. 2016).
-  const kpc = m.kpc, off = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) / kpc;
-  const nearest = (point, name) => Math.min(...m.lanes.filter((lane) => lane.of === name).flatMap((lane) => lane.at.map((at) => off(point, at))));
-  const local = m.lanes.find((lane) => lane.of === 'Local arm').at;
-  // Its light stops 5° short of the Perseus arm's line; by then the two are under half a kiloparsec apart.
-  assert.ok(nearest(local[local.length - 1], 'Perseus arm') < .5, `${nearest(local[local.length - 1], 'Perseus arm')} kpc from the Perseus arm`);
-  // At least 10 kpc long, as the young giants trace it.
-  let length = 0;
-  for (let i = 1; i < local.length; i++) length += off(local[i], local[i - 1]);
-  assert.ok(length > 10, `${length} kpc`);
-  // No gap along it: arm dots all the way, and on to the Perseus arm.
-  const dotsBy = (point) => { let n = 0; for (let i = 0; i < m.count; i++) if (m.kind[i] < 2 && Math.hypot(m.X[i] - point[0], m.Y[i] - point[1]) < .35 * kpc) n++; return n; };
-  for (let i = 0; i < local.length; i += 6) assert.ok(dotsBy(local[i]) >= 12, `${dotsBy(local[i])} dots by point ${i} of the Local arm`);
+test('the arms pass the Sun where they have been measured', () => {
+  // Reid et al. 2019, Table 2, on the line from the centre through the Sun: Sagittarius 6.87 kpc
+  // from the centre, Perseus 10.07. The Sun is 8.15 from it.
+  const onSunsLine = (name) => line(name).map(polar).filter(([, a]) => Math.abs(a) < .3).map(([R]) => R);
+  assert.ok(onSunsLine('Sagittarius arm').some((R) => Math.abs(R - 6.87) < .05), String(onSunsLine('Sagittarius arm')));
+  assert.ok(onSunsLine('Perseus arm').some((R) => Math.abs(R - 10.07) < .05), String(onSunsLine('Perseus arm')));
+});
+
+test('the Local arm is one branch from the Sagittarius arm, past the Sun, into the Perseus arm', () => {
+  const local = m.lanes.filter((lane) => lane.of === 'Local arm');
+  assert.equal(local.length, 1);
+  const at = local[0].at;
+  assert.equal(local[0].round, true);
+  // Its light begins inside the Sagittarius arm's and ends inside the Perseus arm's.
+  assert.ok(nearest(at[0], 'Sagittarius arm') < .7, `${nearest(at[0], 'Sagittarius arm')} kpc from the Sagittarius arm`);
+  assert.ok(nearest(at[at.length - 1], 'Perseus arm') < .9, `${nearest(at[at.length - 1], 'Perseus arm')} kpc from the Perseus arm`);
+  // Its centre line starts on the Sagittarius arm's and ends on the Perseus arm's.
+  assert.ok(nearest(m.local[0], 'Sagittarius arm') < .1 && nearest(m.local[m.local.length - 1], 'Perseus arm') < .1);
+  // In between it never doubles back: always outward, always the same way round.
+  const points = at.map(polar);
+  for (let i = 1; i < points.length; i++) {
+    assert.ok(points[i][0] > points[i - 1][0], `not outward at point ${i}`);
+    assert.ok(points[i][1] < points[i - 1][1], `not onward at point ${i}`);
+  }
+  // No kinks: the direction never turns by more than 2° from one half-degree step to the next.
+  for (let i = 2; i < at.length; i++) {
+    const heading = (a, b) => Math.atan2(b[1] - a[1], b[0] - a[0]) / rad;
+    let bend = heading(at[i - 1], at[i]) - heading(at[i - 2], at[i - 1]);
+    bend -= 360 * Math.round(bend / 360);
+    assert.ok(Math.abs(bend) < 2, `a bend of ${bend.toFixed(1)}° at point ${i}`);
+  }
   // The Sun is toward its inner edge: a third to half a kiloparsec inside its centre line.
-  const sun = Math.min(...local.map((at) => off(at, [0, 0])));
+  const sun = Math.min(...at.map((point) => off(point, [0, 0])));
   assert.ok(sun > .3 && sun < .5, `${sun} kpc`);
-  // The spur starts on the Local arm, ends on the Sagittarius arm and passes each of the five masers.
-  const line = m.spur.line;
-  assert.ok(nearest(line[0], 'Local arm') < .1);
-  assert.ok(nearest(line[line.length - 1], 'Sagittarius arm') < .1);
-  assert.equal(m.spur.masers.length, 5);
-  for (const maser of m.spur.masers) assert.ok(Math.min(...line.map((at) => off(at, maser))) < .2);
-  for (let i = 0; i < line.length; i += 6) assert.ok(dotsBy(line[i]) >= 8, `${dotsBy(line[i])} dots by point ${i} of the spur`);
+  // It goes through the places where it has been measured (see galaxy.js for the sources).
+  const place = (R, a) => [m.sunToCentre - R * kpc * Math.cos(a * rad), R * kpc * Math.sin(a * rad)];
+  for (const [R, a, within] of [[7.03, 24, .2], [6.62, 32, .2], [10, -20, .3], [11.33, -35, .4]]) {
+    const miss = Math.min(...m.local.map((point) => off(point, place(R, a))));
+    assert.ok(miss < within, `${miss.toFixed(2)} kpc from the measured place at ${a}°`);
+  }
+  // Lighter than the main arms, not faint.
+  assert.equal(local[0].strength, .75);
+  // Dots all along it.
+  const dotsBy = (point) => { let n = 0; for (let i = 0; i < m.count; i++) if (m.kind[i] < 2 && Math.hypot(m.X[i] - point[0], m.Y[i] - point[1]) < .35 * kpc) n++; return n; };
+  for (let i = 0; i < at.length; i += 6) assert.ok(dotsBy(at[i]) >= 8, `${dotsBy(at[i])} dots by point ${i} of the Local arm`);
 });
 
 test('no arm ends in the open disc', () => {
-  // Brandon, 2026-11-29: "now it just ends in the middle of the galaxy". The Local arm stopped
-  // at 34°, where its measurements do. Every arm's light must end at the bar, at the disc's
-  // edge, or inside another arm's light.
-  const kpc = m.kpc, radius = (at) => Math.hypot(m.sunToCentre - at[0], at[1]) / kpc;
-  const names = [...new Set(m.lanes.map((lane) => lane.of))];
-  assert.ok(names.length >= 6);
-  for (const name of names) {
-    const runs = m.lanes.filter((lane) => lane.of === name);
-    const ends = [runs[0].at[0], runs[runs.length - 1].at[runs[runs.length - 1].at.length - 1]];
-    for (const end of ends) {
-      const R = radius(end);
-      const other = Math.min(...m.lanes.filter((lane) => lane.of !== name).flatMap((lane) => lane.at.map((at) => Math.hypot(at[0] - end[0], at[1] - end[1]) / kpc)));
-      assert.ok(R < 4 || R > 14 || other < .7, `${name} ends ${R.toFixed(1)} kpc from the centre, ${other.toFixed(2)} kpc from any other arm`);
+  // Brandon, 2026-11-29: "now it just ends in the middle of the galaxy". Every arm's light must
+  // end by the bar, at the disc's edge, or inside another arm's light.
+  for (const name of [...main, 'Local arm']) {
+    const at = line(name);
+    for (const end of [at[0], at[at.length - 1]]) {
+      const R = polar(end)[0];
+      const other = Math.min(...[...main, 'Local arm'].filter((arm) => arm !== name).map((arm) => nearest(end, arm)));
+      assert.ok(R < 4 || R > 14 || other < .9, `${name} ends ${R.toFixed(1)} kpc from the centre, ${other.toFixed(2)} kpc from any other arm`);
     }
   }
+  // No run of light has a strength a canvas would refuse (a negative one once drew a solid block).
+  for (const lane of m.lanes) assert.ok(lane.strength > 0 && lane.strength <= 1, `${lane.of}: ${lane.strength}`);
+});
+
+test('the notes say the arms are drawn as a model', async () => {
+  const { NOTES } = await import('../scale/notes.js');
+  const galaxy = NOTES['milky way'].body.join(' ');
+  assert.match(galaxy, /one regular spiral/);
+  assert.match(galaxy, /real arms are less even/);
+  const local = NOTES['local arm'].body.join(' ');
+  assert.doesNotMatch(local, /short spiral arm|larger Perseus/);
+  assert.match(local, /leaves the Sagittarius arm, passes the Sun and runs into the Perseus arm/);
+  assert.match(local, /has not been measured/);
 });

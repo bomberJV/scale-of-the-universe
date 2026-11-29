@@ -57,7 +57,11 @@ const milkyWay = (() => {
     // Arms widen with radius: 336 pc at the Sun's radius, 36 pc more per kiloparsec.
     for(let i=1;i<arm.path.length;i++){
       const [R,azimuth]=arm.path[i],length=R*.5*rad,taper=Math.min(1,(R-barEnd+.6)/1.2,(edge-R)/2.5);
-      let n=length*taper*104;n=Math.floor(n)+(random()<n%1?1:0);
+      // 150 dots to the kiloparsec of arm (104 until 2026-11-29). The spiral has fewer turns than
+      // the arm-by-arm fits had, so at the old rate it looked thin; Brandon chose this fuller one
+      // from a picture of both: the other "feels dense like a real galaxy", and "i like C if we
+      // can make it as realistic and true to what we expect as possible".
+      let n=length*taper*150;n=Math.floor(n)+(random()<n%1?1:0);
       for(let k=0;k<n;k++){
         // Most points keep to the measured width of the arm. A fifth spread wider, as older stars do.
         const wide=random()<.2?2.6:1,width=Math.max(.15,.336+.036*(R-8.15))*wide,knot=wide===1&&random()<.014;
@@ -65,8 +69,9 @@ const milkyWay = (() => {
       }
     }
   }
-  // An exponential disc, scale length 2.6 kpc, about 300 pc thick.
-  for(let i=0;i<6500;i++){
+  // An exponential disc, scale length 2.6 kpc, about 300 pc thick. 10,000 dots (6,500 until
+  // 2026-11-29), for the same reason as the arms' rate above.
+  for(let i=0;i<10000;i++){
     const R=-2.6*Math.log((1-random())*(1-random()));
     if(R<2.2||R>edge+.5){i--;continue}
     add(place(R,360*random(),normal()*.3),2,.6+.6*random()**3);

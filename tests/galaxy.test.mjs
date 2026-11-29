@@ -64,21 +64,11 @@ test('the Local arm is drawn as full as the arms either side of it', () => {
   }
   const beside = (density.sagittarius + density.perseus) / 2;
   assert.ok(density.local > .8 * beside && density.local < 1.2 * beside, JSON.stringify(density));
-  // The light along it is as strong, and toward Cygnus it ends where the measurements do: nothing past 34°.
+  // The light along it is as strong.
   const light = m.lanes.find((lane) => lane.of === 'Local arm');
   assert.equal(light.strength, 1);
   assert.equal(light.round, true);
   assert.match(journey, /g\.lineCap=lane\.round\?'round':'butt'/);
-  const along = (from, to) => {
-    let dots = 0;
-    for (let i = 0; i < m.count; i++) {
-      if (m.kind[i] > 1) continue;
-      const x = m.sunToCentre - m.X[i], y = m.Y[i], R = Math.hypot(x, y) / m.kpc, a = Math.atan2(y, x) / rad;
-      if (a > from && a < to && Math.abs(R - arms.local(a)) < .25) dots++;
-    }
-    return dots;
-  };
-  assert.ok(along(42, 55) < .25 * along(10, 23), `${along(42, 55)} dots on the arm's line past its end, ${along(10, 23)} within it`);
 });
 
 test('the note on the Local arm does not call it short or minor', async () => {
@@ -102,7 +92,7 @@ test('the Local arm is tied to the arms either side of it', () => {
   // At least 10 kpc long, as the young giants trace it.
   let length = 0;
   for (let i = 1; i < local.length; i++) length += off(local[i], local[i - 1]);
-  assert.ok(length > 10 && length < 12.5, `${length} kpc`);
+  assert.ok(length > 10, `${length} kpc`);
   // No gap along it: arm dots all the way, and on to the Perseus arm.
   const dotsBy = (point) => { let n = 0; for (let i = 0; i < m.count; i++) if (m.kind[i] < 2 && Math.hypot(m.X[i] - point[0], m.Y[i] - point[1]) < .35 * kpc) n++; return n; };
   for (let i = 0; i < local.length; i += 6) assert.ok(dotsBy(local[i]) >= 12, `${dotsBy(local[i])} dots by point ${i} of the Local arm`);
@@ -116,4 +106,22 @@ test('the Local arm is tied to the arms either side of it', () => {
   assert.equal(m.spur.masers.length, 5);
   for (const maser of m.spur.masers) assert.ok(Math.min(...line.map((at) => off(at, maser))) < .2);
   for (let i = 0; i < line.length; i += 6) assert.ok(dotsBy(line[i]) >= 8, `${dotsBy(line[i])} dots by point ${i} of the spur`);
+});
+
+test('no arm ends in the open disc', () => {
+  // Brandon, 2026-11-29: "now it just ends in the middle of the galaxy". The Local arm stopped
+  // at 34°, where its measurements do. Every arm's light must end at the bar, at the disc's
+  // edge, or inside another arm's light.
+  const kpc = m.kpc, radius = (at) => Math.hypot(m.sunToCentre - at[0], at[1]) / kpc;
+  const names = [...new Set(m.lanes.map((lane) => lane.of))];
+  assert.ok(names.length >= 6);
+  for (const name of names) {
+    const runs = m.lanes.filter((lane) => lane.of === name);
+    const ends = [runs[0].at[0], runs[runs.length - 1].at[runs[runs.length - 1].at.length - 1]];
+    for (const end of ends) {
+      const R = radius(end);
+      const other = Math.min(...m.lanes.filter((lane) => lane.of !== name).flatMap((lane) => lane.at.map((at) => Math.hypot(at[0] - end[0], at[1] - end[1]) / kpc)));
+      assert.ok(R < 4 || R > 14 || other < .7, `${name} ends ${R.toFixed(1)} kpc from the centre, ${other.toFixed(2)} kpc from any other arm`);
+    }
+  }
 });

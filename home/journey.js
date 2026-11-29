@@ -591,7 +591,7 @@ const cosmicZoom = (() => {
       const tints=['#d5dfff','#ffffff','#eadfce','#ffdcae'],strength=[.9,.95,.55,.8];
       // Close in, the Sun's neighborhood is left to the cataloged stars (see galaxy.js). The
       // gap closes as the half-frame grows from 5,000 to 20,000 light-years: the model's dots
-      // round the Sun come in one by one, the nearest last, and the Local arm runs through it.
+      // round the Sun come in one by one, the nearest last.
       const gap=1-ease(Math.log(edge/5000)/Math.log(4));
       // The graphics card draws the disc's tens of thousands of dots in one call where it can;
       // drawn one by one below, they cost most of a frame on a modest laptop.

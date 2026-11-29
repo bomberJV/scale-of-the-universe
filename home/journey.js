@@ -339,6 +339,16 @@ const cosmicZoom = (() => {
   // lost, draw() returns false and the dots are drawn one by one as before.
   const discDots=(()=>{
     let gl=null,canvas=null,program=null,count=0,where={},failed=false,colours=null;
+    // How many of the stars this device draws. A website cannot tell a new phone from an old one
+    // (an iPhone does not say which it is), so the device is timed instead: on its second to
+    // fourth draws the stars are drawn and one pixel read back, which makes the graphics card
+    // finish, and the quickest of the three is what a draw costs. Over `budget` milliseconds,
+    // fewer are drawn in proportion and it is timed again, down to the `few` drawn where there
+    // is no graphics card. The model's order makes any first-so-many a fair sample, and those
+    // drawn are made larger so the galaxy's light is the same. Brandon, 2026-11-29: "Is there a
+    // way we can detect new vs old phones".
+    const budget=10,pixel=new Uint8Array(4);
+    let drawn=0,draws=0,samples=[],settledOn=false,cost=null;
     // Each dot's colour in the page's theme: the canvas colour hook does not reach the graphics
     // card, so the colours go through the theme here.
     const themed=rgb=>{
@@ -358,13 +368,14 @@ const cosmicZoom = (() => {
     }
     const tint=[[213,223,255],[255,255,255],[234,223,206],[255,220,174]],strength=[.9,.95,.55,.8];
     const vertex=`attribute vec3 p;attribute vec4 c;attribute float s;attribute float k;attribute float n;
-      uniform vec3 R;uniform vec3 D;uniform vec2 sun;uniform vec4 m;uniform vec2 shift;uniform vec2 view;uniform float grain;uniform float gap;
+      uniform vec3 R;uniform vec3 D;uniform vec2 sun;uniform vec4 m;uniform vec2 shift;uniform vec2 view;uniform float grain;uniform float gap;uniform float larger;
       varying vec4 vc;varying float vk;
       void main(){
         vec2 css=sun+vec2(dot(p,R),dot(p,D));
         vec2 dev=vec2(m.x*css.x+m.z*css.y,m.y*css.x+m.w*css.y)+shift;
         gl_Position=vec4(dev.x/view.x*2.0-1.0,1.0-dev.y/view.y*2.0,0.0,1.0);
-        float scale=length(m.xy),size=s*grain*scale*(k>0.5?4.0:1.0);
+        // Where fewer stars are drawn each is larger, up to two pixels.
+        float scale=length(m.xy),size=(k>0.5?4.0*s:min(s*larger,max(s,1.9)))*grain*scale;
         // A square dot is drawn whole pixels wide, dimmed by the share of them its true size
         // covers, so a dot carries as much light as the 2D canvas gives it.
         float whole=k>0.5?max(size,1.0):max(ceil(size),1.0);
@@ -401,7 +412,7 @@ const cosmicZoom = (() => {
       program=gl.createProgram();gl.attachShader(program,shader(gl.VERTEX_SHADER,vertex));gl.attachShader(program,shader(gl.FRAGMENT_SHADER,fragment));
       gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
       gl.useProgram(program);
-      const m=milkyWay;count=m.count;
+      const m=milkyWay;count=m.count;drawn=count;
       const pos=new Float32Array(count*3),size=new Float32Array(count),kind=new Float32Array(count);
       for(let i=0;i<count;i++){
         pos[i*3]=m.X[i];pos[i*3+1]=m.Y[i];pos[i*3+2]=m.Z[i];size[i]=m.size[i];
@@ -409,7 +420,7 @@ const cosmicZoom = (() => {
       }
       const attribute=(name,data,n)=>{const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW);const at=gl.getAttribLocation(program,name);gl.enableVertexAttribArray(at);gl.vertexAttribPointer(at,n,gl.FLOAT,false,0,0);return b};
       attribute('p',pos,3);colours=attribute('c',colourData(),4);attribute('s',size,1);attribute('k',kind,1);attribute('n',m.near,1);
-      for(const u of ['R','D','sun','m','shift','view','grain','gap','core','pinkCore'])where[u]=gl.getUniformLocation(program,u);
+      for(const u of ['R','D','sun','m','shift','view','grain','gap','larger','core','pinkCore'])where[u]=gl.getUniformLocation(program,u);
       cores();
       gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.disable(gl.DEPTH_TEST);
       return true;
@@ -423,11 +434,24 @@ const cosmicZoom = (() => {
       gl.viewport(0,0,W,H);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
       gl.uniform3f(where.R,r0,r1,r2);gl.uniform3f(where.D,d0,d1,d2);gl.uniform2f(where.sun,sunX,sunY);
       gl.uniform4f(where.m,t.a,t.b,t.c,t.d);gl.uniform2f(where.shift,t.e,t.f);gl.uniform2f(where.view,W,H);gl.uniform1f(where.grain,grain);gl.uniform1f(where.gap,gap);
-      gl.drawArrays(gl.POINTS,0,count);
+      gl.uniform1f(where.larger,Math.sqrt(count/drawn));
+      // The first draw also compiles and uploads, so it is not timed.
+      const timed=!settledOn&&draws>0,from=timed?performance.now():0;
+      gl.drawArrays(gl.POINTS,0,drawn);draws++;
+      if(timed){
+        gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);samples.push(performance.now()-from);
+        if(samples.length===3){
+          cost=Math.min(...samples);samples=[];
+          const least=Math.min(count,milkyWay.few);
+          if(cost>budget&&drawn>least)drawn=Math.max(least,Math.floor(drawn*budget/cost));else settledOn=true;
+        }
+      }
       ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.drawImage(canvas,0,0);ctx.restore();
       return true;
     }
-    return {draw,retheme,disable(){failed=true}};
+    // What this device is drawing, for the readout shown when the address ends in #stars.
+    const report=()=>failed||!gl?`${milkyWay.few.toLocaleString('en-US')} stars · no graphics card`:`${drawn.toLocaleString('en-US')} of ${count.toLocaleString('en-US')} stars · ${cost===null?'timing':cost.toFixed(1)+' ms'}`;
+    return {draw,retheme,report,disable(){failed=true}};
   })();
   if(typeof pageTheme!=='undefined')pageTheme.onChange(()=>{makeSprites();discDots.retheme();for(const k in pictures)delete pictures[k]});
   function draw(ctx,w,h,fold,q,sheet,spin=0,push=1,rims=0,pose=null,turn=null,zoom=1){
@@ -613,6 +637,13 @@ const cosmicZoom = (() => {
           else ctx.fillRect(x-size/2,y-size/2,size,size);
         }
         ctx.restore();
+      }
+      // For testing a device: with #stars at the end of the address, how many stars it is
+      // drawing and what a draw costs it.
+      if(typeof location!=='undefined'&&/stars/.test(location.hash)){
+        ctx.save();ctx.globalAlpha=1;ctx.font='12px ui-monospace,Menlo,Consolas,monospace';ctx.textAlign='center';ctx.textBaseline='bottom';
+        const text=discDots.report(),wide=ctx.measureText(text).width+16;
+        ctx.fillStyle='#000000b0';ctx.fillRect(w/2-wide/2,h-58,wide,22);ctx.fillStyle='#ffffff';ctx.fillText(text,w/2,h-41);ctx.restore();
       }
     }
 

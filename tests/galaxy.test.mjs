@@ -205,3 +205,30 @@ test('making the stars does not hold up the page', () => {
   assert.match(source, /function\* make\(\)\{/);
   assert.match(source, /setTimeout\(tick,400\)/);
 });
+
+test('a slow device draws fewer stars, found by timing it', () => {
+  // Brandon, 2026-11-29: "Is there a way we can detect new vs old phones as the iPhone 18 pro
+  // would probably perform better than my laptop". A website cannot tell which phone it is on,
+  // so the device's own drawing is timed.
+  assert.match(journey, /const budget=10,pixel=new Uint8Array\(4\);/);
+  assert.match(journey, /gl\.drawArrays\(gl\.POINTS,0,drawn\);draws\+\+;/);
+  assert.match(journey, /gl\.readPixels\(0,0,1,1,gl\.RGBA,gl\.UNSIGNED_BYTE,pixel\);samples\.push\(performance\.now\(\)-from\);/);
+  assert.match(journey, /if\(cost>budget&&drawn>least\)drawn=Math\.max\(least,Math\.floor\(drawn\*budget\/cost\)\);else settledOn=true;/);
+  assert.match(journey, /gl\.uniform1f\(where\.larger,Math\.sqrt\(count\/drawn\)\);/);
+  assert.match(journey, /min\(s\*larger,max\(s,1\.9\)\)/);
+  // The rule itself: a draw that costs twice the budget halves the stars; it never goes below
+  // the sample drawn without a graphics card, and a quick device keeps them all.
+  const settle = (cost, count = m.count, few = m.few, budget = 10) => {
+    let drawn = count;
+    for (let round = 0; round < 20; round++) {
+      const now = cost * drawn / count;
+      if (now > budget && drawn > few) drawn = Math.max(few, Math.floor(drawn * budget / now)); else break;
+    }
+    return drawn;
+  };
+  assert.equal(settle(9), m.count);
+  assert.ok(Math.abs(settle(20) - m.count / 2) < 2);
+  assert.equal(settle(400), m.few);
+  // The readout for testing is only drawn when the address asks for it.
+  assert.match(journey, /\/stars\/\.test\(location\.hash\)/);
+});

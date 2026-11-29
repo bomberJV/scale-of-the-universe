@@ -50,49 +50,86 @@ const milkyWay = (() => {
     {name:'Perseus arm',path:whole(1)}
   ];
   [-30,48,-12,22].forEach((azimuth,i)=>{arms[i].label=at(arms[i].path,azimuth)});
-  const points=[];
+  // The stars: about 600,000 points, most of them a fraction of a pixel across, so that the
+  // galaxy reads as stars and not as dots that each stand for a crowd. Brandon, 2026-11-29: "Can
+  // we make it so we actually have tons of stars instead of bright groups that represent
+  // multiple". It cannot be a point for every star (the galaxy has a few hundred billion): each
+  // still stands for several hundred thousand. `crowd` is how many points there are for each one
+  // of the 43,000 chunky dots drawn before.
+  const crowd=14;
+  // A star's size in pixels: most near 0.3, one in five over 0.55, one in twenty-five over 1,
+  // many faint to few bright as among real stars.
+  const star=()=>.3+.9*random()**6;
+  // Making them takes a few tenths of a second, too long to hold up a page that is loading, so
+  // it is done in steps: `make` stops after every few thousand points, a timer runs it a few
+  // milliseconds at a time once the page is up, and whoever needs the stars first (stars()
+  // below) runs whatever is left.
+  function* make(){
   // kind: 0 arm, 1 bright knot in an arm, 2 disc between the arms, 3 bar and bulge.
-  const add=(v,kind,size)=>points.push([v[0],v[1],v[2],kind,size]);
+  let room=16500*crowd;
+  for(const arm of arms)for(let i=1;i<arm.path.length;i++)room+=Math.ceil(arm.path[i][0]*.5*rad*150*crowd)+1;
+  let X=new Float32Array(room),Y=new Float32Array(room),Z=new Float32Array(room),size=new Float32Array(room),kind=new Uint8Array(room),count=0;
+  // A point by its distance from the centre [kpc], azimuth [deg] and height [kpc].
+  const add=(R,azimuth,z,k,s)=>{const a=azimuth*rad;X[count]=sunToCentre-R*Math.cos(a)*kpc;Y[count]=R*Math.sin(a)*kpc;Z[count]=z*kpc;kind[count]=k;size[count++]=s};
   for(const arm of arms){
     // Arms widen with radius: 336 pc at the Sun's radius, 36 pc more per kiloparsec.
     for(let i=1;i<arm.path.length;i++){
       const [R,azimuth]=arm.path[i],length=R*.5*rad,taper=Math.min(1,(R-barEnd+.6)/1.2,(edge-R)/2.5);
-      // 150 dots to the kiloparsec of arm (104 until 2026-11-29). The spiral has fewer turns than
-      // the arm-by-arm fits had, so at the old rate it looked thin; Brandon chose this fuller one
-      // from a picture of both: the other "feels dense like a real galaxy", and "i like C if we
-      // can make it as realistic and true to what we expect as possible".
-      let n=length*taper*150;n=Math.floor(n)+(random()<n%1?1:0);
+      // 150 × crowd points to the kiloparsec of arm. (150, not the first 104: the spiral has
+      // fewer turns than the arm-by-arm fits had, and he chose the fuller one from a picture.)
+      let n=length*taper*150*crowd;n=Math.floor(n)+(random()<n%1?1:0);
       for(let k=0;k<n;k++){
-        // Most points keep to the measured width of the arm. A fifth spread wider, as older stars do.
-        const wide=random()<.2?2.6:1,width=Math.max(.15,.336+.036*(R-8.15))*wide,knot=wide===1&&random()<.014;
-        add(place(R+normal()*width,azimuth+random()*.5,normal()*(knot?.04:.09)),knot?1:0,knot?1.2+.8*random():.72+1.05*random()**3);
+        // Most points keep to the measured width of the arm. A fifth spread wider, as older stars
+        // do. One in a thousand is a bright knot, a star-forming region: as many as before.
+        const wide=random()<.2?2.6:1,width=Math.max(.15,.336+.036*(R-8.15))*wide,knot=wide===1&&random()<.014/crowd;
+        add(R+normal()*width,azimuth+random()*.5,normal()*(knot?.04:.09),knot?1:0,knot?1.2+.8*random():star());
       }
+      if(i%8===0)yield;
     }
   }
-  // An exponential disc, scale length 2.6 kpc, about 300 pc thick. 10,000 dots (6,500 until
-  // 2026-11-29), for the same reason as the arms' rate above.
-  for(let i=0;i<10000;i++){
+  // An exponential disc, scale length 2.6 kpc, about 300 pc thick.
+  for(let i=0;i<10000*crowd;i++){
     const R=-2.6*Math.log((1-random())*(1-random()));
     if(R<2.2||R>edge+.5){i--;continue}
-    add(place(R,360*random(),normal()*.3),2,.6+.6*random()**3);
+    add(R,360*random(),normal()*.3,2,.9*star());
+    if(i%4000===0)yield;
   }
   // The long bar: half-length about 5 kpc, its near end 28° ahead of the line to the Sun.
   const barAngle=28*rad,along=[-Math.cos(barAngle),Math.sin(barAngle)],across=[Math.sin(barAngle),Math.cos(barAngle)];
-  for(let i=0;i<6500;i++){
+  for(let i=0;i<6500*crowd;i++){
     const round=i%5<2,s=normal()*(round?.9:2.3),t=normal()*(round?.9:.62);
-    add([sunToCentre+(s*along[0]+t*across[0])*kpc,(s*along[1]+t*across[1])*kpc,normal()*(round?.6:.4)*kpc],3,.65+1.1*random()**3);
+    X[count]=sunToCentre+(s*along[0]+t*across[0])*kpc;Y[count]=(s*along[1]+t*across[1])*kpc;Z[count]=normal()*(round?.6:.4)*kpc;kind[count]=3;size[count++]=star();
+    if(i%4000===0)yield;
   }
+  // The points are put in a shuffled order with the knots first, so that the first so-many are a
+  // fair sample of the whole galaxy. Where there is no graphics card to draw them all, the first
+  // `few` are drawn, larger (see journey.js).
+  const swap=(i,j)=>{
+    let held=X[i];X[i]=X[j];X[j]=held;held=Y[i];Y[i]=Y[j];Y[j]=held;held=Z[i];Z[i]=Z[j];Z[j]=held;
+    held=size[i];size[i]=size[j];size[j]=held;held=kind[i];kind[i]=kind[j];kind[j]=held;
+  };
+  let knots=0;
+  for(let i=0;i<count;i++)if(kind[i]===1)swap(i,knots++);
+  for(let i=count-1;i>knots;i--){swap(i,knots+Math.floor(random()*(i-knots+1)));if(i%20000===0)yield}
+  X=X.subarray(0,count);Y=Y.subarray(0,count);Z=Z.subarray(0,count);size=size.subarray(0,count);kind=kind.subarray(0,count);
   // Close in, the neighborhood of the Sun is left to the cataloged stars: no model point within
   // 2,500 light-years of it, and fewer than the model has out to 6,500. That gap must close as
-  // the frame widens, or the Sun sits in a hole in its own arm with a clump of cataloged stars
-  // in the middle of it (Brandon, 2026-11-25: "the part of the galaxy we zoom out of seems like
-  // a random block just inserted into the galaxy, not part of a spiral"). So no point is thrown
-  // away: each carries `near`, the size of the gap (1 close in, 0 from far out) at which it
-  // comes into the picture. Points that were always drawn have 1 or more.
-  for(const point of points){const d=Math.hypot(point[0],point[1],point[2]);point.push(d>6500?2:Math.min(2,d/(2500+4000*random())))}
-  const kept=points.sort((a,b)=>a[3]-b[3]);
-  const count=kept.length,X=new Float32Array(count),Y=new Float32Array(count),Z=new Float32Array(count),size=new Float32Array(count),kind=new Uint8Array(count),near=new Float32Array(count);
-  kept.forEach(([x,y,z,k,s,n],i)=>{X[i]=x;Y[i]=y;Z[i]=z;kind[i]=k;size[i]=s;near[i]=n});
+  // the frame widens, or the Sun sits in a hole with a clump of cataloged stars in the middle of
+  // it (Brandon, 2026-11-25: "the part of the galaxy we zoom out of seems like a random block
+  // just inserted into the galaxy, not part of a spiral"). So no point is thrown away: each
+  // carries `near`, the size of the gap (1 close in, 0 from far out) at which it comes into the
+  // picture. Points that are always drawn have 1 or more.
+  const near=new Float32Array(count);
+  for(let i=0;i<count;i++){const d=Math.sqrt(X[i]*X[i]+Y[i]*Y[i]+Z[i]*Z[i]);near[i]=d>6500?2:Math.min(2,d/(2500+4000*random()));if(i%50000===0)yield}
+  return {count,few:Math.min(count,45000),X,Y,Z,size,kind,near};
+  }
+  let made=null;const making=make();
+  const step=()=>{const next=making.next();if(next.done)made=next.value};
+  const stars=()=>{while(!made)step();return made};
+  if(typeof setTimeout==='function'&&typeof performance!=='undefined'){
+    const tick=()=>{const until=performance.now()+6;while(!made&&performance.now()<until)step();if(!made)setTimeout(tick,24)};
+    setTimeout(tick,400);
+  }
   // Each arm's centre line, cut into short runs, for the light along it.
   const lanes=arms.flatMap(arm=>{
     const runs=[];
@@ -104,5 +141,5 @@ const milkyWay = (() => {
     }
     return runs;
   });
-  return {count,X,Y,Z,size,kind,near,sunToCentre,kpc,lanes,labels:arms.map(arm=>({name:arm.name,at:place(...arm.label)})),pitch:Math.atan(pitch)/rad};
+  return {get count(){return stars().count},get few(){return stars().few},get X(){return stars().X},get Y(){return stars().Y},get Z(){return stars().Z},get size(){return stars().size},get kind(){return stars().kind},get near(){return stars().near},get ready(){return !!made},crowd,sunToCentre,kpc,lanes,labels:arms.map(arm=>({name:arm.name,at:place(...arm.label)})),pitch:Math.atan(pitch)/rad};
 })();

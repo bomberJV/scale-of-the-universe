@@ -13,6 +13,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 vm.runInThisContext(fs.readFileSync(path.join(root, 'home/galaxy.js'), 'utf8'), { filename: 'galaxy.js' });
 const m = vm.runInThisContext('milkyWay');
 const journey = fs.readFileSync(path.join(root, 'home/journey.js'), 'utf8');
+const model = fs.readFileSync(path.join(root, 'home/galaxy.js'), 'utf8');
 const far = (i) => Math.hypot(m.X[i], m.Y[i], m.Z[i]);
 // How many of the model's dots within `reach` light-years of the Sun are drawn when the gap is `gap`.
 const drawn = (reach, gap) => { let n = 0; for (let i = 0; i < m.count; i++) if (far(i) < reach && m.near[i] > gap) n++; return n; };
@@ -185,7 +186,7 @@ test('the galaxy is drawn star by star: hundreds of thousands of small points', 
   for (let i = 0; i < m.count; i++) if (Math.hypot(m.sunToCentre - m.X[i], m.Y[i]) < 8.15 * m.kpc) nearAll++;
   assert.ok(Math.abs(near / m.few - nearAll / m.count) < .02, 'the sample is spread as the whole is');
   // Without a graphics card only the sample is drawn, each star larger so the light is the same.
-  assert.match(journey, /const few=m\.few,larger=Math\.sqrt\(m\.count\/few\);/);
+  assert.match(journey, /const few=Math\.min\(m\.few,plain\.shown\|\|m\.few\),larger=Math\.sqrt\(m\.count\/few\),from=performance\.now\(\);/);
   assert.match(journey, /for\(let i=0;i<few;i\+\+\)\{/);
   assert.match(journey, /\(m\.kind\[i\]===1\?m\.size\[i\]:Math\.min\(1\.9,m\.size\[i\]\*larger\)\)\*grain/);
   // A cataloged star settles to the model's star size, not to the old dot's.
@@ -204,4 +205,51 @@ test('making the stars does not hold up the page', () => {
   assert.equal(fresh.ready, true);
   assert.match(source, /function\* make\(\)\{/);
   assert.match(source, /setTimeout\(tick,400\)/);
+});
+
+test('each device draws as many stars as it can, found by timing it', () => {
+  // Brandon, 2026-11-29: "Is there a way we can detect new vs old phones as the iPhone 18 pro
+  // would probably perform better than my laptop" and "i want it to work on old laptops and
+  // phones, something someone old and stingy would have, but i want it to take advantage of
+  // high processing and graphical power". A website cannot tell which phone it is on, so the
+  // device's own drawing is timed.
+  assert.match(journey, /const budget=10,pixel=new Uint8Array\(4\),sets=\[\];/);
+  assert.match(journey, /gl\.readPixels\(0,0,1,1,gl\.RGBA,gl\.UNSIGNED_BYTE,pixel\);samples\.push\(performance\.now\(\)-from\);/);
+  assert.match(journey, /if\(cost>budget&&have>1\)\{unload\(sets\.pop\(\)\);growing=false;/);
+  assert.match(journey, /else if\(cost>budget&&drawn>least\)drawn=Math\.max\(least,Math\.floor\(drawn\*budget\/cost\)\);/);
+  // More sets only where the screen has the pixels to show them: its density squared.
+  assert.match(journey, /const sharp=Math\.hypot\(t\.a,t\.b\);/);
+  assert.match(journey, /if\(growing&&drawn===count&&have-1<Math\.min\(most,Math\.floor\(sharp\*sharp\)-1\)&&cost\*\(have\+1\)\/have<=\.8\*budget\)milkyWay\.more\(wake\);/);
+  assert.match(journey, /gl\.uniform1f\(where\.larger,Math\.sqrt\(count\/total\)\);/);
+  assert.match(journey, /min\(s\*larger,max\(s,1\.9\)\)/);
+  // The rule itself, played out for a device whose draw of the first set costs so many
+  // milliseconds: how many stars it ends up drawing.
+  const settle = (perSet, most = 3, count = m.count, few = m.few, budget = 10) => {
+    let drawn = count, sets = 1, growing = true;
+    for (let round = 0; round < 40; round++) {
+      const cost = perSet * (drawn / count + sets - 1);
+      if (cost > budget && sets > 1) { sets--; growing = false; break; }
+      if (cost > budget && drawn > few) { drawn = Math.max(few, Math.floor(drawn * budget / cost)); continue; }
+      if (growing && drawn === count && sets - 1 < most && cost * (sets + 1) / sets <= .8 * budget) { sets++; continue; }
+      break;
+    }
+    return drawn + (sets - 1) * count;
+  };
+  assert.equal(settle(9), m.count);                       // his laptop's built-in graphics: all of the first set
+  assert.ok(Math.abs(settle(20) - m.count / 2) < 2);      // half as fast: half the stars
+  assert.equal(settle(400), m.few);                       // very slow: the sample
+  assert.equal(settle(3.5), 2 * m.count);                 // room for one more set
+  assert.equal(settle(1), 4 * m.count);                   // a fast card and a dense screen: all four sets, 2.4 million
+  assert.equal(settle(1, 2), 3 * m.count);                // the same card in a phone: three
+  assert.equal(settle(1, 0), m.count);                    // little memory, or a plain monitor: no extras
+  // Extra sets come from the model, in the background, with no bright knots of their own.
+  assert.equal(typeof m.more, 'function');
+  assert.deepEqual([...m.extras], []);
+  assert.match(model, /if\(set\.kind\[i\]===1\)\{set\.kind\[i\]=0;set\.size\[i\]=star\(\)\}/);
+  // Without a graphics card the drawing is timed too, and draws fewer if it is slow.
+  assert.match(journey, /if\(plain\.cost>14&&few>8000\)\{if\(\+\+plain\.slow>1\)\{plain\.shown=Math\.max\(8000,Math\.floor\(few\*12\/plain\.cost\)\);plain\.slow=0\}\}else plain\.slow=0;/);
+  // Stars not made yet are not waited for.
+  assert.match(journey, /if\(!m\.ready\)wake\(\);\n\s+else if\(!discDots\.draw\(/);
+  // The readout for testing is only drawn when the address asks for it.
+  assert.match(journey, /\/stars\/\.test\(location\.hash\)/);
 });

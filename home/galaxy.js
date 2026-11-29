@@ -58,27 +58,37 @@ const milkyWay = (() => {
     //     runs into the Perseus arm's line there. Whether that stretch is Perseus or the Local arm
     //     is a matter of naming that the papers dispute; that the stars are continuous is not.
     //   - A spur leaves it at Cygnus X and bridges to the Sagittarius arm (below).
-    // Beyond 34° nothing has been measured, so that end thins out and stops.
+    // Inward of 34° nothing has been measured. Every other arm here is carried on past its
+    // measured stretch at a fixed pitch (inward() above), and this one is too, at its own
+    // fitted pitch, which brings it onto the Sagittarius arm's line by 97°: the azimuth
+    // where the Sagittarius arm's own measurements stop. Stopped at 34° it was an arm that
+    // ended in the open disc. Brandon, 2026-11-29: "now it just ends in the middle of the
+    // galaxy".
     {name:'Local arm'}
   ];
-  arms[4].path=outward();arms[4].label=arms[4].path.find(point=>point[1]===-7).slice(0,2);
-  // The Local arm's centre line: the maser fit down to 6°, then a pitch that grows to 24° by −6°
-  // and holds until the line meets the Perseus arm's, at about −34°.
+  // The Local arm's centre line, from the Sagittarius arm's to the Perseus arm's: its fit, carried
+  // inward past 34° to 97°, where it is 150 pc from the Sagittarius arm's line; the fit down to 6°;
+  // then a pitch that grows to 24° by −6° and holds until the line meets the Perseus arm's, at
+  // about −38°. `weight` is how full each point is drawn: the arm thins where it closes on the
+  // Sagittarius arm (from 800 pc apart) and over its last 6° into the Perseus arm, so that the
+  // stars there are not counted twice.
   function outward(){
-    const path=[],other=arms[3].path;
-    for(let a=34,R=local(34);;a-=.5){
+    const path=[],weight=[],at=(arm,a)=>(arm.path.find(point=>point[1]===a)||[])[0];
+    let from=34;
+    while(from<97&&local(from+.5)-at(arms[2],from+.5)>.1)from+=.5;
+    for(let a=from,R=local(from);;a-=.5){
       if(a>=6)R=local(a);
-      path.push([R,a,true]);
-      const there=other.find(point=>point[1]===a);
-      if(there&&R>=there[0])break;
+      path.push([R,a,a<=34]);
+      weight.push(a>34?Math.min(1,Math.max(.15,(R-at(arms[2],a)-.1)/.7)):1);
+      const there=at(arms[3],a);
+      if(there&&R>=there)break;
       const t=Math.min(1,Math.max(0,(6-(a-.5))/12));
       R*=Math.exp(.5*rad*Math.tan((11.4+12.6*t*t*(3-2*t))*rad));
     }
-    return path;
+    for(let i=0;i<12;i++)weight[weight.length-1-i]=Math.min(1,.25+(i+.5)/16);
+    return {path,weight};
   }
-  // The Local arm thins out over its last 8° at the end no one has measured past, and over its
-  // last 6° where it runs into the Perseus arm, so the two are not counted twice there.
-  const ends=(arm,i)=>arm.name==='Local arm'?Math.min(1,(i+.5)/16,.25+(arm.path.length-.5-i)/16):1;
+  Object.assign(arms[4],outward());arms[4].label=arms[4].path.find(point=>point[1]===-7).slice(0,2);
   // The spur between the Local and Sagittarius arms (Xu et al. 2016, Sci. Adv. 2, e1600878):
   // five masers with measured distances lie along it, and a lane of CO runs the same way from
   // Cygnus X to the Sagittarius arm near longitude 50°. Longitude [deg] and distance [kpc] from
@@ -111,7 +121,7 @@ const milkyWay = (() => {
   for(const arm of arms){
     // Arms widen with radius: 336 pc at the Sun's radius, 36 pc more per kiloparsec.
     for(let i=1;i<arm.path.length;i++){
-      const [R,azimuth]=arm.path[i],length=R*.5*rad,taper=Math.min(1,(R-barEnd+.6)/1.2,(edge-R)/2.5)*ends(arm,i);
+      const [R,azimuth]=arm.path[i],length=R*.5*rad,taper=Math.min(1,(R-barEnd+.6)/1.2,(edge-R)/2.5)*(arm.weight?arm.weight[i]:1);
       let n=length*taper*104;n=Math.floor(n)+(random()<n%1?1:0);
       for(let k=0;k<n;k++){
         // Most points keep to the measured width of the arm. A fifth spread wider, as older stars do.
@@ -155,10 +165,10 @@ const milkyWay = (() => {
   kept.forEach(([x,y,z,k,s,n],i)=>{X[i]=x;Y[i]=y;Z[i]=z;kind[i]=k;size[i]=s;near[i]=n});
   // Each arm's centre line, cut into short runs, for the light along it.
   const lanes=arms.flatMap(arm=>{
-    // The Local arm's light is one run with rounded ends. It starts 4° in from the unmeasured
-    // end, so that its core ends where the dots do (cut square it would end in a hard edge
-    // across the disc), and stops 5° short of the Perseus arm's line, whose light it runs into.
-    if(arm.name==='Local arm'){const run=arm.path.slice(8,-10),R=run[Math.floor(run.length/2)][0];return [{of:arm.name,at:run.map(([r,a])=>place(r,a)),strength:Math.min(1,(R-barEnd+.4)/1.4,(edge-R)/3.5),width:Math.max(.15,.336+.036*(R-8.15))*kpc,round:true}]}
+    // The Local arm's light is one run with rounded ends, both inside another arm's light: it
+    // starts where the arm is still 600 pc from the Sagittarius arm's line and stops 5° short
+    // of the Perseus arm's.
+    if(arm.weight){const run=arm.path.slice(arm.weight.findIndex(w=>w>.7),-10),R=run[Math.floor(run.length/2)][0];return [{of:arm.name,at:run.map(([r,a])=>place(r,a)),strength:Math.min(1,(R-barEnd+.4)/1.4,(edge-R)/3.5),width:Math.max(.15,.336+.036*(R-8.15))*kpc,round:true}]}
     const runs=[];
     for(let i=0;i+1<arm.path.length;i+=24){
       const run=arm.path.slice(i,i+25),R=run[Math.floor(run.length/2)][0];

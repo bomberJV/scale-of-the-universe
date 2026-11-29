@@ -332,8 +332,8 @@ const cosmicZoom = (() => {
   // globe's zoom slider: above 1 it moves the camera in on the Earth; below 1 the frame is at
   // least as wide as the zoomed-out globe's, so the pull back carries on from that width
   // without the globe growing first. Neither moves anything.
-  // The galaxy's dots on the graphics card: one WebGL draw of every dot into a canvas of the
-  // frame's size, laid over the frame in one step. It matches the 2D drawing below: a square of
+  // The galaxy's stars on the graphics card: one WebGL draw of all of them (about 600,000, see
+  // galaxy.js) into a canvas of the frame's size, laid over the frame in one step. It matches the 2D drawing below: a square of
   // the dot's size in its kind's tint and strength, and for the bright knots a soft round glow
   // four times as wide, blue-white or (every third) pink. If WebGL is missing or its context is
   // lost, draw() returns false and the dots are drawn one by one as before.
@@ -348,7 +348,7 @@ const cosmicZoom = (() => {
     };
     function colourData(){
       const m=milkyWay,col=new Float32Array(m.count*4),inks=tint.map(themed),blue=themed([198,214,255]),pink=themed([255,179,198]);
-      for(let i=0;i<m.count;i++){const k=m.kind[i],knot=k===1,rgb=knot?(i%3===0?pink:blue):inks[k];col.set([rgb[0],rgb[1],rgb[2],strength[k]],i*4)}
+      for(let i=0;i<m.count;i++){const k=m.kind[i],knot=k===1,rgb=knot?(i%3===0?pink:blue):inks[k],at=i*4;col[at]=rgb[0];col[at+1]=rgb[1];col[at+2]=rgb[2];col[at+3]=strength[k]}
       return col;
     }
     function cores(){gl.uniform3fv(where.core,themed([255,255,255]));gl.uniform3fv(where.pinkCore,themed([255,244,246]))}
@@ -590,21 +590,24 @@ const cosmicZoom = (() => {
       }
       const tints=['#d5dfff','#ffffff','#eadfce','#ffdcae'],strength=[.9,.95,.55,.8];
       // Close in, the Sun's neighborhood is left to the cataloged stars (see galaxy.js). The
-      // gap closes as the half-frame grows from 5,000 to 20,000 light-years: the model's dots
+      // gap closes as the half-frame grows from 4,000 to 12,000 light-years: the model's stars
       // round the Sun come in one by one, the nearest last.
-      const gap=1-ease(Math.log(edge/5000)/Math.log(4));
-      // The graphics card draws the disc's tens of thousands of dots in one call where it can;
-      // drawn one by one below, they cost most of a frame on a modest laptop.
+      const gap=1-ease(Math.log(edge/4000)/Math.log(3));
+      // The graphics card draws the disc's stars in one call where it can. Without one they
+      // cannot all be drawn one by one in a frame, so only the model's first `few` are (a fair
+      // sample of the whole, with every bright knot), each larger by as much as keeps the
+      // galaxy's light the same, up to two pixels: the look the galaxy had before it was drawn
+      // star by star.
       if(!discDots.draw(ctx,w,h,sunX,sunY,r0,r1,r2,d0,d1,d2,grain,gap)){
-        ctx.save();let kind=-1;
-        for(let i=0;i<m.count;i++){
+        ctx.save();let kind=-1;const few=m.few,larger=Math.sqrt(m.count/few);
+        for(let i=0;i<few;i++){
           const near=m.near[i];if(near<=gap)continue;
           const x=sunX+m.X[i]*r0+m.Y[i]*r1+m.Z[i]*r2;if(x<-6||x>w+6)continue;
           const y=sunY+m.X[i]*d0+m.Y[i]*d1+m.Z[i]*d2;if(y<-6||y>h+6)continue;
           if(m.kind[i]!==kind){kind=m.kind[i];ctx.fillStyle=tints[kind];ctx.globalAlpha=strength[kind]}
           // A dot still coming in is fainter; the next dot sets its own strength again.
           if(near<gap+.12){ctx.globalAlpha=strength[kind]*(near-gap)/.12;kind=-1}
-          const size=m.size[i]*grain;
+          const size=(m.kind[i]===1?m.size[i]:Math.min(1.9,m.size[i]*larger))*grain;
           // Bright knots stand for star-forming regions, pink or blue-white.
           if(m.kind[i]===1)ctx.drawImage(sprites[i%3?1:8],x-size*2,y-size*2,size*4,size*4);
           else ctx.fillRect(x-size/2,y-size/2,size,size);
@@ -643,12 +646,13 @@ const cosmicZoom = (() => {
       const soft=.5*edge,faintest=limit(edge/1.25),reference=Math.min(faintest,16),shrink=clamp(far*zl/300,.34,1);
       // Sizes run from the faintest star drawn to about the most luminous one this close,
       // so each scale has a few large stars among many small ones.
-      // From far enough out that the arms show, a cataloged star is one more dot of the disc:
-      // its glow closes down to a dot of about the model's size, a little larger for the most
-      // luminous. Left at a star's size, the few hundred nearest the Sun stood in the galaxy as a
-      // patch of big bright stars with nothing like it anywhere else in the disc.
-      const settled=ease(Math.log(edge/5500)/Math.log(3));
-      const range=reference-clamp(2-2.9*Math.log10(edge/8),-7.5,2),sized=m=>{const size=(.95+4.6*Math.min(1.1,(reference-m)/range)**1.8)*shrink;return size+(Math.min(size,.8+.12*size)-size)*settled};
+      // From far enough out that the arms show, a cataloged star is one more star of the disc:
+      // its glow closes down to a point of about the size of the model's stars (most 0.3 to 0.5
+      // of a pixel, see galaxy.js), a little larger for the most luminous. Left at a nearby
+      // star's size, the few hundred nearest the Sun stood in the galaxy as a patch of big
+      // bright stars with nothing like it anywhere else in the disc.
+      const settled=ease(Math.log(edge/3500)/Math.log(3));
+      const range=reference-clamp(2-2.9*Math.log10(edge/8),-7.5,2),sized=m=>{const size=(.95+4.6*Math.min(1.1,(reference-m)/range)**1.8)*shrink;return size+(Math.min(size,.36+.07*size)-size)*settled};
       const r0=right[0]*zl,r1=right[1]*zl,r2=right[2]*zl,d0=down[0]*zl,d1=down[1]*zl,d2=down[2]*zl;
       ctx.save();
       for(let i=0;i<count&&starDistance[i]<edge;i++){
@@ -659,7 +663,9 @@ const cosmicZoom = (() => {
         // A star brightens over a magnitude and a half as the limit passes it, and over half
         // the sphere's radius as the sphere reaches it.
         const alpha=starlight*Math.min(1,(faintest-magnitude)/1.5)*Math.min(1,(edge-starDistance[i])/soft);
-        if(size<1.75){const dot=Math.max(.75,size);ctx.globalAlpha=alpha*Math.min(.95,.42+.45*size);ctx.fillStyle=inks[starInk[i]];ctx.fillRect(x-dot/2,y-dot/2,dot,dot)}
+        // A small star is a square at least three quarters of a pixel wide; once settled it may
+        // be as small as the model's, at their strength.
+        if(size<1.75){const dot=Math.max(.75-.45*settled,size);ctx.globalAlpha=alpha*Math.min(.95,.42+.45*size+.4*settled);ctx.fillStyle=inks[starInk[i]];ctx.fillRect(x-dot/2,y-dot/2,dot,dot)}
         else{ctx.globalAlpha=alpha;ctx.drawImage(sprites[starInk[i]],x-size*2.3,y-size*2.3,size*4.6,size*4.6)}
       }
       // Name the nearest stars first, then the ones that are brightest in our sky.

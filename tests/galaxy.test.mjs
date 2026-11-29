@@ -152,3 +152,56 @@ test('the notes say the arms are drawn as a model', async () => {
   assert.equal(local.kind, 'Measured, not drawn');
   assert.match(local.body.join(' '), /It is not drawn here/);
 });
+
+test('the galaxy is drawn star by star: hundreds of thousands of small points', () => {
+  // Brandon, 2026-11-29: "Can we make it so we actually have tons of stars instead of bright
+  // groups that represent multiple". Before, 43,000 dots most of a pixel across.
+  assert.ok(m.count > 500000 && m.count < 800000, `${m.count} stars`);
+  assert.equal(m.X.length, m.count);
+  assert.equal(m.near.length, m.count);
+  // Most are a fraction of a pixel; few are large; the bright knots are as many as before.
+  let small = 0, large = 0, knots = 0;
+  for (let i = 0; i < m.count; i++) {
+    if (m.kind[i] === 1) { knots++; continue; }
+    if (m.size[i] < .5) small++;
+    if (m.size[i] > 1) large++;
+  }
+  assert.ok(small > .7 * m.count, `${small} of ${m.count} under half a pixel`);
+  assert.ok(large < .05 * m.count, `${large} over a pixel`);
+  assert.ok(knots > 200 && knots < 500, `${knots} knots`);
+  // The first `few` are a fair sample of the whole, with every knot, for the drawing that
+  // cannot manage them all.
+  assert.ok(m.few >= 30000 && m.few <= 60000 && m.few < m.count);
+  const share = (to) => { const kinds = [0, 0, 0, 0]; for (let i = 0; i < to; i++) kinds[m.kind[i]]++; return kinds; };
+  const all = share(m.count), first = share(m.few);
+  assert.equal(first[1], all[1]);
+  for (const k of [0, 2, 3]) {
+    const expected = all[k] / (m.count - all[1]) * (m.few - all[1]);
+    assert.ok(Math.abs(first[k] - expected) < .05 * expected, `kind ${k}: ${first[k]} in the sample, ${Math.round(expected)} expected`);
+  }
+  let near = 0, far = 0;
+  for (let i = 0; i < m.few; i++) (Math.hypot(m.sunToCentre - m.X[i], m.Y[i]) < 8.15 * m.kpc ? near++ : far++);
+  let nearAll = 0;
+  for (let i = 0; i < m.count; i++) if (Math.hypot(m.sunToCentre - m.X[i], m.Y[i]) < 8.15 * m.kpc) nearAll++;
+  assert.ok(Math.abs(near / m.few - nearAll / m.count) < .02, 'the sample is spread as the whole is');
+  // Without a graphics card only the sample is drawn, each star larger so the light is the same.
+  assert.match(journey, /const few=m\.few,larger=Math\.sqrt\(m\.count\/few\);/);
+  assert.match(journey, /for\(let i=0;i<few;i\+\+\)\{/);
+  assert.match(journey, /\(m\.kind\[i\]===1\?m\.size\[i\]:Math\.min\(1\.9,m\.size\[i\]\*larger\)\)\*grain/);
+  // A cataloged star settles to the model's star size, not to the old dot's.
+  assert.match(journey, /Math\.min\(size,\.36\+\.07\*size\)/);
+});
+
+test('making the stars does not hold up the page', () => {
+  // The stars are made in steps: nothing is made when the file loads, and asking for them
+  // makes whatever is left.
+  const source = fs.readFileSync(path.join(root, 'home/galaxy.js'), 'utf8');
+  const fresh = vm.runInNewContext(`${source};milkyWay`);
+  assert.equal(fresh.ready, false);
+  assert.ok(fresh.lanes.length > 100 && fresh.labels.length === 4);
+  assert.equal(fresh.ready, false);
+  assert.ok(fresh.count > 500000);
+  assert.equal(fresh.ready, true);
+  assert.match(source, /function\* make\(\)\{/);
+  assert.match(source, /setTimeout\(tick,400\)/);
+});

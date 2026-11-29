@@ -338,17 +338,35 @@ const cosmicZoom = (() => {
   // four times as wide, blue-white or (every third) pink. If WebGL is missing or its context is
   // lost, draw() returns false and the dots are drawn one by one as before.
   const discDots=(()=>{
-    let gl=null,canvas=null,program=null,count=0,where={},failed=false,colours=null;
-    // How many of the stars this device draws. A website cannot tell a new phone from an old one
-    // (an iPhone does not say which it is), so the device is timed instead: on its second to
-    // fourth draws the stars are drawn and one pixel read back, which makes the graphics card
-    // finish, and the quickest of the three is what a draw costs. Over `budget` milliseconds,
-    // fewer are drawn in proportion and it is timed again, down to the `few` drawn where there
-    // is no graphics card. The model's order makes any first-so-many a fair sample, and those
-    // drawn are made larger so the galaxy's light is the same. Brandon, 2026-11-29: "Is there a
-    // way we can detect new vs old phones".
-    const budget=10,pixel=new Uint8Array(4);
-    let drawn=0,draws=0,samples=[],settledOn=false,cost=null;
+    let gl=null,canvas=null,program=null,count=0,where={},failed=false;
+    // How many stars this device draws. A website cannot tell a new phone from an old one (an
+    // iPhone does not say which it is), so the device is timed instead: the stars are drawn and
+    // one pixel read back, which makes the graphics card finish, and the quickest of three such
+    // draws is what a draw costs it. Brandon, 2026-11-29: "i want it to work on old laptops and
+    // phones, something someone old and stingy would have, but i want it to take advantage of
+    // high processing and graphical power".
+    //   - Over `budget` milliseconds, fewer of the model's stars are drawn in proportion and it
+    //     is timed again, down to the `few` drawn where there is no graphics card.
+    //   - With room to spare (another set as large would still come in under four fifths of
+    //     the budget), the model is asked for another set (milkyWay.more) and it is timed again
+    //     once that is made, up to `most` extra sets (2.4 million stars on a desktop) and no
+    //     more than the screen can show: a star a fraction of a pixel wide is only haze, so a
+    //     screen gets as many sets as it has device pixels to a CSS pixel, squared. A plain
+    //     monitor keeps the first set; a phone or a high-density laptop screen gets more.
+    // The model's order makes any first-so-many a fair sample. Whatever the number, each star's
+    // size is scaled so the galaxy's light is the same: larger where there are fewer (up to two
+    // pixels), finer where there are more.
+    const budget=10,pixel=new Uint8Array(4),sets=[];
+    let drawn=0,draws=0,samples=[],settledOn=false,cost=null,growing=true,card='';
+    // How many extra sets a device may be given: none with under 4 GB of memory (where the
+    // browser says), one under 8 GB, two on a phone or tablet, three on a desktop.
+    const most=(()=>{
+      if(typeof navigator==='undefined')return 0;
+      const memory=navigator.deviceMemory;
+      if(memory&&memory<4)return 0;
+      if(memory&&memory<8)return 1;
+      return typeof matchMedia==='function'&&matchMedia('(pointer:fine)').matches?3:2;
+    })();
     // Each dot's colour in the page's theme: the canvas colour hook does not reach the graphics
     // card, so the colours go through the theme here.
     const themed=rgb=>{
@@ -356,15 +374,16 @@ const cosmicZoom = (() => {
       const hex=pageTheme.tint('#'+rgb.map(v=>v.toString(16).padStart(2,'0')).join(''));
       return [1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255);
     };
-    function colourData(){
-      const m=milkyWay,col=new Float32Array(m.count*4),inks=tint.map(themed),blue=themed([198,214,255]),pink=themed([255,179,198]);
-      for(let i=0;i<m.count;i++){const k=m.kind[i],knot=k===1,rgb=knot?(i%3===0?pink:blue):inks[k],at=i*4;col[at]=rgb[0];col[at+1]=rgb[1];col[at+2]=rgb[2];col[at+3]=strength[k]}
+    function colourData(kinds){
+      const col=new Float32Array(kinds.length*4),inks=tint.map(themed),blue=themed([198,214,255]),pink=themed([255,179,198]);
+      for(let i=0;i<kinds.length;i++){const k=kinds[i],knot=k===1,rgb=knot?(i%3===0?pink:blue):inks[k],at=i*4;col[at]=rgb[0];col[at+1]=rgb[1];col[at+2]=rgb[2];col[at+3]=strength[k]}
       return col;
     }
     function cores(){gl.uniform3fv(where.core,themed([255,255,255]));gl.uniform3fv(where.pinkCore,themed([255,244,246]))}
     function retheme(){
       if(!gl||failed||gl.isContextLost())return;
-      gl.bindBuffer(gl.ARRAY_BUFFER,colours);gl.bufferData(gl.ARRAY_BUFFER,colourData(),gl.STATIC_DRAW);cores();
+      for(const set of sets){gl.bindBuffer(gl.ARRAY_BUFFER,set.c);gl.bufferData(gl.ARRAY_BUFFER,colourData(set.kinds),gl.STATIC_DRAW)}
+      cores();
     }
     const tint=[[213,223,255],[255,255,255],[234,223,206],[255,220,174]],strength=[.9,.95,.55,.8];
     const vertex=`attribute vec3 p;attribute vec4 c;attribute float s;attribute float k;attribute float n;
@@ -400,26 +419,36 @@ const cosmicZoom = (() => {
         }
         gl_FragColor=vec4(rgb*a,a);
       }`;
+    // One set of stars on the graphics card: the model's first, or an extra one. Only its kinds
+    // are kept afterwards, for recolouring when the theme changes.
+    const spots={};
+    function load(stars){
+      const n=stars.count,pos=new Float32Array(n*3),kind=new Float32Array(n);
+      for(let i=0;i<n;i++){
+        pos[i*3]=stars.X[i];pos[i*3+1]=stars.Y[i];pos[i*3+2]=stars.Z[i];
+        const k=stars.kind[i],knot=k===1,pink=knot&&i%3===0;kind[i]=knot?(pink?2:1):0;
+      }
+      const buffer=data=>{const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW);return b};
+      const kinds=stars.kind.slice(0,n);
+      return {count:n,kinds,p:buffer(pos),c:buffer(colourData(kinds)),s:buffer(stars.size.subarray(0,n)),k:buffer(kind),n:buffer(stars.near)};
+    }
+    const point=set=>{for(const [name,width] of [['p',3],['c',4],['s',1],['k',1],['n',1]]){gl.bindBuffer(gl.ARRAY_BUFFER,set[name]);gl.vertexAttribPointer(spots[name],width,gl.FLOAT,false,0,0)}};
+    const unload=set=>{for(const name of ['p','c','s','k','n'])gl.deleteBuffer(set[name])};
     function setup(){
       canvas=document.createElement('canvas');
       // Only a graphics card helps here: a WebGL drawn in software is slower than the 2D path.
       gl=canvas.getContext('webgl',{premultipliedAlpha:true,antialias:false,alpha:true,depth:false,stencil:false,preserveDrawingBuffer:false,failIfMajorPerformanceCaveat:true});
       if(!gl)return false;
       const info=gl.getExtension('WEBGL_debug_renderer_info');
-      if(/swiftshader|llvmpipe|software|basic render/i.test(info?gl.getParameter(info.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER))){gl=null;return false}
+      card=String(info?gl.getParameter(info.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER));
+      if(/swiftshader|llvmpipe|software|basic render/i.test(card)){gl=null;return false}
       canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();failed=true});
       const shader=(type,source)=>{const sh=gl.createShader(type);gl.shaderSource(sh,source);gl.compileShader(sh);if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(sh));return sh};
       program=gl.createProgram();gl.attachShader(program,shader(gl.VERTEX_SHADER,vertex));gl.attachShader(program,shader(gl.FRAGMENT_SHADER,fragment));
       gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
       gl.useProgram(program);
-      const m=milkyWay;count=m.count;drawn=count;
-      const pos=new Float32Array(count*3),size=new Float32Array(count),kind=new Float32Array(count);
-      for(let i=0;i<count;i++){
-        pos[i*3]=m.X[i];pos[i*3+1]=m.Y[i];pos[i*3+2]=m.Z[i];size[i]=m.size[i];
-        const k=m.kind[i],knot=k===1,pink=knot&&i%3===0;kind[i]=knot?(pink?2:1):0;
-      }
-      const attribute=(name,data,n)=>{const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW);const at=gl.getAttribLocation(program,name);gl.enableVertexAttribArray(at);gl.vertexAttribPointer(at,n,gl.FLOAT,false,0,0);return b};
-      attribute('p',pos,3);colours=attribute('c',colourData(),4);attribute('s',size,1);attribute('k',kind,1);attribute('n',m.near,1);
+      for(const name of ['p','c','s','k','n']){spots[name]=gl.getAttribLocation(program,name);gl.enableVertexAttribArray(spots[name])}
+      sets.push(load(milkyWay));count=sets[0].count;drawn=count;
       for(const u of ['R','D','sun','m','shift','view','grain','gap','larger','core','pinkCore'])where[u]=gl.getUniformLocation(program,u);
       cores();
       gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.disable(gl.DEPTH_TEST);
@@ -434,25 +463,52 @@ const cosmicZoom = (() => {
       gl.viewport(0,0,W,H);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
       gl.uniform3f(where.R,r0,r1,r2);gl.uniform3f(where.D,d0,d1,d2);gl.uniform2f(where.sun,sunX,sunY);
       gl.uniform4f(where.m,t.a,t.b,t.c,t.d);gl.uniform2f(where.shift,t.e,t.f);gl.uniform2f(where.view,W,H);gl.uniform1f(where.grain,grain);gl.uniform1f(where.gap,gap);
-      gl.uniform1f(where.larger,Math.sqrt(count/drawn));
+      // An extra set the model has finished is put on the card, then forgotten by the model, and
+      // the timing starts again.
+      while(growing&&sets.length-1<milkyWay.extras.length){
+        const at=sets.length-1,extra=milkyWay.extras[at];
+        sets.push(load(extra));milkyWay.extras[at]={count:extra.count};samples=[];settledOn=false;
+      }
+      let total=drawn;for(let i=1;i<sets.length;i++)total+=sets[i].count;
+      gl.uniform1f(where.larger,Math.sqrt(count/total));
       // The first draw also compiles and uploads, so it is not timed.
       const timed=!settledOn&&draws>0,from=timed?performance.now():0;
-      gl.drawArrays(gl.POINTS,0,drawn);draws++;
+      point(sets[0]);gl.drawArrays(gl.POINTS,0,drawn);
+      for(let i=1;i<sets.length;i++){point(sets[i]);gl.drawArrays(gl.POINTS,0,sets[i].count)}
+      draws++;
       if(timed){
         gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);samples.push(performance.now()-from);
         if(samples.length===3){
           cost=Math.min(...samples);samples=[];
-          const least=Math.min(count,milkyWay.few);
-          if(cost>budget&&drawn>least)drawn=Math.max(least,Math.floor(drawn*budget/cost));else settledOn=true;
+          const least=Math.min(count,milkyWay.few),have=sets.length;
+          // Too slow with an extra set: it goes, and no more are asked for. Too slow without:
+          // fewer of the first set.
+          if(cost>budget&&have>1){unload(sets.pop());growing=false;cost*=(have-1)/have;settledOn=true}
+          else if(cost>budget&&drawn>least)drawn=Math.max(least,Math.floor(drawn*budget/cost));
+          else{
+            settledOn=true;
+            const sharp=Math.hypot(t.a,t.b);
+            if(growing&&drawn===count&&have-1<Math.min(most,Math.floor(sharp*sharp)-1)&&cost*(have+1)/have<=.8*budget)milkyWay.more(wake);
+          }
         }
       }
+      // Until the timing is settled, the page is asked for the frames it needs.
+      if(!settledOn)wake();
       ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.drawImage(canvas,0,0);ctx.restore();
       return true;
     }
     // What this device is drawing, for the readout shown when the address ends in #stars.
-    const report=()=>failed||!gl?`${milkyWay.few.toLocaleString('en-US')} stars · no graphics card`:`${drawn.toLocaleString('en-US')} of ${count.toLocaleString('en-US')} stars · ${cost===null?'timing':cost.toFixed(1)+' ms'}`;
+    const report=()=>{
+      if(failed||!gl)return null;
+      let total=drawn;for(let i=1;i<sets.length;i++)total+=sets[i].count;
+      const name=card.replace(/^ANGLE \((?:[^,]*, )?/,'').replace(/ (?:Direct3D|OpenGL|\(0x).*$/,'').replace(/,.*$/,'').slice(0,34);
+      return `${total.toLocaleString('en-US')} stars · ${cost===null?'timing':cost.toFixed(1)+' ms'} · ${name}`;
+    };
     return {draw,retheme,report,disable(){failed=true}};
   })();
+  // The drawing without a graphics card: how many stars it last drew, what that cost, and how
+  // many draws in a row were slow.
+  const plain={shown:0,cost:0,slow:0};
   if(typeof pageTheme!=='undefined')pageTheme.onChange(()=>{makeSprites();discDots.retheme();for(const k in pictures)delete pictures[k]});
   function draw(ctx,w,h,fold,q,sheet,spin=0,push=1,rims=0,pose=null,turn=null,zoom=1){
     const reach=.4*Math.min(w,h),largest=Math.max(w,h),globe=Math.min(w*.3,h*.36),narrow=w<700;
@@ -622,8 +678,11 @@ const cosmicZoom = (() => {
       // sample of the whole, with every bright knot), each larger by as much as keeps the
       // galaxy's light the same, up to two pixels: the look the galaxy had before it was drawn
       // star by star.
-      if(!discDots.draw(ctx,w,h,sunX,sunY,r0,r1,r2,d0,d1,d2,grain,gap)){
-        ctx.save();let kind=-1;const few=m.few,larger=Math.sqrt(m.count/few);
+      // If the model has not finished making its stars (see galaxy.js), none are drawn this
+      // frame and another frame is asked for: better than stopping the page while it finishes.
+      if(!m.ready)wake();
+      else if(!discDots.draw(ctx,w,h,sunX,sunY,r0,r1,r2,d0,d1,d2,grain,gap)){
+        ctx.save();let kind=-1;const few=Math.min(m.few,plain.shown||m.few),larger=Math.sqrt(m.count/few),from=performance.now();
         for(let i=0;i<few;i++){
           const near=m.near[i];if(near<=gap)continue;
           const x=sunX+m.X[i]*r0+m.Y[i]*r1+m.Z[i]*r2;if(x<-6||x>w+6)continue;
@@ -637,12 +696,16 @@ const cosmicZoom = (() => {
           else ctx.fillRect(x-size/2,y-size/2,size,size);
         }
         ctx.restore();
+        // An old machine is timed here too: two draws in a row over 14 ms and it draws fewer,
+        // down to 8,000.
+        plain.cost=performance.now()-from;plain.shown=few;
+        if(plain.cost>14&&few>8000){if(++plain.slow>1){plain.shown=Math.max(8000,Math.floor(few*12/plain.cost));plain.slow=0}}else plain.slow=0;
       }
       // For testing a device: with #stars at the end of the address, how many stars it is
       // drawing and what a draw costs it.
       if(typeof location!=='undefined'&&/stars/.test(location.hash)){
         ctx.save();ctx.globalAlpha=1;ctx.font='12px ui-monospace,Menlo,Consolas,monospace';ctx.textAlign='center';ctx.textBaseline='bottom';
-        const text=discDots.report(),wide=ctx.measureText(text).width+16;
+        const text=!m.ready?'making the stars':discDots.report()||`${(plain.shown||m.few).toLocaleString('en-US')} stars · ${plain.cost.toFixed(1)} ms · no graphics card`,wide=ctx.measureText(text).width+16;
         ctx.fillStyle='#000000b0';ctx.fillRect(w/2-wide/2,h-58,wide,22);ctx.fillStyle='#ffffff';ctx.fillText(text,w/2,h-41);ctx.restore();
       }
     }

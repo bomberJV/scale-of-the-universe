@@ -123,6 +123,24 @@ const milkyWay = (() => {
   for(let i=0;i<count;i++){const d=Math.sqrt(X[i]*X[i]+Y[i]*Y[i]+Z[i]*Z[i]);near[i]=d>6500?2:Math.min(2,d/(2500+4000*random()));if(i%50000===0)yield}
   return {count,few:Math.min(count,45000),X,Y,Z,size,kind,near};
   }
+  // More of them, for a device with power to spare (see journey.js): each call to more() makes
+  // another set as large as the first, in the background, and adds it to `extras` when it is
+  // done. A set's order is shuffled like the first's, and its bright knots are made ordinary
+  // stars, so that the galaxy has as many knots however many sets are drawn.
+  const extras=[];let adding=false;
+  const more=then=>{
+    if(adding||!made||typeof setTimeout!=='function')return;
+    adding=true;const another=make();
+    const tick=()=>{
+      const until=performance.now()+6;let next;
+      do next=another.next();while(!next.done&&performance.now()<until);
+      if(!next.done){setTimeout(tick,24);return}
+      const set=next.value;
+      for(let i=0;i<set.count;i++)if(set.kind[i]===1){set.kind[i]=0;set.size[i]=star()}
+      extras.push(set);adding=false;if(then)then();
+    };
+    setTimeout(tick,0);
+  };
   let made=null;const making=make();
   const step=()=>{const next=making.next();if(next.done)made=next.value};
   const stars=()=>{while(!made)step();return made};
@@ -141,5 +159,5 @@ const milkyWay = (() => {
     }
     return runs;
   });
-  return {get count(){return stars().count},get few(){return stars().few},get X(){return stars().X},get Y(){return stars().Y},get Z(){return stars().Z},get size(){return stars().size},get kind(){return stars().kind},get near(){return stars().near},get ready(){return !!made},crowd,sunToCentre,kpc,lanes,labels:arms.map(arm=>({name:arm.name,at:place(...arm.label)})),pitch:Math.atan(pitch)/rad};
+  return {get count(){return stars().count},get few(){return stars().few},get X(){return stars().X},get Y(){return stars().Y},get Z(){return stars().Z},get size(){return stars().size},get kind(){return stars().kind},get near(){return stars().near},get ready(){return !!made},extras,more,crowd,sunToCentre,kpc,lanes,labels:arms.map(arm=>({name:arm.name,at:place(...arm.label)})),pitch:Math.atan(pitch)/rad};
 })();

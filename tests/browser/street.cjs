@@ -3,9 +3,10 @@ const assert = require('node:assert/strict');
 const { chromium, webkit, devices } = require('playwright');
 
 async function run() {
-  const mobile = process.argv.includes('--webkit');
-  const browser = await (mobile ? webkit : chromium).launch(
-    process.env.CHROME_BIN && !mobile ? { executablePath: process.env.CHROME_BIN } : {}
+  const useWebKit = process.argv.includes('--webkit');
+  const mobile = useWebKit || process.argv.includes('--phone');
+  const browser = await (useWebKit ? webkit : chromium).launch(
+    process.env.CHROME_BIN && !useWebKit ? { executablePath: process.env.CHROME_BIN } : {}
   );
   try {
     const page = await browser.newPage({
@@ -51,6 +52,14 @@ async function run() {
     const url = process.env.SCALE_TEST_URL || 'http://127.0.0.1:4173/scale/';
     await page.goto(url);
     await page.waitForFunction(() => document.querySelector('#here')?.textContent === 'Times Square');
+    if (mobile) {
+      await page.waitForFunction(() => {
+        const list = document.querySelector('#stops'), selected = list.querySelector('[aria-current]');
+        if (!selected || list.scrollWidth <= list.clientWidth) return false;
+        const rect = selected.getBoundingClientRect(), rail = list.getBoundingClientRect();
+        return rect.left >= rail.left && rect.right <= rail.right;
+      });
+    }
     assert.equal(samples.size, 0);
     const control = page.locator('#sound');
     if (mobile) await control.tap(); else await control.click();

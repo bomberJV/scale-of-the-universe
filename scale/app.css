@@ -22,7 +22,7 @@
 .stops button:hover{color:var(--ink)}
 .stops button[aria-current]{color:var(--lime);border-left-color:var(--lime)}
 @media(max-width:850px){.layout{grid-template-columns:minmax(0,1fr)}.side{display:flex;padding-top:4px;min-width:0}.readout .note{min-height:0}
-  .stops{flex-direction:row-reverse;justify-content:flex-end;overflow-x:auto;max-width:100%;border-left:0;border-top:1px solid var(--line);padding-bottom:6px;scrollbar-width:thin}
+  .stops{flex-direction:row-reverse;justify-content:flex-start;overflow-x:auto;max-width:100%;border-left:0;border-top:1px solid var(--line);padding-bottom:6px;scrollbar-width:thin}
   .stops button{white-space:nowrap;margin:-1px 0 0;border-left:0;border-top:1px solid transparent;padding:9px 11px}.stops button[aria-current]{border-top-color:var(--lime)}}
 @media(max-width:540px){.stage #view{height:54vh;min-height:330px}.stage .stage-label{display:none}.scale-bar .mono{display:none}.page-opening .intro{font-size:16px}}
 details a{color:var(--lime)}

@@ -258,7 +258,10 @@ function readout() {
     $("#here").textContent = STOPS[best].name; $("#here-note").textContent = STOPS[best].note;
     // On a narrow screen the stops are one scrolling row: keep the current one in view.
     const b = list.querySelector("[aria-current]");
-    if (b && list.scrollWidth > list.clientWidth) list.scrollTo({ left: b.offsetLeft - (list.clientWidth - b.offsetWidth) / 2, behavior: reduced ? "auto" : "smooth" });
+    if (b && list.scrollWidth > list.clientWidth) {
+      const left = b.getBoundingClientRect().left - list.getBoundingClientRect().left - (list.clientWidth - b.offsetWidth) / 2;
+      list.scrollBy({ left, behavior: reduced ? "instant" : "smooth" });
+    }
   }
 }
 

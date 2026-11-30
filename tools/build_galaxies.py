@@ -120,8 +120,9 @@ def colour_of_type(t):
     if t is None:
         return 128
     t = t.strip()
+    lead = re.match(r"^[-+]?\d+(\.\d+)?", t)   # 2MRS writes a T-type with letters after it, such as 5B or -2X
     try:
-        n = float(t)
+        n = float(lead.group(0) if lead else t)
         return 250 if n <= -3 else 215 if n <= 0 else 170 if n <= 2 else 120 if n <= 4 else 75 if n <= 6 else 40
     except ValueError:
         pass
@@ -174,7 +175,7 @@ def columns(readme, table):
 
 
 K_NAMES = ("Ktmag", "Kcmag", "Kmag", "Ksmag", "K_tc", "k_tc", "Kt", "Kc")
-TYPE_NAMES = ("TYPE", "Type", "MType", "Mtype", "TType", "Morph", "Tcode")
+TYPE_NAMES = ("TYPE", "Type", "type", "MType", "Mtype", "TType", "Morph", "Tcode")
 
 
 def number(text):
@@ -246,8 +247,10 @@ def twomrs_files():
 
 def twomrs():
     say("2MRS (CDS J/ApJS/199/26, table 3)")
-    out, read, near, far, bright, typed = [], 0, 0, 0, 0, 0
+    out, read, near, far, bright, typed, kinds = [], 0, 0, 0, 0, 0, {}
     for d, cz, k, t in twomrs_rows():
+        if t is not None:
+            kinds[t.strip()] = kinds.get(t.strip(), 0) + 1
         read += 1
         p = place(d, cz)
         if p is None:
@@ -259,6 +262,7 @@ def twomrs():
             typed += colour_of_type(t) != 128
             out.append(p + (brightness(k, "K", cmb(d, cz)), colour_of_type(t)))
     say(f"  {bright:,} with a Ks magnitude, {typed:,} with a morphological type read")
+    say("  commonest types:", ", ".join(f"{k or '(blank)'} {n:,} -> {colour_of_type(k)}" for k, n in sorted(kinds.items(), key=lambda kv: -kv[1])[:20]))
     say(f"  {read:,} galaxies with a redshift; {near:,} nearer than {NEAR:.0f} km/s left to the nearby list; {far:,} past {TWOMRS_REACH / 1e6:.0f} million ly dropped; {len(out):,} kept")
     if len(out) < 35000:
         raise SystemExit(f"::error::2MRS: only {len(out)} galaxies read; expected about 43,000")

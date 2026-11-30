@@ -347,8 +347,9 @@ const cosmicZoom = (() => {
   // lost, draw() returns false and the dots are drawn one by one as before.
   // Twinkling. Out in space no star twinkles: twinkling is our own air bending starlight on its
   // way down to us, and a galaxy, being wide, does not twinkle even from here. Brandon,
-  // 2026-11-29: "maybe twinkling a little bit as well as the galaxies in the far background". So
-  // it is a look, not a measurement. It is off for anyone who asks for less motion, and where
+  // 2026-11-29: "maybe twinkling a little bit as well as the galaxies in the far background",
+  // then "maybe even heavier on the twinkle and more random like an occasional really bright
+  // flash" (the shader below). So it is a look, not a measurement. It is off for anyone who asks for less motion, and where
   // the stars are not drawn by a graphics card. While it is on, the frame is drawn again about
   // 25 times a second.
   const still=typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -406,9 +407,10 @@ const cosmicZoom = (() => {
       cores();
     }
     const tint=[[213,223,255],[255,255,255],[234,223,206],[255,220,174]],strength=[1,.95,.55,.8];
-    const vertex=`attribute vec3 p;attribute vec4 c;attribute float s;attribute float k;attribute float n;
+    const vertex=`attribute vec3 p;attribute vec4 c;attribute float s;attribute float k;attribute float n;attribute float r;
       uniform vec3 R;uniform vec3 D;uniform vec2 sun;uniform vec4 m;uniform vec2 shift;uniform vec2 view;uniform float grain;uniform float gap;uniform float larger;uniform float time;uniform float twinkle;
-      varying vec4 vc;varying float vk;
+      varying vec4 vc;varying float vk;varying float vf;
+      float hash(vec2 q){vec3 h=fract(vec3(q.xyx)*0.1031);h+=dot(h,h.yzx+33.33);return fract((h.x+h.y)*h.z);}
       void main(){
         vec2 css=sun+vec2(dot(p,R),dot(p,D));
         vec2 dev=vec2(m.x*css.x+m.z*css.y,m.y*css.x+m.w*css.y)+shift;
@@ -422,16 +424,29 @@ const cosmicZoom = (() => {
         // A dot round the Sun comes in as the gap left for the cataloged stars closes.
         float shown=clamp((n-gap)/0.12,0.0,1.0);
         vc=vec4(c.rgb,c.a*shown*(k>0.5?1.0:min(1.0,size*size/(whole*whole))));vk=k;
-        // Twinkling, where it is on: one in eight of the brighter stars, each at its own pace,
-        // and the bright knots a little.
-        float h=fract(sin(dot(p,vec3(0.0129898,0.078233,0.037719)))*43758.5453);
-        float wave=sin(time*(3.0+6.0*fract(h*37.0))+h*62.83);
-        vc.a*=1.0+twinkle*(k>0.5?0.2:(h<0.125&&s>0.42?0.55:0.0))*wave;
+        // Twinkling, where it is on (see twinkle above): nearly a third of the brighter stars
+        // flicker, each unevenly (three waves of unrelated speeds), and the bright knots a little.
+        // r is the star's own random number. Brandon, 2026-11-29: "maybe even heavier on the
+        // twinkle and more random like an occasional really bright flash". So now and then a star
+        // flares: in each 2.5-second turn of its own, one star in 500 has one chance in 240 to
+        // light up for about two thirds of a second into a round glow 7 to 16 pixels across. That is about
+        // two flashes a second over the whole disc, however many stars the device draws.
+        float h2=fract(r*7919.0),h3=fract(r*104729.0);
+        float wave=0.55*sin(time*(3.0+6.0*h2)+r*62.83)+0.3*sin(time*(7.0+10.0*h3)+h2*62.83)+0.15*sin(time*(13.0+16.0*fract(r*31.0))+h3*62.83);
+        vc.a=min(1.0,vc.a*(1.0+twinkle*(k>0.5?0.25:(r<0.3&&s>0.38?0.85:0.0))*wave));
+        float beat=time/2.5+h3*13.0,flash=0.0;
+        if(k<0.5&&r<0.002*larger*larger&&hash(vec2(floor(beat),h3*8192.0))<1.0/240.0){float x=(fract(beat)-0.5)*7.5;flash=twinkle*exp(-x*x);}
+        vf=flash;
+        if(flash>0.002){gl_PointSize=max(whole,(7.0+9.0*h2)*scale*(0.35+0.65*flash));vc.a=max(vc.a,flash);}
       }`;
-    const fragment=`precision mediump float;varying vec4 vc;varying float vk;uniform vec3 core;uniform vec3 pinkCore;
+    const fragment=`precision mediump float;varying vec4 vc;varying float vk;varying float vf;uniform vec3 core;uniform vec3 pinkCore;
       void main(){
         float a=vc.a;vec3 rgb=vc.rgb;
-        if(vk>0.5){
+        if(vf>0.002){
+          // A flare: a white core in a soft glow of the star's own colour.
+          float r=length(gl_PointCoord-0.5)*2.0;if(r>1.0)discard;
+          float w=1.0-smoothstep(0.0,0.4,r);rgb=mix(rgb,core,w);a*=max(w,exp(-r*r*3.0)*(1.0-r*r));
+        }else if(vk>0.5){
           float r=length(gl_PointCoord-0.5)*2.0;if(r>1.0)discard;
           // The sprite's gradient: white core, then the ink, then nothing at the rim.
           if(vk<1.5){
@@ -454,11 +469,11 @@ const cosmicZoom = (() => {
         const k=stars.kind[i],knot=k===1,pink=knot&&i%3===0;kind[i]=knot?(pink?2:1):0;
       }
       const buffer=data=>{const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW);return b};
-      const kinds=stars.kind.slice(0,n);
-      return {count:n,kinds,p:buffer(pos),c:buffer(colourData(kinds)),s:buffer(stars.size.subarray(0,n)),k:buffer(kind),n:buffer(stars.near)};
+      const kinds=stars.kind.slice(0,n),own=new Float32Array(n);for(let i=0;i<n;i++)own[i]=Math.random();
+      return {count:n,kinds,p:buffer(pos),c:buffer(colourData(kinds)),s:buffer(stars.size.subarray(0,n)),k:buffer(kind),n:buffer(stars.near),r:buffer(own)};
     }
-    const point=set=>{for(const [name,width] of [['p',3],['c',4],['s',1],['k',1],['n',1]]){gl.bindBuffer(gl.ARRAY_BUFFER,set[name]);gl.vertexAttribPointer(spots[name],width,gl.FLOAT,false,0,0)}};
-    const unload=set=>{for(const name of ['p','c','s','k','n'])gl.deleteBuffer(set[name])};
+    const point=set=>{for(const [name,width] of [['p',3],['c',4],['s',1],['k',1],['n',1],['r',1]]){gl.bindBuffer(gl.ARRAY_BUFFER,set[name]);gl.vertexAttribPointer(spots[name],width,gl.FLOAT,false,0,0)}};
+    const unload=set=>{for(const name of ['p','c','s','k','n','r'])gl.deleteBuffer(set[name])};
     function setup(){
       canvas=document.createElement('canvas');
       // Only a graphics card helps here: a WebGL drawn in software is slower than the 2D path.
@@ -472,7 +487,7 @@ const cosmicZoom = (() => {
       program=gl.createProgram();gl.attachShader(program,shader(gl.VERTEX_SHADER,vertex));gl.attachShader(program,shader(gl.FRAGMENT_SHADER,fragment));
       gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
       gl.useProgram(program);
-      for(const name of ['p','c','s','k','n']){spots[name]=gl.getAttribLocation(program,name);gl.enableVertexAttribArray(spots[name])}
+      for(const name of ['p','c','s','k','n','r']){spots[name]=gl.getAttribLocation(program,name);gl.enableVertexAttribArray(spots[name])}
       sets.push(load(milkyWay));count=sets[0].count;drawn=count;
       for(const u of ['R','D','sun','m','shift','view','grain','gap','larger','core','pinkCore','time','twinkle'])where[u]=gl.getUniformLocation(program,u);
       cores();
@@ -642,7 +657,7 @@ const cosmicZoom = (() => {
           if(x<-radius-4||x>w+radius+4||y<-radius-4||y>h+radius+4)continue;
           // Beyond the scene's depth they come in over a little distance, not at once. Where
           // twinkling is on (see discDots), each shimmers a little at its own slow pace.
-          const shimmer=1+twinkle*.14*Math.sin(now/1000*(1+(n*.618%1))+n*2.4);
+          const shimmer=1+twinkle*(.14*Math.sin(now/1000*(1+(n*.618%1))+n*2.4)+.08*Math.sin(now/1000*(2.3+(n*.382%1))+n*1.7));
           const alpha=sky*ease((depth-2.5*back)/(1.5*back))*(g.faint?.16:.85)*shimmer;
           ctx.save();ctx.globalAlpha=alpha;
           if(g.kind==='dwarf'||radius<2){

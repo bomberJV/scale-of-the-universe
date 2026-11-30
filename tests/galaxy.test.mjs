@@ -285,6 +285,11 @@ test('twinkling is a look, off for anyone who asks for less motion, and it moves
   assert.match(journey, /matchMedia\('\(prefers-reduced-motion: reduce\)'\)\.matches/);
   assert.match(journey, /const twinkle=still\?0:1;/);
   assert.match(journey, /uniform float time;uniform float twinkle;/);
+  // Heavier and uneven, with an occasional flare: one star in 500 (as many whatever the number
+  // drawn) has a chance in 240 every 2.5 seconds.
+  assert.match(journey, /attribute float r;/);
+  assert.match(journey, /if\(k<0\.5&&r<0\.002\*larger\*larger&&hash\(vec2\(floor\(beat\),h3\*8192\.0\)\)<1\.0\/240\.0\)/);
+  assert.match(journey, /\['p',3\],\['c',4\],\['s',1\],\['k',1\],\['n',1\],\['r',1\]/);
   // A frame drawn only to twinkle does not fade labels in or out.
   assert.match(journey, /twinkling=setTimeout\(\(\)=>\{if\(frame===at\)\{twinkling=0;quiet=true;wake\(\)\}else twinkleLater\(\)\},40\)/);
   assert.match(journey, /step=quiet\?0:clamp\(/);

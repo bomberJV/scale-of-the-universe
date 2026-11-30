@@ -276,7 +276,7 @@ test('the stars round the Sun stay until they are a pixel on a sharp screen, the
   // quality screens then they can blend in". They keep their own look until the half-frame is
   // 14,000 light-years and close down to a third of a CSS pixel by 50,000, about the whole disc.
   assert.match(journey, /const settled=ease\(Math\.log\(edge\/14000\)\/Math\.log\(50000\/14000\)\);/);
-  assert.match(journey, /const dot=Math\.max\(\.75-\(\.75-1\/3\)\*settled,size\);/);
+  assert.match(journey, /const dot=Math\.max\(\.75-\(\.75-1\/3\)\*settled,size\)\*1\.6;/);
 });
 
 test('twinkling is a look, off for anyone who asks for less motion, and it moves no labels', () => {

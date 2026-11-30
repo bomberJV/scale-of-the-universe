@@ -54,3 +54,21 @@ test('the page and the note give the counts in the file', () => {
     assert.ok(notes.includes(said(s.count)), `notes.js does not say ${said(s.count)}`);
   }
 });
+
+test('each galaxy has a brightness and a colour, and they spread as the surveys measured them', () => {
+  for (const s of GALAXIES.surveys) {
+    assert.ok(s.look, `${s.key}: no look`);
+    const look = Buffer.from(s.look, 'base64');
+    assert.equal(look.length, 2 * s.count, `${s.key}: ${look.length / 2} looks for ${s.count} galaxies`);
+    // Brightness: log10(L/L*) as (x + 2) * 80. Most within a factor of ten of a typical galaxy; colours both blue and red.
+    let typical = 0, blue = 0, red = 0;
+    for (let i = 0; i < look.length; i += 2) {
+      const x = look[i] / 80 - 2;
+      if (x > -1 && x < 1) typical++;
+      if (look[i + 1] < 100) blue++;
+      if (look[i + 1] > 200) red++;
+    }
+    assert.ok(typical > .9 * s.count, `${s.key}: only ${typical} of ${s.count} within ten times L*`);
+    assert.ok(blue > .05 * s.count && red > .1 * s.count, `${s.key}: ${blue} blue, ${red} red`);
+  }
+});

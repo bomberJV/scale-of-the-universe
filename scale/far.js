@@ -132,7 +132,9 @@ export function load(then) {
     web = m.GALAXIES.surveys.map(s => {
       const bin = atob(s.data), n = bin.length / 6, at = new Float32Array(n * 3);
       for (let i = 0; i < n * 3; i++) { const v = bin.charCodeAt(2 * i) | bin.charCodeAt(2 * i + 1) << 8; at[i] = (v > 32767 ? v - 65536 : v) * s.unit; }
-      return { key: s.key, name: s.name, count: n, at };
+      // Each galaxy's light and colour (see tools/build_galaxies.py), where the file has them.
+      const look = s.look ? Uint8Array.from(atob(s.look), c => c.charCodeAt(0)) : null;
+      return { key: s.key, name: s.name, count: n, at, look };
     });
     then && then();
   }).catch(() => { web = false; then && then(); });
@@ -144,8 +146,31 @@ export function load(then) {
 // So the galaxies near the plane through the Milky Way that faces the viewer are drawn at full
 // strength and the rest fainter the farther they are in front of it or behind, the way a slice
 // of a redshift survey is plotted. Turning the view turns the slice, and walls come and go.
-let pane = null, paneKey = '', sums = null, image = null;
-const TONES = new Uint32Array(2049);
+// Each galaxy is drawn at its own brightness and in its own colour, as the surveys measured them:
+// a galaxy ten times as luminous as a typical one (L*) gives about three times the light here and
+// one much fainter half, so the giants stand out and the faint ones still show; ellipticals
+// and red galaxies are drawn gold, spirals and blue galaxies blue, and only the most crowded
+// places run to white. Where galaxies crowd, in clusters and along the walls, their light also
+// spreads into a soft glow, as a long exposure shows it. Brandon, 2026-11-29: the surveys'
+// galaxies looked bad beside the new Milky Way.
+let pane = null, paneKey = '', sums = null, tints = null, image = null, bloom = null, glow = null, glowTint = null, glowImage = null, spare = null, around = null;
+const Q = 4;   // the glow is worked out on a grid a quarter as fine, and smoothed when it is drawn
+function blur(a, w, h, r, tmp) {
+  // Two box blurs each way come close to a Gaussian about r cells across.
+  for (let pass = 0; pass < 2; pass++) {
+    for (let y = 0; y < h; y++) {
+      let acc = 0; const o = y * w;
+      for (let x = -r; x <= r; x++) acc += a[o + clamp(x, 0, w - 1)];
+      for (let x = 0; x < w; x++) { tmp[o + x] = acc / (2 * r + 1); acc += a[o + Math.min(w - 1, x + r + 1)] - a[o + Math.max(0, x - r)]; }
+    }
+    for (let x = 0; x < w; x++) {
+      let acc = 0;
+      for (let y = -r; y <= r; y++) acc += tmp[clamp(y, 0, h - 1) * w + x];
+      for (let y = 0; y < h; y++) { a[y * w + x] = acc / (2 * r + 1); acc += tmp[Math.min(h - 1, y + r + 1) * w + x] - tmp[Math.max(0, y - r) * w + x]; }
+    }
+  }
+}
+const TONES = new Float32Array(2049);
 function dots(ctx, w, h, right, down, px, ox, oy, W, alpha) {
   const s = Math.min(1.65, ctx.getTransform().a || 1, Math.sqrt(1.4e6 / (w * h))), bw = Math.max(2, Math.round(w * s)), bh = Math.max(2, Math.round(h * s));
   pane ??= document.createElement('canvas');
@@ -153,12 +178,17 @@ function dots(ctx, w, h, right, down, px, ox, oy, W, alpha) {
   // changes every colour a canvas is given (in light mode the sky is pale and the galaxies dark),
   // but these pixels are written directly, so the colours are passed through a context first.
   const pen = pane.getContext('2d'), inked = c => { pen.fillStyle = c; const v = String(pen.fillStyle); return /^#[0-9a-f]{6}$/i.test(v) ? v : c; };
-  const faint = inked('#c4cce8'), crowded = inked('#fff2d6'), rgb = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
-  const key = [bw, bh, px, ox, oy, right, down, faint, crowded].join();
+  const blue = inked('#94afff'), plain = inked('#e9ecf8'), gold = inked('#ffc67e'), crowded = inked('#fff8ee'), rgb = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
+  const key = [bw, bh, px, ox, oy, right, down, blue, plain, gold, crowded].join();
   if (key !== paneKey) {
     paneKey = key;
-    if (pane.width !== bw || pane.height !== bh) { pane.width = bw; pane.height = bh; sums = new Float32Array(bw * bh); image = pane.getContext('2d').createImageData(bw, bh); }
-    sums.fill(0);
+    const gw = Math.ceil(bw / Q), gh = Math.ceil(bh / Q);
+    if (pane.width !== bw || pane.height !== bh) {
+      pane.width = bw; pane.height = bh; sums = new Float32Array(bw * bh); tints = new Float32Array(bw * bh); image = pane.getContext('2d').createImageData(bw, bh);
+      bloom ??= document.createElement('canvas'); bloom.width = gw; bloom.height = gh;
+      glow = new Float32Array(gw * gh); glowTint = new Float32Array(gw * gh); spare = new Float32Array(gw * gh); glowImage = bloom.getContext('2d').createImageData(gw, gh); around = new Float32Array(gw * gh);
+    }
+    sums.fill(0); tints.fill(0); glow.fill(0); glowTint.fill(0);
     // A galaxy is a soft dot about three pixels across while there are few enough light-years to
     // a pixel to tell them apart, and a single pixel's worth of light once they crowd.
     const wide = clamp(1 - Math.log(1 / px / 5e5) / Math.log(6), 0, 1), side = .5 * wide, corner = .18 * wide * wide, k = px * s;
@@ -167,35 +197,65 @@ function dots(ctx, w, h, right, down, px, ox, oy, W, alpha) {
     for (const set of web) {
       // The near survey holds every galaxy it found and the far one a ninth of its own, so from
       // far out the near one would be a white ball in the middle: it is turned down as the frame widens.
-      const a = set.at, lum = set.key === '2mrs' ? 1 - .62 * ease(Math.log(W / 1.2e9) / Math.log(3.5)) : 1;
+      const a = set.at, look = set.look, lum = set.key === '2mrs' ? 1 - .62 * ease(Math.log(W / 1.2e9) / Math.log(3.5)) : 1;
       for (let i = 0; i < a.length; i += 3) {
         const x = x0 + a[i] * ax + a[i + 1] * ay + a[i + 2] * az, y = y0 + a[i] * bx + a[i + 1] * by + a[i + 2] * bz;
         if (x < 1 || y < 1 || x >= bw - 2 || y >= bh - 2) continue;
-        const deep = a[i] * into[0] + a[i + 1] * into[1] + a[i + 2] * into[2], q = lum * (FAINT + (1 - FAINT) * Math.exp(-deep * deep * thick));
+        const g = i / 3, L = look ? Math.pow(10, .8 * (look[2 * g] / 80 - 2)) : 1, red = look ? look[2 * g + 1] / 255 : .5;
+        const deep = a[i] * into[0] + a[i + 1] * into[1] + a[i + 2] * into[2], q = lum * clamp(.5 + .5 * L, .5, 5) * (FAINT + (1 - FAINT) * Math.exp(-deep * deep * thick));
         const xi = x | 0, yi = y | 0, fx = x - xi, fy = y - yi, o = yi * bw + xi;
         // The dot's light is shared between the four pixels round its place, so it does not jump as the view turns.
-        sums[o] += q * (1 - fx) * (1 - fy); sums[o + 1] += q * fx * (1 - fy); sums[o + bw] += q * (1 - fx) * fy; sums[o + bw + 1] += q * fx * fy;
-        if (side > .02) {
-          const c = (fx < .5 ? o : o + 1) + (fy < .5 ? 0 : bw), e = q * side, n = q * corner;
+        const q00 = q * (1 - fx) * (1 - fy), q10 = q * fx * (1 - fy), q01 = q * (1 - fx) * fy, q11 = q * fx * fy;
+        sums[o] += q00; sums[o + 1] += q10; sums[o + bw] += q01; sums[o + bw + 1] += q11;
+        tints[o] += q00 * red; tints[o + 1] += q10 * red; tints[o + bw] += q01 * red; tints[o + bw + 1] += q11 * red;
+        const G = (y / Q | 0) * gw + (x / Q | 0); glow[G] += q; glowTint[G] += q * red;
+        // A soft dot about three pixels across while the galaxies can be told apart, wider for the brightest.
+        const spread = side + (L > 2 ? .15 * Math.min(1, L / 5) * Math.max(wide, .35) : 0);
+        if (spread > .02) {
+          const c = (fx < .5 ? o : o + 1) + (fy < .5 ? 0 : bw), e = q * spread, n = q * (corner + (spread - side) * .5);
           sums[c - 1] += e; sums[c + 1] += e; sums[c - bw] += e; sums[c + bw] += e;
           sums[c - bw - 1] += n; sums[c - bw + 1] += n; sums[c + bw - 1] += n; sums[c + bw + 1] += n;
+          const er = e * red, nr = n * red;
+          tints[c - 1] += er; tints[c + 1] += er; tints[c - bw] += er; tints[c + bw] += er;
+          tints[c - bw - 1] += nr; tints[c - bw + 1] += nr; tints[c + bw - 1] += nr; tints[c + bw + 1] += nr;
         }
       }
     }
     // From sums to light: faint where there is one galaxy, bright and warmer where there are many.
     // How bright a sum is depends on how crowded the picture is (a phone's frame holds the same
-    // galaxies in a seventh of the pixels): a pixel with the usual sum comes out at about a third.
+    // galaxies in a seventh of the pixels): a pixel with the usual sum comes out at about two-fifths.
     let lit = 0, total = 0;
     for (let i = 0; i < sums.length; i++) { const v = sums[i]; if (v > 0) { lit++; total += v; } }
-    const gain = clamp(.45 / Math.pow(total / (lit || 1), .8), .05, 1.5), out = new Uint32Array(image.data.buffer);
-    // (A table from sum to colour, 64 steps to a galaxy's worth of light, saves working it out for every pixel.)
-    const lo = rgb(faint), hi = rgb(crowded);
-    for (let n = 1; n < TONES.length; n++) {
-      const t = 1 - Math.exp(-Math.pow(n / 64, .8) * gain);
-      TONES[n] = (255 * t) << 24 | (lo[2] + (hi[2] - lo[2]) * t) << 16 | (lo[1] + (hi[1] - lo[1]) * t) << 8 | (lo[0] + (hi[0] - lo[0]) * t);
+    const gain = clamp(.6 / Math.pow(total / (lit || 1), .8), .05, 2), out = new Uint32Array(image.data.buffer);
+    // (A table from sum to strength, 64 steps to a galaxy's worth of light, saves working it out for every pixel.)
+    // Colour runs from blue (spirals, the blue cloud) through near-white (no type known) to gold
+    // (ellipticals, the red sequence).
+    const b = rgb(blue), m = rgb(plain), o = rgb(gold), hi = rgb(crowded);
+    const hue = (red, c) => red < .5 ? b[c] + (m[c] - b[c]) * red * 2 : m[c] + (o[c] - m[c]) * (red * 2 - 1);
+    for (let n = 1; n < TONES.length; n++) TONES[n] = 1 - Math.exp(-Math.pow(n / 64, .9) * gain);
+    for (let i = 0; i < sums.length; i++) {
+      const v = sums[i]; if (!(v > 0)) { out[i] = 0; continue; }
+      const t = TONES[Math.min(TONES.length - 1, (v * 64 + 1) | 0)], red = tints[i] / v, white = t > .6 ? ((t - .6) / .4) ** 2 : 0;
+      const r = hue(red, 0), g = hue(red, 1), bl = hue(red, 2);
+      out[i] = (255 * t) << 24 | (bl + (hi[2] - bl) * white) << 16 | (g + (hi[1] - g) * white) << 8 | (r + (hi[0] - r) * white);
     }
-    for (let i = 0; i < sums.length; i++) { const v = sums[i]; out[i] = v > 0 ? TONES[Math.min(TONES.length - 1, (v * 64 + 1) | 0)] : 0; }
     pen.putImageData(image, 0, 0);
+    // The glow: the galaxies' light smoothed over about fifteen pixels, kept only where it stands
+    // well above what is round it (smoothed over about sixty), so the clusters and the walls'
+    // densest knots shine and the voids and the evenly crowded middle do not fog over.
+    blur(glow, gw, gh, 2, spare); blur(glowTint, gw, gh, 2, spare);
+    around.set(glow); blur(around, gw, gh, 8, spare);
+    let mean = 0; for (let i = 0; i < glow.length; i++) mean += glow[i]; mean /= glow.length || 1;
+    const gout = new Uint32Array(glowImage.data.buffer);
+    for (let i = 0; i < glow.length; i++) {
+      // (A few galaxies close together are not a cluster: the glow also needs about fifty within it.)
+      const v = glow[i], over = Math.min(v / (around[i] + .5 * mean || 1) - 1.25, v / Math.max(2 * mean, .4) - 1);
+      if (!(over > 0)) { gout[i] = 0; continue; }
+      const t = .5 * (1 - Math.exp(-over * .9)), red = glowTint[i] / v;
+      gout[i] = (255 * t) << 24 | hue(red, 2) << 16 | hue(red, 1) << 8 | hue(red, 0);
+    }
+    bloom.getContext('2d').putImageData(glowImage, 0, 0);
+    pen.save(); pen.globalCompositeOperation = 'destination-over'; pen.imageSmoothingEnabled = true; pen.drawImage(bloom, 0, 0, gw * Q, gh * Q); pen.restore();
   }
   ctx.save(); ctx.globalAlpha = alpha; ctx.drawImage(pane, 0, 0, w, h); ctx.restore();
 }
@@ -225,7 +285,7 @@ export function draw(ctx, w, h, W, R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) {
     ctx.save(); ctx.globalAlpha = 1 - model; studioScenes.field(ctx, w, h, '#10121c');
     const r = Math.max(disc, 1.6), glow = ctx.createRadialGradient(mx, my, 0, mx, my, Math.max(r * .4, 2.4));
     glow.addColorStop(0, '#fff4dc'); glow.addColorStop(.35, '#ffe2b49a'); glow.addColorStop(1, '#d8dcf000'); ctx.fillStyle = glow; ctx.fillRect(mx - r, my - r, 2 * r, 2 * r);
-    if (disc > 2) { ctx.transform(right[0] * disc, down[0] * disc, right[1] * disc, down[1] * disc, mx, my); ctx.drawImage(Z.picture('spiral'), -1, -1, 2, 2); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = (1 - model) * .55; ctx.drawImage(Z.picture('spiral'), -1, -1, 2, 2); }
+    if (disc > 2) { ctx.transform(right[0] * disc, down[0] * disc, right[1] * disc, down[1] * disc, mx, my); ctx.drawImage(Z.picture('spiral', 'Milky Way'), -1, -1, 2, 2); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = (1 - model) * .55; ctx.drawImage(Z.picture('spiral', 'Milky Way'), -1, -1, 2, 2); }
     ctx.restore();
   }
   boxes.push([mx - Math.max(8, disc * 1.1), my - Math.max(8, disc * 1.1), mx + Math.max(8, disc * 1.1), my + Math.max(8, disc * 1.1)]);
@@ -250,16 +310,16 @@ export function draw(ctx, w, h, W, R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) {
     const [x, y] = at(g.at), radius = g.size / 2 * px, merged = ease((Math.hypot(x - mx, y - my) - 3) / 6);
     if (merged < .01 || x < -radius - 4 || x > w + radius + 4 || y < -radius - 4 || y > h + radius + 4) continue;
     ctx.save(); ctx.globalAlpha = merged;
-    if (g.kind === 'dwarf' || radius < 2) {
+    if (radius < 2) {
       const r = Math.max(1.3, radius * 1.3), f = ctx.createRadialGradient(x, y, 0, x, y, r * 1.8);
       f.addColorStop(0, '#f6efdf'); f.addColorStop(.35, '#e8dfcc90'); f.addColorStop(1, '#e8dfcc00'); ctx.fillStyle = f; ctx.fillRect(x - r * 1.8, y - r * 1.8, r * 3.6, r * 3.6);
     } else {
       const r = Math.max(2.2, radius * (g.kind === 'spiral' ? .34 : .4)), f = ctx.createRadialGradient(x, y, 0, x, y, r);
       f.addColorStop(0, g.kind === 'spiral' ? '#fff4dc' : '#eef0ff'); f.addColorStop(.3, g.kind === 'spiral' ? '#ffe2b49a' : '#dde2fa80'); f.addColorStop(1, '#d8dcf000'); ctx.fillStyle = f; ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
       let ux = dot(g.major, right), uy = dot(g.major, down), vx = dot(g.minor, right), vy = dot(g.minor, down);
-      if (g.kind === 'cloud') { const n = Math.hypot(ux, uy) || 1; [ux, uy] = [ux / n, uy / n]; [vx, vy] = [-uy * .72, ux * .72]; }
-      ctx.transform(ux * radius, uy * radius, vx * radius, vy * radius, x, y); ctx.drawImage(Z.picture(g.kind), -1, -1, 2, 2);
-      if (g.kind === 'spiral' && radius < 90) { ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = merged * .55; ctx.drawImage(Z.picture(g.kind), -1, -1, 2, 2); }
+      if (g.kind !== 'spiral') { const n = Math.hypot(ux, uy) || 1, f = g.kind === 'cloud' ? .72 : 1; [ux, uy] = [ux / n, uy / n]; [vx, vy] = [-uy * f, ux * f]; }
+      ctx.transform(ux * radius, uy * radius, vx * radius, vy * radius, x, y); ctx.drawImage(Z.picture(g.kind, g.name), -1, -1, 2, 2);
+      if (g.kind === 'spiral' && radius < 90) { ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = merged * .55; ctx.drawImage(Z.picture(g.kind, g.name), -1, -1, 2, 2); }
       if (radius > 4) boxes.push([x - radius * .8, y - radius * .8, x + radius * .8, y + radius * .8]);
     }
     ctx.restore();

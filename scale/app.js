@@ -285,11 +285,16 @@ function frame(now) {
     const d = target - lw, step = clamp(d * (1 - Math.exp(-dt * 5)), -pace * dt, pace * dt);
     if (Math.abs(d) < .002) { set(target); target = null; } else set(lw + step);
   } else if (playing) { set(lw + .42 * dt); if (lw >= range.max) setPlaying(false); }
-  // The street and the air move by themselves; past them the frame changes only when the width does.
-  // Light's waves move too, in their own strip, which is drawn alone when nothing else changes.
+  // The street and the air move continuously. The galaxy requests frames as its stars load and twinkle.
   const moving = !reduced && !document.hidden && lw < 3;
-  if (w && range && (dirty || moving)) { draw(); if (dirty) readout(); dirty = settling; }
-  else if (w && range && wavesMove && !reduced && !document.hidden) drawWaves();
+  if (w && range && (dirty || moving)) {
+    const updateReadout = dirty;
+    // draw() can request the next frame, including on the first jump to the Milky Way.
+    dirty = false;
+    draw();
+    if (updateReadout) readout();
+    if (settling) dirty = true;
+  } else if (w && range && wavesMove && !reduced && !document.hidden) drawWaves();
   sound.frame(lw, listenToStreet, !reduced);
   requestAnimationFrame(frame);
 }

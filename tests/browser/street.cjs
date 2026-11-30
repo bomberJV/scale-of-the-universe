@@ -98,6 +98,16 @@ async function run() {
     await page.waitForFunction(() => window.audioState() === 'suspended');
     await page.reload();
     assert.equal(await control.textContent(), 'Sound off');
+    // Jump there with a fresh model. Its first finished frame should appear without another gesture.
+    await page.evaluate(() => {
+      const draw = cosmicZoom.draw;
+      cosmicZoom.draw = function (...args) {
+        if (milkyWay.ready) window.drewReadyGalaxy = true;
+        return draw.apply(this, args);
+      };
+    });
+    await stop('Milky Way');
+    await page.waitForFunction(() => window.drewReadyGalaxy === true);
     await stop('Cars');
     assert.equal(await page.evaluate(() => typeof window.output), 'undefined');
     if (mobile) await control.tap(); else await control.click();

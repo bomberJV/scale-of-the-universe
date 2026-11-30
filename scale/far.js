@@ -225,7 +225,7 @@ export function draw(ctx, w, h, W, R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) {
     ctx.save(); ctx.globalAlpha = 1 - model; studioScenes.field(ctx, w, h, '#10121c');
     const r = Math.max(disc, 1.6), glow = ctx.createRadialGradient(mx, my, 0, mx, my, Math.max(r * .4, 2.4));
     glow.addColorStop(0, '#fff4dc'); glow.addColorStop(.35, '#ffe2b49a'); glow.addColorStop(1, '#d8dcf000'); ctx.fillStyle = glow; ctx.fillRect(mx - r, my - r, 2 * r, 2 * r);
-    if (disc > 2) { ctx.transform(right[0] * disc, down[0] * disc, right[1] * disc, down[1] * disc, mx, my); ctx.drawImage(Z.picture('spiral'), -1, -1, 2, 2); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = (1 - model) * .55; ctx.drawImage(Z.picture('spiral'), -1, -1, 2, 2); }
+    if (disc > 2) { ctx.transform(right[0] * disc, down[0] * disc, right[1] * disc, down[1] * disc, mx, my); ctx.drawImage(Z.picture('spiral', 'Milky Way'), -1, -1, 2, 2); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = (1 - model) * .55; ctx.drawImage(Z.picture('spiral', 'Milky Way'), -1, -1, 2, 2); }
     ctx.restore();
   }
   boxes.push([mx - Math.max(8, disc * 1.1), my - Math.max(8, disc * 1.1), mx + Math.max(8, disc * 1.1), my + Math.max(8, disc * 1.1)]);
@@ -250,16 +250,16 @@ export function draw(ctx, w, h, W, R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) {
     const [x, y] = at(g.at), radius = g.size / 2 * px, merged = ease((Math.hypot(x - mx, y - my) - 3) / 6);
     if (merged < .01 || x < -radius - 4 || x > w + radius + 4 || y < -radius - 4 || y > h + radius + 4) continue;
     ctx.save(); ctx.globalAlpha = merged;
-    if (g.kind === 'dwarf' || radius < 2) {
+    if (radius < 2) {
       const r = Math.max(1.3, radius * 1.3), f = ctx.createRadialGradient(x, y, 0, x, y, r * 1.8);
       f.addColorStop(0, '#f6efdf'); f.addColorStop(.35, '#e8dfcc90'); f.addColorStop(1, '#e8dfcc00'); ctx.fillStyle = f; ctx.fillRect(x - r * 1.8, y - r * 1.8, r * 3.6, r * 3.6);
     } else {
       const r = Math.max(2.2, radius * (g.kind === 'spiral' ? .34 : .4)), f = ctx.createRadialGradient(x, y, 0, x, y, r);
       f.addColorStop(0, g.kind === 'spiral' ? '#fff4dc' : '#eef0ff'); f.addColorStop(.3, g.kind === 'spiral' ? '#ffe2b49a' : '#dde2fa80'); f.addColorStop(1, '#d8dcf000'); ctx.fillStyle = f; ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
       let ux = dot(g.major, right), uy = dot(g.major, down), vx = dot(g.minor, right), vy = dot(g.minor, down);
-      if (g.kind === 'cloud') { const n = Math.hypot(ux, uy) || 1; [ux, uy] = [ux / n, uy / n]; [vx, vy] = [-uy * .72, ux * .72]; }
-      ctx.transform(ux * radius, uy * radius, vx * radius, vy * radius, x, y); ctx.drawImage(Z.picture(g.kind), -1, -1, 2, 2);
-      if (g.kind === 'spiral' && radius < 90) { ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = merged * .55; ctx.drawImage(Z.picture(g.kind), -1, -1, 2, 2); }
+      if (g.kind !== 'spiral') { const n = Math.hypot(ux, uy) || 1, f = g.kind === 'cloud' ? .72 : 1; [ux, uy] = [ux / n, uy / n]; [vx, vy] = [-uy * f, ux * f]; }
+      ctx.transform(ux * radius, uy * radius, vx * radius, vy * radius, x, y); ctx.drawImage(Z.picture(g.kind, g.name), -1, -1, 2, 2);
+      if (g.kind === 'spiral' && radius < 90) { ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = merged * .55; ctx.drawImage(Z.picture(g.kind, g.name), -1, -1, 2, 2); }
       if (radius > 4) boxes.push([x - radius * .8, y - radius * .8, x + radius * .8, y + radius * .8]);
     }
     ctx.restore();

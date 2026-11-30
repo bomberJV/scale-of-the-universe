@@ -220,38 +220,155 @@ const cosmicZoom = (() => {
     const axis=sight.map((v,i)=>-v*Math.cos(tilt)-across[i]*Math.sin(tilt));
     return {name,d,size,kind,at,major,minor:unit(cross(axis,major)),big:kind!=='dwarf',faint:diffuse.has(name)};
   });
-  // One picture for each kind of galaxy, drawn once into a square and laid on the disc with the
-  // disc's own orientation, so its tilt is real while its detail stands in for what is there.
-  const pictures={};
-  function picture(kind){
-    if(pictures[kind])return pictures[kind];
-    const c=document.createElement('canvas');c.width=c.height=256;
-    const g=c.getContext('2d');g.translate(128,128);
-    let s=kind==='spiral'?911:577;const r=()=>{s=(Math.imul(s,1664525)+1013904223)>>>0;return s/4294967296};
-    const gauss=()=>Math.sqrt(-2*Math.log(1-r()))*Math.cos(tau*r());
-    const wash=(radius,stops,sy=1)=>{g.save();g.scale(1,sy);const f=g.createRadialGradient(0,0,0,0,0,radius);for(const [at,ink] of stops)f.addColorStop(at,ink);g.fillStyle=f;g.beginPath();g.arc(0,0,radius,0,tau);g.fill();g.restore()};
-    if(kind==='spiral'){
-      wash(128,[[0,'#fff1d6'],[.08,'#ffe2b6f4'],[.22,'#efd0b0a8'],[.5,'#b4bee86a'],[.8,'#98a6e030'],[1,'#98a6e000']]);
-      // Two arms on logarithmic spirals, about 12 degrees of pitch.
-      for(let arm=0;arm<2;arm++)for(let k=0;k<900;k++){
-        const t=k/900*10.4,radius=15*Math.exp(.205*t)*(1+.07*gauss()),turn=t+arm*Math.PI+.14*gauss();
-        g.globalAlpha=.5+.5*r();g.fillStyle=r()<.06?'#ffb3c6':'#e4eaff';
-        const size=r()<.12?3.4:2.2;g.fillRect(radius*Math.cos(turn)-size/2,radius*Math.sin(turn)-size/2,size,size);
-      }
-      g.globalAlpha=.4;g.strokeStyle='#1b1410';g.lineWidth=3.2;
-      for(let arm=0;arm<2;arm++){g.beginPath();for(let t=1.2;t<9.6;t+=.05){const radius=14*Math.exp(.205*t),turn=t+arm*Math.PI-.22;g.lineTo(radius*Math.cos(turn),radius*Math.sin(turn))}g.stroke()}
-      g.globalAlpha=1;wash(22,[[0,'#fff8e8'],[.4,'#ffe7c2b0'],[1,'#ffd9a000']]);
-    }else if(kind==='cloud'){
-      wash(120,[[0,'#e4e6fa90'],[.5,'#c6cdf246'],[1,'#b4bdf000']],.8);
-      g.save();g.rotate(.2);wash(70,[[0,'#fff2e0c0'],[.5,'#f6e4d060'],[1,'#f0dcc800']],.28);g.restore();
-      for(let k=0;k<46;k++){
-        const x=gauss()*42,y=gauss()*32,radius=6+18*r();
-        const f=g.createRadialGradient(x,y,0,x,y,radius);f.addColorStop(0,r()<.25?'#ffc8d6a0':'#eef0ffa0');f.addColorStop(1,'#eef0ff00');
-        g.fillStyle=f;g.beginPath();g.arc(x,y,radius,0,tau);g.fill();
-      }
-    }else wash(128,[[0,'#f3ecdc'],[.25,'#e6dccab0'],[.6,'#d6cdbd38'],[1,'#d6cdbd00']]);
-    return pictures[kind]=c;
+  // Real stars' colours by spectral class, O to M (Mitchell Charity's blackbody star colours),
+  // and a star's class drawn at random from what its part of a galaxy holds. Along an arm the
+  // brighter stars are mostly young, hot and blue-white, the fainter a mix of white, yellow,
+  // orange and red; between the arms and in a bar the stars are older and warmer. Mixed
+  // together, weighted by their light, the Milky Way's come out at about the tint each part had
+  // when it was one colour, so from far out the galaxy looks as it did. kind: 0 arm, 2 disc, 3 bar.
+  const classes=[[155,176,255],[170,191,255],[202,215,255],[248,247,255],[255,244,234],[255,210,161],[255,204,111]];
+  function classOf(kind,s,random=Math.random){
+    const hot=kind===0?.3+.65*clamp((s-.33)/.5):kind===2?.1:.03,q=random();
+    if(random()<hot)return q<.08?0:q<.55?1:2;
+    const w=kind===0?[.32,.3,.28]:kind===2?[.22,.36,.32]:[.1,.3,.45];
+    return q<w[0]?3:q<w[0]+w[1]?4:q<w[0]+w[1]+w[2]?5:6;
   }
+
+  // One picture for each galaxy behind the scene, built from stars the way the Milky Way is: tens
+  // of thousands of points in real stars' colours over the smooth light of the rest, with
+  // star-forming knots, bars and dust where the galaxy has them. It is laid on the disc with the
+  // disc's own orientation, so its place, size and tilt are real; the detail stands in for what
+  // is there, after each galaxy's known shape: the Large Magellanic Cloud's off-centre bar, its
+  // one arm and the Tarantula Nebula; the Small Magellanic Cloud's bar and wing and NGC 346;
+  // Andromeda's bulge and ring of star formation with its dust; Triangulum's loose arms and
+  // NGC 604; Centaurus A's dust lane. Others get one picture of their kind. (They were painted
+  // with gradients and a few hundred squares until Brandon, 2026-11-29: the new Milky Way "makes
+  // the background galaxies and the individual stars look like shit".) The far page draws the
+  // Milky Way itself this way, from the model's own stars, once it is too small to draw star by
+  // star.
+  const pictures={},special=new Set(['Large Magellanic Cloud','Small Magellanic Cloud','Andromeda','Triangulum','Centaurus A','Milky Way']);
+  const q2=v=>v*v;
+  function picture(kind,name){
+    const key=special.has(name)?name:kind;
+    if(pictures[key])return pictures[key];
+    const N=key==='dwarf'?256:key==='spiral'||key==='cloud'?384:512;
+    const W=new Float32Array(N*N),Rs=new Float32Array(N*N),Gs=new Float32Array(N*N),Bs=new Float32Array(N*N),tau=new Float32Array(N*N);
+    let seed=[...key].reduce((h,c)=>Math.imul(h^c.charCodeAt(0),16777619)>>>0,2166136261);
+    const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296};
+    const gauss=()=>Math.sqrt(-2*Math.log(1-random()))*Math.cos(tau2*random()),tau2=2*Math.PI;
+    // Colours through the page's theme (pixels written directly do not pass its colour hook).
+    const pen=document.createElement('canvas').getContext('2d');
+    const ink=hex=>{pen.fillStyle=hex;const v=String(pen.fillStyle),h=/^#[0-9a-f]{6}$/i.test(v)?v:hex;return [1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255)};
+    const hex=rgb=>'#'+rgb.map(v=>v.toString(16).padStart(2,'0')).join('');
+    const star=classes.map(c=>ink(hex(c))),nebula=ink('#ff6f96'),hot=ink('#ffc2d2'),warm=ink('#ffe6c4'),cool=ink('#c9d5ff'),old=ink('#ffd9a8');
+    // Light added at (x, y) in the picture's own units (−1 to 1), spread over sig pixels.
+    const splat=(x,y,sig,c,b)=>{
+      const px=(x+1)/2*N,py=(y+1)/2*N,reach=Math.ceil(sig*2.6),x0=Math.max(0,Math.floor(px-reach)),x1=Math.min(N-1,Math.ceil(px+reach)),y0=Math.max(0,Math.floor(py-reach)),y1=Math.min(N-1,Math.ceil(py+reach)),k=-1/(2*sig*sig);
+      for(let j=y0;j<=y1;j++)for(let i=x0;i<=x1;i++){const dx=i+.5-px,dy=j+.5-py,g=b*Math.exp((dx*dx+dy*dy)*k);if(g<.002)continue;const o=j*N+i;W[o]+=g;Rs[o]+=g*c[0];Gs[o]+=g*c[1];Bs[o]+=g*c[2]}
+    };
+    // A star: its class's colour, a little larger and brighter the more luminous (b from 0 to 1).
+    const dot=(x,y,cls,b)=>{if(x*x+y*y<.995)splat(x,y,.55+.8*b,star[cls],.18+1.5*b*b)};
+    const pick=hotShare=>{const q=random();if(random()<hotShare)return q<.1?0:q<.6?1:2;return q<.3?3:q<.62?4:q<.9?5:6};
+    // Smooth light over the whole picture, and dust that dims it.
+    const smooth=(f,c,b)=>{for(let j=0;j<N;j++)for(let i=0;i<N;i++){const x=(i+.5)/N*2-1,y=(j+.5)/N*2-1,g=b*f(x,y);if(g<.003)continue;const o=j*N+i;W[o]+=g;Rs[o]+=g*c[0];Gs[o]+=g*c[1];Bs[o]+=g*c[2]}};
+    const dust=f=>{for(let j=0;j<N;j++)for(let i=0;i<N;i++)tau[j*N+i]+=f((i+.5)/N*2-1,(j+.5)/N*2-1)};
+    const knot=(x,y,size)=>{splat(x,y,size*N*.3,nebula,.55);splat(x,y,size*N*.1,hot,.9);for(let n=0;n<8;n++)dot(x+gauss()*size*.35,y+gauss()*size*.35,random()<.7?1:0,.5+.5*random())};
+    const along=(p0,p1,p2,t)=>[(1-t)*(1-t)*p0[0]+2*(1-t)*t*p1[0]+t*t*p2[0],(1-t)*(1-t)*p0[1]+2*(1-t)*t*p1[1]+t*t*p2[1]];
+    // Two-armed spiral: arms from r0 to r1 at a pitch, young stars and knots on them, dust on their inside edge.
+    const arms=(count,pitch,r0,r1,spread,knots,dark)=>{
+      const k=Math.tan(pitch*Math.PI/180),turns=Math.log(r1/r0)/k;
+      for(let arm=0;arm<2;arm++){
+        for(let n=0;n<count;n++){const t=random()*turns,r=r0*Math.exp(k*t),a=t+arm*Math.PI,w=spread*r*gauss();dot((r+w)*Math.cos(a),(r+w)*Math.sin(a),pick(.65),random()**3)}
+        for(let n=0;n<knots;n++){const t=random()*turns,r=r0*Math.exp(k*t),a=t+arm*Math.PI;knot(r*Math.cos(a)+gauss()*.015,r*Math.sin(a)+gauss()*.015,.015+.02*random())}
+        if(dark)dust((x,y)=>{const r=Math.hypot(x,y);if(r<r0*.8||r>r1)return 0;let a=Math.atan2(y,x)-arm*Math.PI-Math.log(r/r0)/k+.12;a=((a%tau2)+tau2)%tau2;const d=Math.min(a,tau2-a)*r;return dark*Math.exp(-d*d/(2*q2(.025*r+.006)))});
+      }
+    };
+    const disc=(count,scale,flat,hotShare,light,colour)=>{
+      for(let n=0;n<count;n++){const r=-scale*Math.log(1-random()*.98),a=random()*tau2;dot(r*Math.cos(a),r*Math.sin(a)*flat,pick(hotShare),random()**6)}
+      smooth((x,y)=>Math.exp(-Math.hypot(x,y/flat)/scale)*(1-Math.min(1,x*x+y*y)),colour,light);
+    };
+    const bulge=(scale,light)=>{
+      for(let n=0;n<4000;n++){const r=Math.abs(gauss())*scale,a=random()*tau2;dot(r*Math.cos(a),r*Math.sin(a),pick(.02),random()**8)}
+      smooth((x,y)=>Math.exp(-Math.hypot(x,y)/(scale*.45)),old,light);
+    };
+    let gain=1.1;
+    if(key==='Large Magellanic Cloud'){
+      // An off-centre bar of older stars, one arm curling north from its west end, and the
+      // Tarantula Nebula, the brightest star-forming region in the Local Group, past its east end.
+      disc(22000,.3,.86,.3,.5,warm);
+      for(let n=0;n<9000;n++)dot(.08+gauss()*.19,.05+gauss()*.065,pick(.08),random()**5);
+      smooth((x,y)=>Math.exp(-q2((x-.08)/.24)-q2((y-.05)/.085)),old,1.3);
+      for(let n=0;n<6000;n++){const [x,y]=along([-.32,0],[-.55,-.62],[.28,-.58],random());dot(x+gauss()*.06,y+gauss()*.06,pick(.75),random()**3)}
+      for(let n=0;n<22;n++){const [x,y]=along([-.32,0],[-.55,-.62],[.28,-.58],random());knot(x+gauss()*.04,y+gauss()*.04,.012+.018*random())}
+      for(let n=0;n<10;n++)knot(.08+(random()-.5)*.8,.05+gauss()*.12,.01+.015*random());
+      splat(.47,-.2,N*.03,nebula,.85);splat(.47,-.2,N*.01,hot,1.8);
+      for(let n=0;n<40;n++){const a=random()*tau2,r=.03+.07*random();splat(.47+r*Math.cos(a),-.2+r*Math.sin(a),N*(.006+.01*random()),nebula,1.2)}
+      for(let n=0;n<300;n++)dot(.47+gauss()*.012,-.2+gauss()*.012,random()<.8?0:1,.5+.5*random());
+      dust((x,y)=>.5*Math.exp(-q2((x-.4)/.06)-q2((y+.12)/.025))+.35*Math.exp(-q2((x-.2)/.12)-q2((y-.18)/.03)));
+    }else if(key==='Small Magellanic Cloud'){
+      // A long bar of mostly young blue stars, a wing reaching east, and NGC 346.
+      const c=Math.cos(.6),s=Math.sin(.6),turn=(u,v)=>[u*c-v*s,u*s+v*c];
+      for(let n=0;n<16000;n++){const [x,y]=turn(gauss()*.36,gauss()*.13);dot(x,y,pick(.55),random()**5)}
+      smooth((x,y)=>{const u=x*c+y*s,v=-x*s+y*c;return Math.exp(-q2(u/.4)-q2(v/.15))},cool,.9);
+      for(let n=0;n<4000;n++){const [x,y]=turn(.42+gauss()*.15,.26+gauss()*.08);dot(x,y,pick(.8),random()**4)}
+      smooth((x,y)=>{const u=x*c+y*s,v=-x*s+y*c;return Math.exp(-q2((u-.42)/.18)-q2((v-.26)/.1))},cool,.25);
+      knot(-.06,-.12,.05);for(let n=0;n<12;n++){const [x,y]=turn(gauss()*.32,gauss()*.1);knot(x,y,.01+.015*random())}
+    }else if(key==='Andromeda'){
+      // A big bright bulge, a ring of star formation about 10 kpc out with dust along it, arms within.
+      bulge(.13,3.2);disc(26000,.3,1,.2,.55,warm);
+      for(let n=0;n<9000;n++){const a=random()*tau2,r=.56+.04*Math.sin(2*a+.6)+gauss()*.028;dot(r*Math.cos(a),r*Math.sin(a),pick(.7),random()**3)}
+      for(let n=0;n<40;n++){const a=random()*tau2,r=.56+.04*Math.sin(2*a+.6)+gauss()*.02;knot(r*Math.cos(a),r*Math.sin(a),.006+.01*random())}
+      arms(2500,9,.22,.9,.05,6,0);
+      dust((x,y)=>{const a=Math.atan2(y,x),r=Math.hypot(x,y),c=.535+.04*Math.sin(2*a+.6);return .9*Math.exp(-q2((r-c)/.018))+.35*Math.exp(-q2((r-.35)/.03))});
+      gain=.9;
+    }else if(key==='Triangulum'){
+      // Loose, many-armed and full of young stars, with NGC 604, one of the largest star-forming regions known.
+      bulge(.05,1.2);disc(16000,.3,1,.35,.45,cool);
+      for(let a=0;a<7;a++){const k=Math.tan(.36),a0=random()*tau2,r0=.15+.2*random(),len=1+random();for(let n=0;n<2400;n++){const t=random()*len,r=r0*Math.exp(k*t),w=gauss()*.04;if(r<.95)dot((r+w)*Math.cos(t+a0),(r+w)*Math.sin(t+a0),pick(.7),random()**3)}}
+      for(let n=0;n<30;n++){const r=.1+.75*random()**.7,a=random()*tau2;knot(r*Math.cos(a),r*Math.sin(a),.006+.01*random())}
+      knot(.36,-.32,.04);
+    }else if(key==='Centaurus A'){
+      // A giant elliptical crossed by a warped lane of dust and young stars.
+      for(let n=0;n<14000;n++){const r=-.22*Math.log(1-random()*.97),a=random()*tau2;dot(r*Math.cos(a),r*Math.sin(a)*.86,pick(.02),random()**7)}
+      smooth((x,y)=>Math.exp(-Math.hypot(x,y/.86)/.13)+.12*Math.exp(-Math.hypot(x,y/.86)/.3),old,2.2);
+      dust((x,y)=>{const c=.06*Math.sin(x*3)+.08*x;return 2.2*Math.exp(-q2((y-c)/.045))*Math.exp(-q2(x/.55))});
+      for(let n=0;n<20;n++){const x=(random()-.5)*.9;knot(x,.06*Math.sin(x*3)+.08*x+(random()-.5)*.1,.008+.01*random())}
+    }else if(key==='Milky Way'){
+      // The model's own stars, seen face on, in the same colours as when it is drawn star by star.
+      const m=milkyWay,S=m.sunToCentre,unit=50000;
+      for(let i=0;i<m.count;i+=2){
+        const k=m.kind[i],x=(m.X[i]-S)/unit,y=m.Y[i]/unit;if(k===1){knot(x,y,.006);continue}
+        const px=(x+1)/2*N-.5,py=(y+1)/2*N-.5,xi=Math.floor(px),yi=Math.floor(py),fx=px-xi,fy=py-yi,c=star[classOf(k,m.size[i],random)],b=(k===2?.24:.44)*m.size[i]*m.size[i]/.09;
+        if(xi<0||yi<0||xi>=N-1||yi>=N-1)continue;
+        for(const [o,f] of [[yi*N+xi,(1-fx)*(1-fy)],[yi*N+xi+1,fx*(1-fy)],[yi*N+N+xi,(1-fx)*fy],[yi*N+N+xi+1,fx*fy]]){const g=b*f;W[o]+=g;Rs[o]+=g*c[0];Gs[o]+=g*c[1];Bs[o]+=g*c[2]}
+      }
+      smooth((x,y)=>Math.exp(-Math.hypot(x,y)/.05),old,3);
+      gain=1.3;
+    }else if(key==='spiral'){
+      bulge(.1,2);disc(14000,.3,1,.25,.5,warm);arms(6000,13,.14,.92,.06,18,.8);
+    }else if(key==='cloud'){
+      disc(9000,.33,.8,.4,.5,cool);
+      for(let c=0;c<6;c++){const x0=gauss()*.3,y0=gauss()*.22;for(let n=0;n<900;n++)dot(x0+gauss()*.08,y0+gauss()*.07,pick(.75),random()**3);knot(x0,y0,.02+.03*random())}
+    }else{
+      // A dwarf spheroidal or an elliptical: old stars, no dust, no star formation.
+      // Spread thin: a faint swarm of old stars, brighter only a little toward the middle.
+      for(let n=0;n<4500;n++){const r=-.36*Math.log(1-random()*.93),a=random()*tau2;dot(r*Math.cos(a),r*Math.sin(a),pick(.02),random()**9)}
+      smooth((x,y)=>Math.exp(-Math.hypot(x,y)/.32)*(1-Math.min(1,x*x+y*y)),old,.55);
+    }
+    const c=document.createElement('canvas');c.width=c.height=N;
+    const g=c.getContext('2d'),img=g.createImageData(N,N),d=img.data;
+    for(let o=0;o<N*N;o++){
+      const w=W[o];if(w<=0)continue;
+      const x=(o%N+.5)/N*2-1,y=(Math.floor(o/N)+.5)/N*2-1,edge=clamp((1-Math.hypot(x,y))/.12);
+      const light=w*Math.exp(-tau[o])*edge,a=1-Math.exp(-light*gain),at=o*4;
+      d[at]=255*Rs[o]/w;d[at+1]=255*Gs[o]/w;d[at+2]=255*Bs[o]/w;d[at+3]=255*a;
+    }
+    g.putImageData(img,0,0);
+    return pictures[key]=c;
+  }
+  // The Magellanic Clouds come into the homepage's pull back: their pictures are made while the
+  // page is idle, not on the frame they first show.
+  if(typeof window!=='undefined'&&typeof document!=='undefined')(window.requestIdleCallback||(f=>setTimeout(f,3000)))(()=>{picture('cloud','Large Magellanic Cloud');picture('cloud','Small Magellanic Cloud')},{timeout:5000});
 
   // Two orthographic views, each a screen-right and a screen-down vector. The first looks
   // down on the planets' orbits; the second is the galaxy shot's view of the disc.
@@ -415,19 +532,7 @@ const cosmicZoom = (() => {
       const hex=pageTheme.tint('#'+rgb.map(v=>v.toString(16).padStart(2,'0')).join(''));
       return [1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255);
     };
-    // Each star has a colour of its own, a real star's: its spectral class, O to M, drawn at random
-    // from what its part of the galaxy holds (classes: Mitchell Charity's blackbody star colours).
-    // Along an arm the brighter stars are mostly young, hot and blue-white, the fainter a mix of
-    // white, yellow, orange and red; between the arms and in the bar the stars are older and
-    // warmer. Mixed together, weighted by their light, they come out at about the tint each part
-    // had when it was one colour, so from far out the galaxy looks as it did.
-    const classes=[[155,176,255],[170,191,255],[202,215,255],[248,247,255],[255,244,234],[255,210,161],[255,204,111]];
-    function classOf(kind,s){
-      const hot=kind===0?.3+.65*clamp((s-.33)/.5):kind===2?.1:.03,q=Math.random();
-      if(Math.random()<hot)return q<.08?0:q<.55?1:2;
-      const w=kind===0?[.32,.3,.28]:kind===2?[.22,.36,.32]:[.1,.3,.45];
-      return q<w[0]?3:q<w[0]+w[1]?4:q<w[0]+w[1]+w[2]?5:6;
-    }
+    // Each star's colour is its own, a real star's (classes and classOf, above the pictures).
     function colourData(kinds,tones){
       const col=new Float32Array(kinds.length*4),inks=classes.map(themed),blue=themed([198,214,255]),pink=themed([255,179,198]);
       for(let i=0;i<kinds.length;i++){const k=kinds[i],knot=k===1,rgb=knot?(i%3===0?pink:blue):inks[tones[i]],at=i*4;col[at]=rgb[0];col[at+1]=rgb[1];col[at+2]=rgb[2];col[at+3]=strength[k]}
@@ -702,7 +807,7 @@ const cosmicZoom = (() => {
           const shimmer=1+twinkle*(.14*Math.sin(now/1000*(1+(n*.618%1))+n*2.4)+.08*Math.sin(now/1000*(2.3+(n*.382%1))+n*1.7));
           const alpha=sky*ease((depth-2.5*back)/(1.5*back))*(g.faint?.16:.85)*shimmer;
           ctx.save();ctx.globalAlpha=alpha;
-          if(g.kind==='dwarf'||radius<2){
+          if(radius<2){
             const r=Math.max(1.1,radius*1.3),f=ctx.createRadialGradient(x,y,0,x,y,r*1.8);
             f.addColorStop(0,'#f6efdf');f.addColorStop(.35,'#e8dfcc90');f.addColorStop(1,'#e8dfcc00');
             ctx.fillStyle=f;ctx.fillRect(x-r*1.8,y-r*1.8,r*3.6,r*3.6);
@@ -712,9 +817,9 @@ const cosmicZoom = (() => {
             ctx.fillStyle=f;ctx.fillRect(x-r,y-r,2*r,2*r);
             let ux=dot(g.major,right)*k,uy=dot(g.major,down)*k,vx=dot(g.minor,right)*k,vy=dot(g.minor,down)*k;
             // The clouds are irregular and thick, not thin discs: from any side they stay a blob.
-            if(g.kind==='cloud'){const n=Math.hypot(ux,uy)||1;[ux,uy]=[ux/n*k,uy/n*k];[vx,vy]=[-uy*.72,ux*.72]}
-            ctx.transform(ux*g.size/2,uy*g.size/2,vx*g.size/2,vy*g.size/2,x,y);ctx.drawImage(picture(g.kind),-1,-1,2,2);
-            if(g.kind==='spiral'&&radius<90){ctx.globalCompositeOperation='lighter';ctx.globalAlpha=alpha*.55;ctx.drawImage(picture(g.kind),-1,-1,2,2)}
+            if(g.kind!=='spiral'){const n=Math.hypot(ux,uy)||1;[ux,uy]=[ux/n*k,uy/n*k];[vx,vy]=[-uy*(g.kind==='cloud'?.72:1),ux*(g.kind==='cloud'?.72:1)]}
+            ctx.transform(ux*g.size/2,uy*g.size/2,vx*g.size/2,vy*g.size/2,x,y);ctx.drawImage(picture(g.kind,g.name),-1,-1,2,2);
+            if(g.kind==='spiral'&&radius<90){ctx.globalCompositeOperation='lighter';ctx.globalAlpha=alpha*.55;ctx.drawImage(picture(g.kind,g.name),-1,-1,2,2)}
           }
           ctx.restore();
           if(radius>9&&g.big)label(g.name+' · '+lightYears(g.d),x,y,alpha*notes*ease((radius-9)/12)*.85,'#c9d3e4',false,radius*.6+6);

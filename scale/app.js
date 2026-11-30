@@ -229,9 +229,20 @@ function draw() {
         ctx.save(); ctx.globalAlpha = keep * clamp(soft / 14, 0, .45); ctx.fillStyle = "#0a120f"; ctx.fillRect(0, 0, w, h); ctx.restore();
       }
       // The walker and his dog stay sharp: the lens is focused on his hand.
+      // While they fade into the skin below, they are drawn whole on a layer of their own and the
+      // layer fades, so their hidden sides never show through.
       const sharp = 1 - below(W, .016, .026);
       if (sharp > .01) {
-        const pair = street(ctx, w, h, W, clock, sharp, camera.streetView(W), streetLens, barking(), true, aim(cityViews.midtown.centre), 'pair');
+        let layer = ctx;
+        if (sharp < .995) {
+          const dpr = canvas.width / w;
+          pairLayer ??= document.createElement("canvas");
+          if (pairLayer.width !== canvas.width || pairLayer.height !== canvas.height) { pairLayer.width = canvas.width; pairLayer.height = canvas.height; }
+          const own = pairLayer.getContext("2d");
+          if (own) { layer = own; layer.setTransform(1, 0, 0, 1, 0, 0); layer.clearRect(0, 0, pairLayer.width, pairLayer.height); layer.setTransform(dpr, 0, 0, dpr, 0, 0); }
+        }
+        const pair = street(layer, w, h, W, clock, layer === ctx ? sharp : 1, camera.streetView(W), streetLens, barking(), true, aim(cityViews.midtown.centre), 'pair');
+        if (layer !== ctx) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = sharp; ctx.drawImage(pairLayer, 0, 0); ctx.restore(); }
         if (pair.objects?.length) { const base = cityFound; cityFound = { ...pair, pick: (x, y) => pair.pick(x, y) || (base && base.pick(x, y)) }; seenPuppy = pair.puppy || seenPuppy; }
       }
     }
@@ -266,7 +277,7 @@ function draw() {
 }
 // The wavelengths that fit this frame, in their strip.
 function drawWaves() { wavesMove = waves(sctx, w, stripTall, 10 ** lw, reduced ? 0 : clock); }
-let vignette = null, back = null, cityFound = null, wavesMove = false, settling = false, stripTall = 0;
+let vignette = null, back = null, pairLayer = null, cityFound = null, wavesMove = false, settling = false, stripTall = 0;
 // A ruler in the corner: a round length and how long it is at this width.
 function rule(W) {
   const want = W * Math.min(.22, 150 / w), e = 10 ** Math.floor(Math.log10(want)), len = [5, 2, 1].map(m => m * e).find(m => m <= want * 1.0001), px = len / W * w, x = 16, y = h - 18;

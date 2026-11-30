@@ -551,7 +551,7 @@ const cosmicZoom = (() => {
   // many draws in a row were slow.
   const plain={shown:0,cost:0,slow:0};
   if(typeof pageTheme!=='undefined')pageTheme.onChange(()=>{makeSprites();discDots.retheme();for(const k in pictures)delete pictures[k]});
-  function draw(ctx,w,h,fold,q,sheet,spin=0,push=1,rims=0,pose=null,turn=null,zoom=1){
+  function draw(ctx,w,h,fold,q,sheet,spin=0,push=1,rims=0,pose=null,turn=null,zoom=1,onSource=null){
     const reach=.4*Math.min(w,h),largest=Math.max(w,h),globe=Math.min(w*.3,h*.36),narrow=w<700;
     const now=performance.now(),step=quiet?0:clamp((now-lastTime)/260,.02,.34);lastTime=now;frame++;quiet=false;
     const centre=[w/2,h/2],home=studioScenes.sunPoint(w,h,.4,true);
@@ -659,6 +659,7 @@ const cosmicZoom = (() => {
           // twinkling is on (see discDots), each shimmers a little at its own slow pace.
           const shimmer=1+twinkle*(.14*Math.sin(now/1000*(1+(n*.618%1))+n*2.4)+.08*Math.sin(now/1000*(2.3+(n*.382%1))+n*1.7));
           const alpha=sky*ease((depth-2.5*back)/(1.5*back))*(g.faint?.16:.85)*shimmer;
+          if(onSource&&g.big)onSource(g.name,x,y,depth/(depth+back),alpha*.35);
           ctx.save();ctx.globalAlpha=alpha;
           if(g.kind==='dwarf'||radius<2){
             const r=Math.max(1.1,radius*1.3),f=ctx.createRadialGradient(x,y,0,x,y,r*1.8);
@@ -716,6 +717,18 @@ const cosmicZoom = (() => {
       // gap closes as the half-frame grows from 4,000 to 12,000 light-years: the model's stars
       // round the Sun come in one by one, the nearest last.
       const gap=1-ease(Math.log(edge/4000)/Math.log(3));
+      // Sample the same disc on every device, including the small set drawn without WebGL.
+      if(onSource&&m.ready){
+        const into=cross(right,down),extent=Math.min(m.few,8000);
+        for(let i=73;i<extent;i+=499){
+          if(m.near[i]<=gap)continue;
+          const X=m.X[i],Y=m.Y[i],Z=m.Z[i];
+          const x=sunX+X*r0+Y*r1+Z*r2,y=sunY+X*d0+Y*d1+Z*d2;
+          const depth=clamp(.5+(X*into[0]+Y*into[1]+Z*into[2])/(2*edge));
+          const level=ease((m.near[i]-gap)/.12)*clamp(.36+.45*m.size[i]);
+          onSource('disc-'+i,x,y,depth,level);
+        }
+      }
       // The graphics card draws the disc's stars in one call where it can. Without one they
       // cannot all be drawn one by one in a frame, so only the model's first `few` are (a fair
       // sample of the whole, with every bright knot), each larger by as much as keeps the
@@ -820,6 +833,9 @@ const cosmicZoom = (() => {
         named.push({i,name,x,y,alpha,rank:edge<30?starDistance[i]+(name==='Proxima Centauri'?.3:0)-100:apparent});
       }
       named.sort((a,b)=>a.rank-b.rank);
+      if(onSource)for(let n=0;n<Math.min(12,named.length);n++){
+        const star=named[n];onSource(star.name,star.x,star.y,starDistance[star.i]/edge,star.alpha);
+      }
       // Fewer names once the catalogued stars have shrunk to a small patch round the Sun.
       let written=0;const most=Math.min(narrow?7:14,Math.round(Math.min(edge,far)*zl/42));
       for(const star of named){
@@ -905,6 +921,7 @@ const cosmicZoom = (() => {
     if(system*lanes>.01){
       // The Sun's true disc is smaller than a pixel at this scale, so its glow marks it.
       const core=Math.max(1.6,sunRadius*z),halo=core*4+16*system*lanes;
+      if(onSource)onSource('Sun',sunX,sunY,.25,system*lanes);
       const glow=ctx.createRadialGradient(sunX,sunY,0,sunX,sunY,halo);
       glow.addColorStop(0,'#fff8e0');glow.addColorStop(.18,'#ffe2a0d0');glow.addColorStop(.5,'#ffb86a40');glow.addColorStop(1,'#ff9d5a00');
       ctx.save();ctx.globalAlpha=system*lanes;ctx.fillStyle=glow;ctx.fillRect(sunX-halo,sunY-halo,2*halo,2*halo);ctx.restore();

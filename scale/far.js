@@ -201,7 +201,7 @@ function dots(ctx, w, h, right, down, px, ox, oy, W, alpha) {
 }
 
 const SIDE = new Map();
-export function draw(ctx, w, h, W, R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) {
+export function draw(ctx, w, h, W, R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], onSource = null) {
   const W1 = start(w, h), px = w / W, largest = Math.max(w, h), home = Z.finished(w, h), sw = swing(w, h);
   // The turn and the move to the Local Group's middle are done by 1.6 million light-years across.
   const t = ease(Math.log(W / W1) / Math.log(1.6e6 / W1)), t2 = web ? ease(Math.log(W / 1.6e9) / Math.log(2.25)) : 0;
@@ -220,7 +220,7 @@ export function draw(ctx, w, h, W, R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) {
 
   // The Milky Way: the homepage's model while it is large enough to show, then one small picture.
   const model = ease((disc - 22) / 30);
-  if (model > 0) Z.draw(ctx, w, h, 0, 1, null, 0, 1, 0, { x: mx, y: my, r: home.poseRadius * disc / home.discRadius, normal: Z.axis, fit: 1 }, [[dot(right, S0), dot(right, S1), dot(right, S2)], [dot(down, S0), dot(down, S1), dot(down, S2)]]);
+  if (model > 0) Z.draw(ctx, w, h, 0, 1, null, 0, 1, 0, { x: mx, y: my, r: home.poseRadius * disc / home.discRadius, normal: Z.axis, fit: 1 }, [[dot(right, S0), dot(right, S1), dot(right, S2)], [dot(down, S0), dot(down, S1), dot(down, S2)]], 1, model > .5 ? onSource : null);
   if (model < 1) {
     ctx.save(); ctx.globalAlpha = 1 - model; studioScenes.field(ctx, w, h, '#10121c');
     const r = Math.max(disc, 1.6), glow = ctx.createRadialGradient(mx, my, 0, mx, my, Math.max(r * .4, 2.4));
@@ -249,6 +249,7 @@ export function draw(ctx, w, h, W, R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) {
   for (const g of galaxies) {
     const [x, y] = at(g.at), radius = g.size / 2 * px, merged = ease((Math.hypot(x - mx, y - my) - 3) / 6);
     if (merged < .01 || x < -radius - 4 || x > w + radius + 4 || y < -radius - 4 || y > h + radius + 4) continue;
+    if (onSource) onSource(g.name, x, y, g.d / (g.d + W * .5), merged * (g.big ? 1 : .35));
     ctx.save(); ctx.globalAlpha = merged;
     if (g.kind === 'dwarf' || radius < 2) {
       const r = Math.max(1.3, radius * 1.3), f = ctx.createRadialGradient(x, y, 0, x, y, r * 1.8);
@@ -271,6 +272,7 @@ export function draw(ctx, w, h, W, R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) {
   if (clustered > .01) for (const c of CLUSTERS) {
     const [x, y] = at(c.at), r = Math.max(3, c.r * px), merged = ease((Math.hypot(x - mx, y - my) - 6) / 10);
     if (x < -r || x > w + r || y < -r || y > h + r || merged < .01) continue;
+    if (onSource) onSource(c.name, x, y, c.d / (c.d + W * .5), clustered * merged);
     const f = ctx.createRadialGradient(x, y, 0, x, y, r); f.addColorStop(0, '#f3e6d0d0'); f.addColorStop(.4, '#d9c8e860'); f.addColorStop(1, '#b9b4e000');
     // Among its own galaxies a cluster needs only a faint glow to be found by.
     ctx.save(); ctx.globalAlpha = clustered * merged * (web ? .4 : 1); ctx.fillStyle = f; ctx.fillRect(x - r, y - r, 2 * r, 2 * r); ctx.restore();
@@ -310,6 +312,7 @@ export function draw(ctx, w, h, W, R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) {
   const deep = ease(Math.log(W / 1.5e9) / Math.log(3));
   if (deep > .01) for (const d of DISTANT) {
     const [x, y] = at(d.at), merged = ease((Math.hypot(x - mx, y - my) - 6) / 10); if (merged < .01) continue;
+    if (onSource) { const distance = Math.hypot(...d.at); onSource(d.name, x, y, distance / (distance + W * .5), deep * merged); }
     ctx.save(); ctx.globalAlpha = deep * merged; ctx.strokeStyle = '#e9c79a'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, y - 4.5); ctx.lineTo(x + 4.5, y); ctx.lineTo(x, y + 4.5); ctx.lineTo(x - 4.5, y); ctx.closePath(); ctx.stroke(); ctx.restore();
     labels.push({ text: w < 600 && d.short ? d.short : d.name, x, y, alpha: deep * merged * ease((Math.hypot(x - mx, y - my) - 40) / 30), ink: '#ecd3ae', gap: 10, rank: 2 });
   }

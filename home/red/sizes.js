@@ -379,30 +379,68 @@ const redSizes = (() => {
   const SPARROW = { L: .16, span: .22, flap: 13, body: '#8c6a4a', breast: '#bcb5aa', wing: '#7a5236', tip: '#3b2a1e', bar: '#efe9df', neck: '#8d8d8d', head: '#8d8d8d', tail: '#5e4430', tailTip: '#4a3526', beak: '#3a3530', eye: '#1a1410', head_r: .1, bib: '#26221e' };
   function flier(B, t, K, a, f, name) {
     const L = K.L, H = B.as(B.alpha * a), q = x => times(x, L);
-    H.e(q([0, 0, 0]), q([.26, .14, .13]), K.body);
-    H.e(q([.12, -.02, 0]), q([.16, .13, .12]), K.breast, { bias: .01 * L });
-    H.e(q([.25, .05, 0]), q([.1, .09, .09]), K.neck, { bias: .01 * L });
-    H.e(q([.33, .08, 0]), q([K.head_r, K.head_r, K.head_r * .92]), K.head, { bias: .02 * L });
-    if (K.bib) H.e(q([.27, .0, 0]), q([.04, .05, .075]), K.bib, { bias: .015 * L });
-    H.k(q([.4, .075, 0]), .02 * L, q([.48, .06, 0]), .005 * L, K.beak);
-    for (const sd of SIDES) H.e(q([.36, .1, sd * .065]), q([.016, .016, .01]), K.eye, { bias: .04 * L });
-    H.e(q([-.38, -.01, 0]), q([.17, .015, .08]), K.tail, { bias: -.01 * L }); H.e(q([-.5, -.012, 0]), q([.05, .014, .085]), K.tailTip, { bias: -.005 * L });
-    // The wings, each two plates (the inner wing and the hand) that beat about the body's axis.
-    const beat = Math.sin(t * K.flap) * .85, half = K.span / 2 / L;
+    const detail = ease((K.span * B.px - 13) / 53);
+    H.e(q([-.015, 0, 0]), q([.275, .13, .12]), K.body);
+    H.e(q([.11, -.028, 0]), q([.17, .115, .115]), K.breast);
+    H.e(q([-.082, .052, 0]), q([.18, .092, .105]), tone(K.body, -.10));
+    H.k(q([.08, .025, 0]), .099 * L, q([.286, .077, 0]), .071 * L, K.neck);
+    H.e(q([.332, .081, 0]), q([K.head_r * 1.09, K.head_r, K.head_r * .95]), K.head);
+    if (K.bib) H.e(q([.274, .007, 0]), q([.049, .052, .068]), K.bib);
+    H.k(q([.397, .074, 0]), .022 * L, q([.496, .056, 0]), .002 * L, K.beak);
     for (const sd of SIDES) {
-      // A point x along the body and z out along the wing, the wing raised by `beat` and its
-      // hand bent a little behind the beat.
-      const fold = Math.sin(t * K.flap - .6) * .35, P = (x, z) => { const ang = beat + (z > .5 ? fold * (z - .5) * 2 : 0); return q([x, z * Math.sin(ang), sd * z * Math.cos(ang)]); };
-      const inner = [[.16, .08], [.15, .3], [.11, .52], [-.13, .54], [-.2, .32], [-.21, .08]].map(([x, z]) => P(x, z));
-      const outer = [[.11, .52], [.07, half * .72], [0, half * .9], [-.08, half], [-.15, half * .9], [-.2, half * .7], [-.13, .54]].map(([x, z]) => P(x, z));
-      H.p(inner, K.wing, { bias: .02 * L }); H.p(outer, K.tip, { bias: .02 * L });
-      H.l([P(.04, .18), P(.0, .46)], .03 * L, K.bar, { min: .6 }); H.l([P(-.06, .18), P(-.1, .46)], .03 * L, K.bar, { min: .6 });
+      H.e(q([.356, .099, sd * .073]), q([.017, .016, .011]), K.eye);
+      if (detail > .01) {
+        H.e(q([.359, .101, sd * .081]), q([.009, .009, .006]), '#1c1c1d', { alpha: detail });
+        H.e(q([.364, .105, sd * .085]), q([.004, .003, .003]), '#d7e7e5', { alpha: detail });
+        if (K === PIGEON) {
+          H.e(q([.405, .083, sd * .010]), q([.027, .013, .015]), '#c4bab4', { alpha: detail });
+          H.e(q([.232, .058, sd * .060]), q([.068, .049, .031]), '#547f79', { alpha: detail * .84 });
+          H.l([q([.207, .016, sd * .078]), q([.240, .031, sd * .080]), q([.272, .053, sd * .066])],
+            .014 * L, '#8a718b', { min: .35, bias: .01 * L, alpha: detail * .85 });
+        }
+        H.l([q([-.045, -.092, sd * .052]), q([-.158, -.126, sd * .064]), q([-.195, -.115, sd * .052])], .009 * L, '#9a6d61', { min: .4, alpha: detail });
+      }
+    }
+    // The tail fans from one narrow root; the dark terminal band stays on each feather.
+    for (let k = -3; k <= 3; k++) {
+      const z = k * .027, tip = -.54 + Math.abs(k) * .012, y = -.008 - Math.abs(k) * .003;
+      H.p([q([-.16, y, z * .35 - .016]), q([tip + .025, y, z - .019]), q([tip, y, z - .011]),
+        q([tip + .004, y, z + .014]), q([tip + .032, y, z + .019]), q([-.15, y, z * .38 + .018])], tone(K.tail, k % 2 ? .02 : -.035));
+      H.p([q([tip + .066, y + .002, z - .017]), q([tip + .014, y + .002, z - .015]),
+        q([tip + .006, y + .002, z + .012]), q([tip + .063, y + .002, z + .017])], K.tailTip, { bias: .004 * L, alpha: .8 });
+    }
+    const phase = t * K.flap + (K === PIGEON ? .78 : 1.6), glide = ease((Math.sin(t * .89 + K.L * 12) + .2) / .85);
+    const beat = Math.sin(phase) * (.87 - .50 * glide) + glide * .11, half = K.span / (2 * L);
+    for (const sd of SIDES) {
+      const fold = Math.sin(phase - .68) * (.50 - .25 * glide);
+      const P = (x, u, rise = 0) => {
+        const z = .062 + (half - .062) * u, angle = beat + fold * ease((u - .38) / .62);
+        return q([x, z * Math.sin(angle) + .048 * Math.sin(Math.PI * u) + rise, sd * z * Math.cos(angle)]);
+      };
+      H.p([P(.115, 0), P(.20, .24), P(.18, .42), P(.10, .58), P(-.045, .66),
+        P(-.194, .61), P(-.254, .43), P(-.245, .27), P(-.195, .11), P(-.14, 0)], K.wing);
+      // Outer primaries sweep backwards. Rounded secondaries overlap from root to wrist.
+      for (let k = 0; k < 8; k++) {
+        const u = k / 7, start = .31 + .29 * u, end = .52 + .48 * u, tip = -.256 + .16 * u;
+        const feather = [P(.107 - .04 * u, start), P(-.02, (start + end) / 2 + .035), P(tip + .042, end + .008),
+          P(tip, end), P(tip + .014, end - .038), P(-.076, (start + end) / 2 - .035)];
+        H.p(feather, tone(K.tip, .03 + (k % 3) * .065), { alpha: .87, bias: .006 * L });
+      }
+      if (detail > .01) {
+        for (let k = 0; k < 7; k++) {
+          const u = .04 + k * .058;
+          H.p([P(.104, u), P(.078, u + .078), P(-.151, u + .138), P(-.204, u + .102), P(-.171, u + .065)],
+            tone(K.wing, -.05 + .065 * (k % 3)), { bias: .011 * L, alpha: detail * .82 });
+        }
+        H.l([P(.034, .14, .007), P(.016, .29, .011), P(-.023, .45, .008)], .022 * L, K.bar, { min: .4, alpha: detail * .92, bias: .02 * L });
+        H.l([P(-.065, .16, .007), P(-.084, .31, .011), P(-.124, .46, .008)], .026 * L, K.bar, { min: .4, alpha: detail * .94, bias: .02 * L });
+      }
     }
     H.dim(q([-.55, -.22, 0]), q([.48, -.22, 0]), [0, -1, 0], -.3 * L, Math.round(L * 100) + ' cm', { focus: f });
     H.name(q([.1, .5, 0]), name, { focus: f, leader: true });
   }
-  function pigeon(B, t, view) { const a = between(view.S, 7, 4, .78, .58); if (a > .01) flier(B, t, PIGEON, a, B.focus, 'Rock pigeon · about 32 cm, wings 60 cm across'); }
-  function sparrow(B, t, view) { const a = between(view.S, 3, 1.8, .36, .27); if (a > .01) flier(B, t, SPARROW, a, B.focus, 'House sparrow · about 16 cm long'); }
+  function pigeon(B, t, view) { const a = view.explorer ? presence(PIGEON.span, view.S, [1, 2.4]) : between(view.S, 7, 4, .78, .58); if (a > .01) flier(B, t, PIGEON, a, B.focus, 'Rock pigeon · about 32 cm, wings 60 cm across'); }
+  function sparrow(B, t, view) { const a = view.explorer ? presence(SPARROW.span, view.S, [1, 2.4]) : between(view.S, 3, 1.8, .36, .27); if (a > .01) flier(B, t, SPARROW, a, B.focus, 'House sparrow · about 16 cm long'); }
   // How the things in the air move (Brandon, 2026-11-21: "how things come in and where they are
   // placed like the birds flying in and the mosquito it feels kinda clunky"). None crosses the
   // frame with the scroll any more. Each has its own place in the street's air, round the point
@@ -480,6 +518,12 @@ const redSizes = (() => {
   function bee(B, t, view) {
     const S = view.S, a = between(S, .6, .3, 1.3e-2, 9e-3); if (a < .01) return;
     const H = B.as(B.alpha * a);
+    if (view.explorer) {
+      const p = B.pl.s([0, 0, 0]), pan = 2 * p[0] / view.w - 1, vert = 2 * p[1] / view.h - 1;
+      const level = H.alpha * (1 - ease((Math.max(Math.abs(pan), Math.abs(vert)) - .76) / .38));
+      const apparentSize = 13 * B.px * p[3] / Math.min(view.w, view.h);
+      if (level > .008) view.bee = { pan: clamp(pan, -1, 1), depth: 1 - ease(Math.log(apparentSize / .022) / Math.log(16)), level };
+    }
     const leg = '#2a2016', amber = '#d8962e', dark = '#2a1f14';
     for (const s of SIDES) for (let k = 0; k < 3; k++) {
       const hip = [2.2 - k * .8, -1.3, s * .7], knee = [2.6 - k * 1.5, -2.6, s * 2.1], foot = [3.1 - k * 2.4, -3.7 - (k === 2 ? .4 : 0), s * 2.5 + Math.sin(t * 2 + k) * .1];
@@ -491,7 +535,8 @@ const redSizes = (() => {
     H.k([-6.6, -.4, 0], .14, [-7.2, -.55, 0], .03, dark);
     H.k([-.1, -.1, 0], .5, [.5, 0, 0], .6, '#3a2a18');
     H.e([1.8, .1, 0], [2.0, 1.9, 1.9], '#7d5426');
-    if (B.px * .1 > .8) for (const d of FUZZ) { const c = [1.8, .1, 0]; H.l([add(c, times(d, 1.8)), add(c, times(add(d, [0, .15, 0]), 2.25))], .03, '#d8b06a', { alpha: .45, min: .5, bias: .1 }); }
+    const hairDetail = ease((B.px * .1 - .36) / .9);
+    if (hairDetail > .01) for (const d of FUZZ) { const c = [1.8, .1, 0]; H.l([add(c, times(d, 1.8)), add(c, times(add(d, [0, .15, 0]), 2.25))], .03, '#d8b06a', { alpha: .45 * hairDetail, min: .5, bias: .1 }); }
     H.e([4.5, 0, 0], [1.2, 1.55, 1.75], '#2c2118');
     for (const s of SIDES) {
       H.e([4.6, .35, s * 1.35], [.95, 1.2, .45], '#14100c', { bias: .2 });
@@ -598,7 +643,8 @@ const redSizes = (() => {
     if (pollen > .01) for (const [i, [x, y, z, k]] of GRAINS.entries()) {
       const r = 9.5 * k, c = [x, y, z], P = B.as(B.alpha * pollen);
       P.e(c, [r, r, r], '#d9c46a');
-      if (r * B.px > 5) for (const d of SPINES) P.k(add(c, times(d, r * .96)), r * .11, add(c, times(d, r * 1.24)), r * .02, '#efe0a0');
+      const spines = ease((r * B.px - 2.5) / 6);
+      if (spines > .01) for (const d of SPINES) P.k(add(c, times(d, r * .96)), r * .11, add(c, times(d, r * 1.24)), r * .02, '#efe0a0', { alpha: spines });
       if (!i) { P.dim([x - r, y, z], [x + r, y, z], [0, -1, 0], -(y - r - 9), '20 µm', { size: 3.6e-5 }); P.name([x + r * .8, y + r * 1.3, z], 'Ragweed pollen · about 20 µm', { size: 3.6e-5, leader: true }); }
     }
     // The droplet: a ball of water from a cough, 140 µm across; inside it, a faint tint.
@@ -653,7 +699,8 @@ const redSizes = (() => {
     const C = B.as(B.alpha * whole), cellF = focusOf(index.cell, S), nucF = focusOf(index.nucleus, S);
     // The floor of the cell, under everything in it, and the membrane over it (faint).
     C.p(CELL_EDGE.map(([x, y]) => [x, y, -1]), '#4a2a42', { alpha: .85, edge: '#e3a9c4', edgeAlpha: .55, edgeWidth: 1.2, plain: true });
-    if (B.px * CELL_R > 60) { const g = between(S, 3e-4, 1.2e-4, 3e-6, 1.6e-6); for (const p of GRANULES) C.f(p, (ctx, s) => { ctx.globalAlpha = C.alpha * g * .4; ctx.fillStyle = '#c995b0'; ctx.fillRect(s[0], s[1], 1.2, 1.2); }); }
+    const granuleDetail = ease((B.px * CELL_R - 32) / 65) * between(S, 3e-4, 1.2e-4, 3e-6, 1.6e-6);
+    if (granuleDetail > .01) for (const p of GRANULES) C.f(p, (ctx, s) => { ctx.globalAlpha = C.alpha * granuleDetail * .4; ctx.fillStyle = '#c995b0'; ctx.fillRect(s[0], s[1], 1.2, 1.2); });
     const fibres = between(S, 3e-4, 1.4e-4, 3e-6, 1.6e-6);
     if (fibres > .01) {
       for (const k of KERATIN) C.l(k, .09, '#e9b9a0', { alpha: fibres * .45, min: .5 });
@@ -723,36 +770,67 @@ const redSizes = (() => {
   const VIRUSES = [['flu', [-680, -170, 150]], ['covid', [300, -200, 170]], ['flu', [560, 330, 260]], ['rhino', [150, 260, 70]], ['rhino', [188, 236, 78]], ['rhino', [170, 292, 92]], ['covid', [-420, -330, 210]]];
   const RIBOSOMES = (() => { const r = seeded(29), out = []; while (out.length < 34) { const p = [(r() - .5) * 1700, (r() - .5) * 1300, 30 + r() * 200]; if (Math.hypot(p[0], p[1]) > 120 && Math.hypot(...sub(p, ADENO)) > 110 && VIRUSES.every(([, c]) => Math.hypot(...sub(p, c)) > 90)) out.push(p); } return out; })();
   const FLU_SPIKES = fib(64), COVID_SPIKES = fib(28);
+  // Subtle variations in the drawn membrane help the eye track the same patch while zooming.
+  const membraneGrain = (() => {
+    const random = seeded(314);
+    return Array.from({ length: 490 }, () => {
+      const x = (random() - .5) * 3300, y = (random() - .5) * 3300;
+      const angle = .38 * Math.sin(y / 270) + (random() - .5) * .85, len = 14 + 58 * random();
+      const dx = Math.cos(angle) * len, dy = Math.sin(angle) * len;
+      return { x, y, stroke: [[x - dx, y - dy, -6], [x, y + dx * .11, -6], [x + dx, y + dy, -6]], bright: random() > .55 };
+    });
+  })();
   function envelope(B, t, view) {
-    const S = view.S, a = between(S, 7e-6, 3.2e-6, 240e-9, 90e-9), vir = between(S, 3e-6, 1.4e-6, 110e-9, 55e-9); if (a < .01 && vir < .01) return;
+    const S = view.S, a = between(S, 1.8e-5, 3.2e-6, 260e-9, 78e-9), vir = between(S, 4.8e-6, 1.2e-6, 110e-9, 55e-9); if (a < .01 && vir < .01) return;
     const here = B.pl.middle(), R = Math.min(.62 * Math.hypot(view.W, view.W * view.h / view.w) / 1e-9, 1600), sheet = '#7f6aa8', pore = '#b9a6e0';
     if (a > .01) {
-      B.disc([here[0], here[1], 0], [1, 0, 0], [0, 1, 0], R, ctx => { const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1); g.addColorStop(0, sheet + 'e0'); g.addColorStop(.75, sheet + 'c0'); g.addColorStop(1, sheet + '00'); ctx.globalAlpha = B.alpha * a; ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 1, 0, TAU); ctx.fill(); }, B.pl.s([0, 0, -30])[2]);
-      const fine = ease((B.px * 120 - 14) / 20);
-      for (const [x, y] of PORES) {
-        const far = Math.hypot(x - here[0], y - here[1]) / R; if (far > .95) continue;
-        const al = a * (1 - ease((far - .7) / .25)), P = B.as(B.alpha * al);
-        if (fine < .5) { P.f([x, y, 0], (ctx, s) => { ctx.globalAlpha = P.alpha; ctx.strokeStyle = pore; ctx.lineWidth = Math.max(1, 25 * B.px); ctx.beginPath(); ctx.arc(s[0], s[1], 47 * B.px * s[3], 0, TAU); ctx.stroke(); }, 1); continue; }
-        for (let k = 0; k < 8; k++) {
-          const u = k / 8 * TAU + .2, c = [x + Math.cos(u) * 46, y + Math.sin(u) * 46, 8];
-          P.e(c, [14, 14, 10], pore);
-          P.l([c, [x + Math.cos(u) * 62, y + Math.sin(u) * 62, 50]], 3, tone(pore, .2), { alpha: .6, min: .5 });
-        }
-        P.e([x, y, 2], [17, 17, 9], tone(sheet, -.45));
+      const E = B.as(B.alpha * a), backing = narrowing(S, 8e-6, 2.7e-6);
+      E.disc([here[0], here[1], 0], [1, 0, 0], [0, 1, 0], R, ctx => { const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1); g.addColorStop(0, sheet + 'e0'); g.addColorStop(.75, sheet + 'c0'); g.addColorStop(1, sheet + '00'); ctx.globalAlpha = E.alpha * backing; ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 1, 0, TAU); ctx.fill(); }, E.pl.s([0, 0, -30])[2]);
+      const detail = ease((B.px * 120 - 9) / 36);
+      const relief = ease((E.px * 20 - 1.5) / 9) * backing;
+      if (relief > .01) for (const g of membraneGrain) {
+        const near = 1 - ease((Math.hypot(g.x - here[0], g.y - here[1]) / R - .67) / .37);
+        if (near > .01) E.l(g.stroke, 1.8, g.bright ? '#ccbbe0' : '#443958', { min: .48, alpha: relief * near * .21 });
       }
-      B.dim([-60, 0, 10], [60, 0, 10], [0, -1, 0], -92, '120 nm');
-      B.name([33, -33, 12], 'Nuclear pore · in the nucleus’s envelope', { size: 2.2e-7, leader: true });
-      B.name([-420, 260, 0], 'Nuclear envelope · two membranes round the DNA', { leader: true });
+      for (const [x, y] of PORES) {
+        const far = Math.hypot(x - here[0], y - here[1]) / R;
+        if (far >= .95) continue;
+        const P = E.as(E.alpha * (1 - ease((far - .64) / .31)));
+        // The aperture and rim stay in the plane of the envelope at every resolution.
+        P.disc([x, y, 0], [1, 0, 0], [0, 1, 0], 60, ctx => {
+          ctx.globalAlpha = P.alpha * .85;
+          const well = ctx.createRadialGradient(-.16, -.10, .03, 0, 0, .8);
+          well.addColorStop(0, '#423b60'); well.addColorStop(.64, '#514369'); well.addColorStop(1, '#8975a6');
+          ctx.fillStyle = well; ctx.beginPath(); ctx.arc(0, 0, .77, 0, TAU); ctx.fill();
+          ctx.globalAlpha = P.alpha * (.94 - .47 * detail);
+          ctx.strokeStyle = pore; ctx.lineWidth = .26; ctx.stroke();
+        });
+        if (detail < .005) continue;
+        const D = P.as(P.alpha * detail);
+        for (let k = 0; k < 8; k++) {
+          const u = k / 8 * TAU + .2, dx = Math.cos(u), dy = Math.sin(u);
+          const base = [x + dx * 46, y + dy * 46, 8];
+          D.e(base, [14, 14, 10], pore);
+          const next = u + TAU / 8;
+          D.l([base, [x + Math.cos(next) * 46, y + Math.sin(next) * 46, 8]], 4.8, '#9c8ab9', { min: .45, bias: -3, alpha: .76 });
+          D.l([base, [x + dx * 62, y + dy * 62, 50]], 3, tone(pore, .2), { alpha: .6, min: .5 });
+        }
+        D.e([x, y, 2], [17, 17, 9], tone(sheet, -.45));
+      }
+      E.dim([-60, 0, 10], [60, 0, 10], [0, -1, 0], -92, '120 nm');
+      E.name([33, -33, 12], 'Nuclear pore · in the nucleus’s envelope', { size: 2.2e-7, leader: true });
+      E.name([-420, 260, 0], 'Nuclear envelope · two membranes round the DNA', { leader: true });
       // A microtubule over the envelope, 25 nm across, and a kinesin walking along it with a
       // vesicle: two heads stepping 8 nm at a time on a stalk about 80 nm long (Vale 2003).
       // Where they are is drawn.
       const MT = 230, kin = ((t * 16) % 560) - 300, step = (t * 2) % 2, lead = step < 1 ? 1 : 0, Y = -150;
-      B.k([-1600, Y, MT], 12.5, [1600, Y, MT], 12.5, '#7fc8b4', { alpha: .9 });
-      for (let x = -1600; x < 1600; x += 8) if (Math.abs(x - kin) < 400 && B.px * 8 > 3) B.f([x, Y, MT + 12.5], (ctx, s) => { ctx.globalAlpha = B.alpha * a * .35; ctx.fillStyle = '#c9f0e4'; ctx.fillRect(s[0] - .5, s[1] - .5, 1, 1); });
+      E.k([-1600, Y, MT], 12.5, [1600, Y, MT], 12.5, '#7fc8b4', { alpha: .9 });
+      const subunits = ease((E.px * 8 - 1.5) / 3.5);
+      for (let x = -1600; x < 1600; x += 8) if (Math.abs(x - kin) < 400 && subunits > .01) E.f([x, Y, MT + 12.5], (ctx, s) => { ctx.globalAlpha = E.alpha * subunits * .35; ctx.fillStyle = '#c9f0e4'; ctx.fillRect(s[0] - .5, s[1] - .5, 1, 1); });
       const h1 = [kin - 4 + lead * 8, Y, MT + 16], h2 = [kin + 4 - lead * 8, Y, MT + 16 + Math.sin(step * Math.PI) * 6], hip = [kin, Y, MT + 32];
-      B.e(h1, [5, 3, 3.5], '#ffcf6a'); B.e(h2, [5, 3, 3.5], '#ffcf6a'); B.k(h1, 1.4, hip, 1.4, '#ffcf6a'); B.k(h2, 1.4, hip, 1.4, '#ffcf6a');
-      B.k(hip, 1.6, [kin, Y, MT + 105], 1.6, '#f1b45a'); B.e([kin, Y, MT + 155], [50, 50, 50], '#e6a1d0', { alpha: .85 });
-      B.name([kin + 30, Y, MT + 60], 'Kinesin · walking a vesicle along a microtubule, 8 nm a step', { size: 1.8e-7, leader: true });
+      E.e(h1, [5, 3, 3.5], '#ffcf6a'); E.e(h2, [5, 3, 3.5], '#ffcf6a'); E.k(h1, 1.4, hip, 1.4, '#ffcf6a'); E.k(h2, 1.4, hip, 1.4, '#ffcf6a');
+      E.k(hip, 1.6, [kin, Y, MT + 105], 1.6, '#f1b45a'); E.e([kin, Y, MT + 155], [50, 50, 50], '#e6a1d0', { alpha: .85 });
+      E.name([kin + 30, Y, MT + 60], 'Kinesin · walking a vesicle along a microtubule, 8 nm a step', { size: 1.8e-7, leader: true });
     }
     if (vir < .01) return;
     const V = B.as(B.alpha * vir), spin = t * .05;
@@ -1372,13 +1450,13 @@ const redSizes = (() => {
     const closing = o.centre ? 0 : narrowing(S, THINGS[index.proton].span * HOLD_RATE, THINGS[index.quark].span);
     if (closing > 0) C = add(times(C, 1 - closing), times(quarkAt(time), closing));
     const base = baseView(S), hx = .5 * w / short(w, h), hy = .5 * h / short(w, h);
-    const view = { R: mul(flat(turn), base), px: w / W, cx: w / 2, cy: h / 2, C, w, h, W, S, D: EYE, hx, hy, at: o.at ?? marksAt(S), end: o.end };
+    const view = { R: mul(flat(turn), base), px: w / W, cx: w / 2, cy: h / 2, C, w, h, W, S, D: EYE, hx, hy, at: o.at ?? marksAt(S), end: o.end, explorer: o.explorer, bee: null };
     view.screen = q => { const f = view.D / Math.max(view.D * .1, view.D - q[2]); return [view.cx + q[0] * view.px * f, view.cy - q[1] * view.px * f, q[2], f]; };
     // What is in the air sits round the point the zoom closes on (the droplet), moving by the
     // clock; it is named while it is inside the frame.
     const seen = [], HUB = THINGS[index.droplet].pos;
     for (const [i, t] of THINGS.entries()) if (t.fly) {
-      const f = t.fly(time), arrived = ease((view.at - STREET.arrive) / 10); t.pos = add(HUB, f.at); t.rot = f.rot; t.shows = f.show * arrived;
+      const f = t.fly(time), arrived = o.explorer ? narrowing(W, 24, 8) : ease((view.at - STREET.arrive) / 10); t.pos = add(HUB, f.at); t.rot = f.rot; t.shows = f.show * arrived;
       f.show *= arrived;
       const q = view.screen(apply(view.R, sub(t.pos, C)));
       seen[i] = f.show * (1 - ease((Math.max(Math.abs(q[0] - w / 2) / (w / 2), Math.abs(q[1] - h / 2) / (h / 2)) - .7) / .3)) * (1 - ease((-Math.log(S / t.span) - .5) / .4)) * (1 - ease((Math.log(S / t.span) - 2.6) / .7));
@@ -1430,6 +1508,7 @@ const redSizes = (() => {
     if (PRESS) { ctx.save(); for (const p of picks) if (!written.has(p.text)) { ctx.globalAlpha = .75; ctx.fillStyle = redInk.PLATE; ctx.beginPath(); ctx.arc(p.x, p.y, 4.5, 0, TAU); ctx.fill(); redInk.dot(ctx, p.x, p.y, .9); } ctx.restore(); }
     // The grid's square, in the corner.
     if (grid && grid.show > .05 && !o.only) redInk.note(ctx, 'Grid ' + lengthName(grid.step), w - redInk.margin(w), redInk.room.top + 10, grid.show * .8, 'right', redInk.DIM);
+    return view.bee;
   }
   // The named thing at a point of the last frame drawn (the name as written, for its note), or null.
   let picks = [], all = [];

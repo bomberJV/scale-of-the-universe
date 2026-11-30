@@ -37,6 +37,13 @@ function seamless(ac, buffer) {
   return out;
 }
 
+export async function loadRecording(ac, name, loop = false) {
+  const response = await fetch(new URL('./audio/' + name + '.mp3', import.meta.url));
+  if (!response.ok) throw Error('Audio unavailable');
+  const buffer = await ac.decodeAudioData(await response.arrayBuffer());
+  return loop ? seamless(ac, buffer) : buffer;
+}
+
 export function streetAudio(ac, destination) {
   const bus = ac.createGain();
   bus.gain.value = 0;
@@ -58,10 +65,7 @@ export function streetAudio(ac, destination) {
     if (buffers.has(name) || pending.has(name) || ac.currentTime < (retryAfter.get(name) || 0)) return;
     pending.add(name);
     try {
-      const response = await fetch(new URL('./audio/' + name + '.mp3', import.meta.url));
-      if (!response.ok) throw Error('Audio unavailable');
-      const buffer = await ac.decodeAudioData(await response.arrayBuffer());
-      buffers.set(name, loops.includes(name) ? seamless(ac, buffer) : buffer);
+      buffers.set(name, await loadRecording(ac, name, loops.includes(name)));
     } catch {
       retryAfter.set(name, ac.currentTime + 20);
     } finally {

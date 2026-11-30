@@ -17,7 +17,7 @@ async function run() {
     page.on('pageerror', error => errors.push(error.message));
     page.on('response', response => {
       if (/\/audio\/[^/]+\.mp3$/.test(response.url())) {
-        if (response.ok()) samples.add(response.url());
+        if (response.ok()) samples.add(new URL(response.url()).pathname.split('/').at(-1));
         else errors.push(response.status() + ' ' + response.url());
       }
     });
@@ -88,12 +88,20 @@ async function run() {
     await page.waitForTimeout(850);
     const roofs = await level();
     assert.ok(curb > roofs * 2, 'the street should fall away above the roofs: ' + [curb, roofs]);
-    await stop('Moon'); await stop('Nearest stars'); await stop('Earth');
-    await page.waitForTimeout(400);
+    await stop('Moon'); await stop('Nearest stars');
+    await page.waitForTimeout(1100);
+    const stars = await level();
+    assert.ok(stars > .003, 'the stellar field should remain audible at rest');
+    await stop('Earth');
+    await page.waitForFunction(() => ['shore.mp3', 'wind.mp3'].every(file =>
+      performance.getEntriesByType('resource').some(r => r.name.endsWith('/audio/' + file))));
+    await page.waitForFunction(() => window.output().some(v => v > .006));
     assert.equal(await page.evaluate(() => window.startedTones), tones);
+    await stop('Honey bee'); await stop('Cheek cell');
     await stop('Times Square');
     await page.waitForFunction(() => window.output().every(v => v > .012));
-    assert.equal(samples.size, 15);
+    assert.ok(samples.has('shore.mp3') && samples.has('wind.mp3'), 'Earth loads surf and wind');
+    assert.equal(samples.size, 17);
     await control.click();
     await page.waitForFunction(() => window.audioState() === 'suspended');
     await page.reload();
@@ -112,8 +120,25 @@ async function run() {
     assert.equal(await page.evaluate(() => typeof window.output), 'undefined');
     if (mobile) await control.tap(); else await control.click();
     await page.waitForFunction(() => window.output?.().every(v => v > .012));
+    if (!mobile) {
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await page.reload();
+      await page.waitForFunction(() => document.querySelector('#here').textContent === 'Times Square');
+      const widths = await page.evaluate(async () => {
+        const canvas = document.querySelector('#view'), values = [];
+        canvas.dispatchEvent(new WheelEvent('wheel', { deltaMode: 1, deltaY: 6, cancelable: true }));
+        const until = performance.now() + 1100;
+        do {
+          await new Promise(requestAnimationFrame);
+          values.push(parseFloat(document.querySelector('#width').textContent));
+        } while (performance.now() < until);
+        return values;
+      });
+      assert.ok(widths.some(w => w > 90 && w < 125), 'a wheel notch should move through intermediate widths');
+      assert.equal(widths.at(-1), 130, 'six wheel lines have the same travel as 96 pixels');
+    }
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ browser: browser.version(), mobile, curb, roofs, recordings: samples.size }));
+    console.log(JSON.stringify({ browser: browser.version(), mobile, curb, roofs, stars, recordings: samples.size }));
   } finally { await browser.close(); }
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

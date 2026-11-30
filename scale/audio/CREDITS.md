@@ -1,4 +1,4 @@
-# Times Square sound recordings
+# Sound recordings
 
 The city recording and individual sources are bundled with the project. All clips have been re-encoded as MP3s, trimmed and level-matched. The background, crowd and engine loops have crossfaded ends. Stereo is retained for the street recording. Other clips are mono so the camera can place them.
 
@@ -19,3 +19,12 @@ The city recording and individual sources are bundled with the project. All clip
 | bark.mp3 | [Thuir distant dog bark](https://freesound.org/s/792440/) by Sadiquecat | CC0 |
 
 The engine and concrete footstep takes are adapted from [coupled-sim](https://github.com/bazilinskyy/coupled-sim/blob/9136baac4aae2173c8b5d24c1760197c8a61de12/Assets/Resources/Sounds/CREDITS.md). The horn, siren and bark takes are adapted from [NYC Heroes](https://github.com/gmmeyer/nycheroes/blob/6cea7a27d28c41d8b338ee097796fe1871d05d8a/CREDITS.md). The street, rail and conversation edits come from [Blanket](https://github.com/rafaelmardojai/blanket/blob/2eaca9ba5a1b624adf90b6ccee1008efc46f0273/SOUNDS_LICENSING.md). [CC0 1.0 terms](https://creativecommons.org/publicdomain/zero/1.0/).
+
+## Earth
+
+| File | Recording and edit | License |
+| --- | --- | --- |
+| shore.mp3 | [Sea: Waves](https://bigsoundbank.com/sea-waves-s0266.html) by Joseph Sardin. Decoded from the [20-second shore loop](https://github.com/huntergdavis/johnny-castaway-ps1/blob/25c5d84593ac20cbee354eaab7779ab7397d6bbe/jc_resources/extracted/snd/OCEAN.VAG), level-matched and encoded as MP3. | CC0 |
+| wind.mp3 | [Wind blowing in a field in Texas, USA](https://freesound.org/people/felix.blume/sounds/217506/) by Félix Blume. Adapted from Porrumentzio’s [loop edit for Blanket](https://github.com/rafaelmardojai/blanket/blob/2eaca9ba5a1b624adf90b6ccee1008efc46f0273/SOUNDS_LICENSING.md), trimmed, crossfaded, level-matched and encoded as MP3. | CC0 |
+
+The bee, bubbles and space score are synthesized in the browser.

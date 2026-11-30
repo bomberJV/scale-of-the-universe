@@ -1,10 +1,11 @@
-// Sound is unlocked by a gesture. The quiet score follows the scale continuously.
+// Sound is unlocked by a gesture and follows the current scene continuously.
 import { streetAudio } from './street-audio.js';
+import { fieldAudio } from './field-audio.js';
 
 const KEY = 'scale-sound';
 let enabled = true;
 try { enabled = localStorage.getItem(KEY) !== 'off'; } catch { /* private browsing */ }
-let ac, master, street, timer, resuming, listener, nextMix = 0, lastHowl = -60;
+let ac, master, street, field, timer, resuming, listener, nextMix = 0, lastHowl = -60;
 const layers = [];
 const smooth = x => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
 const band = (x, lo, hi, edge = .7) => smooth((x - lo + edge) / edge) * smooth((hi + edge - x) / edge);
@@ -40,16 +41,6 @@ function connectScore() {
   tone(particles, 58, .033, 'triangle', 2, .22); air(particles, 275, 1.2, .055);
   const fluid = layer(-11.8, -3.4);
   air(fluid, 430, 1.4, .07); tone(fluid, 108, .014, 'sine', .57, .48);
-  const bee = layer(-2.7, -.9);
-  tone(bee, 170, .033, 'triangle', 5, .16); tone(bee, 85, .014, 'sine', .61, .5);
-  air(layer(2.65, 7.3), 470, .66, .095);
-  const space = layer(7.8, 16);
-  tone(space, 55, .034); tone(space, 82.5, .014, 'sine', .05);
-  const stars = layer(16, 21.6);
-  tone(stars, 110, .022, 'sine', .045); tone(stars, 165, .012, 'sine', .073);
-  tone(stars, 220, .006, 'sine', .031);
-  const horizon = layer(21.6, 28);
-  tone(horizon, 36.7, .038); tone(horizon, 55, .019); air(horizon, 240, .65, .018);
 }
 
 function start() {
@@ -64,6 +55,7 @@ function start() {
     limiter.threshold.value = -11; limiter.knee.value = 9; limiter.ratio.value = 5;
     master.connect(limiter).connect(ac.destination);
     street = streetAudio(ac, master);
+    field = fieldAudio(ac, master);
     connectScore();
     ac.onstatechange = () => listener?.();
   }
@@ -78,7 +70,7 @@ function start() {
 
 function pause(immediate = false) {
   if (!ac) return;
-  street.clear(); nextMix = 0;
+  street.clear(); field.clear(); nextMix = 0;
   const t = ac.currentTime;
   master.gain.setTargetAtTime(0, t, .014);
   for (const layer of layers) layer.gain.setTargetAtTime(0, t, .025);
@@ -101,12 +93,13 @@ export const sound = {
   visibility() { if (document.hidden) pause(true); else if (ac) start(); },
   hide() { pause(true); },
   restore() { if (ac) start(); },
-  frame(lw, listen, moving) {
+  frame(lw, listen, moving, sources) {
     if (!this.active) return;
     const t = ac.currentTime;
     if (t < nextMix) return;
     nextMix = t + 1 / 15;
     for (const layer of layers) layer.gain.setTargetAtTime(band(lw, layer.lo, layer.hi), t, .20);
+    field.update(lw, sources);
     const amount = smooth((lw + 1.15) / 1.3) * smooth((3.25 - lw) / .65);
     street.update(amount > .001 && listen ? listen() : null, amount, moving);
   },

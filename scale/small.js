@@ -7,5 +7,5 @@
 // turned round.
 export function air(ctx, w, h, W, time, V) {
   const F = [1, -1, -1], turn = [0, 1, 2].flatMap(i => [0, 1, 2].map(j => F[i] * V[i][j] * F[j]));
-  redSizes.zoom(ctx, w, h, W, time, turn);
+  return redSizes.zoom(ctx, w, h, W, time, turn, { explorer: true });
 }

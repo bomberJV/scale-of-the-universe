@@ -2,7 +2,7 @@
 // width picks the scene: the small things (the zoom shared with red's homepage, /home/red/sizes.js,
 // drawn by small.js), New York and the globe (earth.js), the homepage's
 // pull back from the Earth to the Milky Way (cosmicZoom), then the galaxies beyond (far.js).
-import { globe, below } from "./earth.js";
+import { globe, below, prepareGlobe } from "./earth.js";
 import { city as street } from "./city.js";
 import { sound } from "./sound.js";
 import { NOTES, STOP_NOTES, noteFor } from "./notes.js";
@@ -86,8 +86,14 @@ function limit(W) {
   const d = tilt - most, c = Math.cos(d), n = Math.sin(d), t = 1 - c;
   R = times([[c + t * ax * ax, t * ax * ay, n * ay], [t * ax * ay, c + t * ay * ay, -n * ax], [-n * ay, n * ax, c]], R);
 }
-let w = 0, h = 0, range = null, lw = Math.log10(90), target = null, pace = 2, playing = false, dirty = true, last = 0, clock = 0, seenPuppy = null;
+let w = 0, h = 0, range = null, lw = Math.log10(90), playing = false, dirty = true, last = 0, clock = 0, seenPuppy = null;
+let flight = null, gestureTarget = null, gestureRate = 18;
 let listenToStreet = null;
+const field = { view: V, bee: null, stars: [] };
+function hearSource(id, x, y, depth, level) {
+  if (x < 0 || x > w || y < 0 || y > h || level < .025) return;
+  field.stars.push({ id, pan: 2 * x / w - 1, depth: clamp(depth, 0, 1), level: clamp(level, 0, 1) });
+}
 
 // Where the frame stops on the way: a name, the frame's width in metres, and what is in it.
 // The small ones are the shared zoom's own stops (smallest first); their widths are set for the
@@ -104,10 +110,11 @@ const STOPS = [
 ].map(([name, width, note]) => ({ name, width, note }));
 
 const list = $("#stops");
-STOPS.forEach((s, i) => {
+STOPS.forEach(s => {
   const li = document.createElement("li"), b = document.createElement("button");
   b.type = "button"; b.dataset.stop = s.name.toLowerCase().replace(/[^a-z]+/g, "-"); b.textContent = s.name;
-  b.addEventListener("click", () => travel(Math.log10(STOPS[i].width)));
+  s.button = b;
+  b.addEventListener("click", () => travel(s.logWidth));
   li.append(b); list.prepend(li);
 });
 
@@ -141,6 +148,7 @@ function measure() {
   // The shared zoom stops when the frame's shorter side is a stop's span.
   SMALL.forEach((s, i) => { STOPS[i].width = s.span * w / redSizes.short(w, h); });
   STOPS[0].width = Math.max(STOPS[0].width, 10 ** range.min);
+  for (const stop of STOPS) stop.logWidth = Math.log10(stop.width);
   slider.min = 0; slider.max = 1000;
 }
 function qFor(l) {
@@ -166,7 +174,7 @@ let texts = [];
 }
 // What is at a point of the frame: a name or description written there, a thing in the street,
 // or, in the zoom below 8 m, a named thing itself.
-const thingAt = (x, y) => textAt(x, y) || (cityFound && cityFound.pick ? cityFound.pick(x, y) : null) || (lw < Math.log10(8) ? redSizes.pick(x, y) : null);
+const thingAt = (x, y) => textAt(x, y) || (lw < Math.log10(24) ? redSizes.pick(x, y) : null) || (cityFound && cityFound.pick ? cityFound.pick(x, y) : null);
 // The text at a point: the whole name for either line of one written on two (red/ink.js).
 function textAt(x, y) {
   for (let i = texts.length - 1; i >= 0; i--) { const r = texts[i]; if (x > r.x0 - 6 && x < r.x1 + 6 && y > r.y0 - 6 && y < r.y1 + 6) return redInk.whole(r.t); }
@@ -175,8 +183,11 @@ function textAt(x, y) {
 
 function draw() {
   const W = 10 ** lw;
+  if (lw > 4.5) prepareGlobe(wakeFrame);
   texts = []; redInk.begin(); redInk.take(0, 0, 220, 86);       // names keep off the frame-width readout
   limit(W); V = blend(R, cityPose(), city(W));
+  field.view = V; field.bee = null; field.stars.length = 0;
+  const source = sound.active ? hearSource : null;
   // The surveys' galaxies are fetched once the frame is out past the Earth, before they are needed.
   if (lw > range.globe) far.load(() => { dirty = true; });
   // Each scene leaves the context as it found it; the frame always starts opaque.
@@ -213,12 +224,16 @@ function draw() {
         ctx.save(); ctx.globalAlpha = keep * clamp(soft / 14, 0, .45); ctx.fillStyle = "#0a120f"; ctx.fillRect(0, 0, w, h); ctx.restore();
       }
     }
-    if (W < 8) { ctx.save(); air(ctx, w, h, W, clock, V); ctx.restore(); }
+    if (W < 24) { ctx.save(); field.bee = air(ctx, w, h, W, clock, V); ctx.restore(); }
   } else if (lw <= range.galaxy) {
     studioScenes.field(ctx, w, h, "#10121c"); Z.beyond(0);
-    Z.draw(ctx, w, h, 0, qFor(lw), null, 0, 1, 0, null, turnedView ? V : null);
+    Z.draw(ctx, w, h, 0, qFor(lw), null, 0, 1, 0, null, turnedView ? V : null, 1, source);
     giants(ctx, w, h, W);
-  } else far.draw(ctx, w, h, W / LY, V);
+  } else far.draw(ctx, w, h, W / LY, V, source);
+  if (field.stars.length > 16) {
+    field.stars.sort((a, b) => b.level - a.level);
+    field.stars.length = 16;
+  }
   ctx.restore();
   // A soft vignette, the same in every scene, and a shade behind the readout in the corner.
   if (!vignette || vignette.w !== w || vignette.h !== h) {
@@ -244,21 +259,30 @@ function rule(W) {
   ctx.font = "10px ui-monospace, Consolas, monospace"; if ("letterSpacing" in ctx) ctx.letterSpacing = ".9px"; ctx.fillText(human(len).replace(/^1 (\w+)s$/, "1 $1").toUpperCase(), x + px + 8, y + 1); ctx.restore();
 }
 
+const widthText = $("#width"), powerText = document.createElement("sup"), here = $("#here"), hereNote = $("#here-note");
+$("#power").append("10", powerText, " metres");
+let lastWidth, lastRange, activeStop, railStop;
 function readout() {
+  const resized = lastRange !== range;
+  if (!resized && lw === lastWidth) return;
+  lastWidth = lw; lastRange = range;
   const W = 10 ** lw;
-  $("#width").textContent = human(W);
-  $("#power").innerHTML = `10<sup>${lw.toFixed(1).replace("-", "−")}</sup> metres`;
+  const width = human(W), power = lw.toFixed(1).replace("-", "−");
+  if (widthText.textContent !== width) { widthText.textContent = width; slider.setAttribute("aria-valuetext", width + " across"); }
+  if (powerText.textContent !== power) powerText.textContent = power;
   slider.value = Math.round((lw - range.min) / (range.max - range.min) * 1000);
-  slider.setAttribute("aria-valuetext", human(W) + " across");
-  let best = 0;
-  STOPS.forEach((s, i) => { if (Math.abs(Math.log10(s.width) - lw) < Math.abs(Math.log10(STOPS[best].width) - lw)) best = i; });
-  // The list runs from the largest stop down to the smallest.
-  document.querySelectorAll("#stops button").forEach((b, i) => { if (STOPS.length - 1 - i === best) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current"); });
-  if ($("#here").textContent !== STOPS[best].name) {
-    $("#here").textContent = STOPS[best].name; $("#here-note").textContent = STOPS[best].note;
-    // On a narrow screen the stops are one scrolling row: keep the current one in view.
-    const b = list.querySelector("[aria-current]");
-    if (b && list.scrollWidth > list.clientWidth) {
+  let best = STOPS[0];
+  for (const stop of STOPS) if (Math.abs(stop.logWidth - lw) < Math.abs(best.logWidth - lw)) best = stop;
+  if (best !== activeStop) {
+    activeStop?.button.removeAttribute("aria-current");
+    best.button.setAttribute("aria-current", "true");
+    here.textContent = best.name; hereNote.textContent = best.note;
+    activeStop = best;
+  }
+  if (!flight && (best !== railStop || resized)) {
+    railStop = best;
+    const b = best.button;
+    if (list.scrollWidth > list.clientWidth) {
       const left = b.getBoundingClientRect().left - list.getBoundingClientRect().left - (list.clientWidth - b.offsetWidth) / 2;
       list.scrollBy({ left, behavior: reduced ? "instant" : "smooth" });
     }
@@ -272,30 +296,51 @@ let lastBark = -10;
 const barking = () => Math.max(0, 1 - (now() - lastBark) / .5);
 
 function set(l) { lw = clamp(l, range.min, range.max); dirty = true; }
-function travel(l) { target = clamp(l, range.min, range.max); pace = Math.max(1.6, Math.abs(target - lw) / 3.2); setPlaying(false); if (reduced) { set(target); target = null; } }
+function travel(l) {
+  if (!range) return;
+  const to = clamp(l, range.min, range.max), distance = Math.abs(to - lw);
+  gestureTarget = null; flight = null; setPlaying(false);
+  if (reduced || distance < .002) { set(to); return; }
+  flight = { from: lw, to, elapsed: 0, duration: Math.min(3.5, .28 + .5 * Math.sqrt(distance)) };
+}
+function nudge(delta, rate) {
+  if (!range || !delta || !Number.isFinite(delta)) return;
+  // Reversing direction catches the camera immediately, even during a long stop-to-stop trip.
+  const pending = gestureTarget !== null && (gestureTarget - lw) * delta > 0;
+  const to = clamp((pending ? gestureTarget : lw) + delta, range.min, range.max);
+  flight = null; setPlaying(false);
+  if (reduced) { gestureTarget = null; set(to); }
+  else { gestureTarget = to; gestureRate = rate; }
+}
 function setPlaying(on) {
+  if (playing === on) return;
   playing = on; play.setAttribute("aria-pressed", String(on)); play.querySelector("span").textContent = on ? "Pause" : "Zoom out";
-  if (on) { target = null; if (lw > range.max - .05) set(range.min); }
+  if (on) { flight = null; gestureTarget = null; if (lw > range.max - .05) set(range.min); }
 }
 
 function frame(now) {
-  const dt = Math.min(.05, (now - last) / 1000 || 0); last = now;
+  const elapsed = last ? clamp((now - last) / 1000, 0, .15) : 0, dt = Math.min(.05, elapsed); last = now;
   if (!reduced) clock += dt;
-  if (target !== null) {
-    const d = target - lw, step = clamp(d * (1 - Math.exp(-dt * 5)), -pace * dt, pace * dt);
-    if (Math.abs(d) < .002) { set(target); target = null; } else set(lw + step);
+  if (gestureTarget !== null) {
+    const d = gestureTarget - lw;
+    if (Math.abs(d) < .0003) { set(gestureTarget); gestureTarget = null; }
+    else set(lw + d * -Math.expm1(-gestureRate * elapsed));
+  } else if (flight) {
+    flight.elapsed += elapsed;
+    const t = Math.min(1, flight.elapsed / flight.duration);
+    if (t === 1) { set(flight.to); flight = null; }
+    else set(flight.from + (flight.to - flight.from) * t * t * (3 - 2 * t));
   } else if (playing) { set(lw + .42 * dt); if (lw >= range.max) setPlaying(false); }
   // The street and the air move continuously. The galaxy requests frames as its stars load and twinkle.
   const moving = !reduced && !document.hidden && lw < 3;
   if (w && range && (dirty || moving)) {
-    const updateReadout = dirty;
     // draw() can request the next frame, including on the first jump to the Milky Way.
     dirty = false;
     draw();
-    if (updateReadout) readout();
+    readout();
     if (settling) dirty = true;
   } else if (w && range && wavesMove && !reduced && !document.hidden) drawWaves();
-  sound.frame(lw, listenToStreet, !reduced);
+  sound.frame(lw, listenToStreet, !reduced, field);
   requestAnimationFrame(frame);
 }
 
@@ -313,7 +358,7 @@ function showSound() {
   soundButton.querySelector("span").textContent = sound.active ? "Sound on" : sound.on ? "Enable sound" : "Sound off";
 }
 soundButton.addEventListener("click", () => sound.set(!sound.active));
-sound.onChange(showSound);
+sound.onChange(() => { showSound(); dirty = true; });
 showSound();
 // Sound may start only after the visitor clicks, taps or presses a key.
 // Phones need the sound to be unlocked inside a tap; try on every kind of press until it runs.
@@ -352,23 +397,29 @@ $("#note-close").addEventListener("click", closeNote);
 addEventListener("keydown", e => { if (e.key === "Escape" && !panel.hidden) closeNote(); });
 $("#here-more").addEventListener("click", () => { const key = STOP_NOTES[$("#here").textContent]; if (key) openNote({ key, ...NOTES[key] }); });
 
-slider.addEventListener("input", () => { target = null; setPlaying(false); set(range.min + slider.value / 1000 * (range.max - range.min)); });
+slider.addEventListener("input", () => { flight = null; gestureTarget = null; setPlaying(false); set(range.min + slider.value / 1000 * (range.max - range.min)); });
 play.addEventListener("click", () => setPlaying(!playing));
-canvas.addEventListener("wheel", e => { e.preventDefault(); target = null; setPlaying(false); set(lw + clamp(e.deltaY, -120, 120) * .0016); }, { passive: false });
+canvas.addEventListener("wheel", e => {
+  e.preventDefault();
+  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? h : 1;
+  const pixels = clamp(e.deltaY * unit, -200, 200);
+  nudge(pixels * (e.ctrlKey ? .0044 : .0016), e.ctrlKey ? 28 : 18);
+}, { passive: false });
 canvas.addEventListener("keydown", e => {
   const turn = { a: [-24, 0], d: [24, 0], w: [0, -24], s: [0, 24] }[e.key];
   if (turn) { turnBy(...turn); e.preventDefault(); return; }
   if (e.key === "0") { setTurned(false); e.preventDefault(); return; }
   if ((e.key === "b" || e.key === "B") && seenPuppy) { bark(); e.preventDefault(); return; }
   const step = { ArrowUp: -.15, "+": -.15, "=": -.15, ArrowDown: .15, "-": .15, PageUp: -1, PageDown: 1 }[e.key];
-  if (step) { target = null; setPlaying(false); set(lw + step); e.preventDefault(); }
+  if (step) { nudge(step, 20); e.preventDefault(); }
   else if (e.key === "Home") { travel(range.min); e.preventDefault(); } else if (e.key === "End") { travel(range.max); e.preventDefault(); }
 });
 // A drag turns the scene; two fingers pinch the frame. A double click or "Level view" undoes the turn.
 const touches = new Map(); let pinch = 0;
 let pressAt = null;
 canvas.addEventListener("pointerdown", e => {
-  canvas.setPointerCapture(e.pointerId); touches.set(e.pointerId, [e.clientX, e.clientY]); pinch = 0;
+  canvas.setPointerCapture(e.pointerId); touches.set(e.pointerId, [e.clientX, e.clientY]);
+  if (touches.size === 2) { const [a, b] = touches.values(); pinch = Math.hypot(a[0] - b[0], a[1] - b[1]); }
   pressAt = touches.size === 1 ? { x: e.clientX, y: e.clientY, t: performance.now() } : null;
   // Pressing the puppy on the crosswalk makes him bark.
   if (seenPuppy) { const r = canvas.getBoundingClientRect(), [x, y, size] = seenPuppy; if (Math.hypot(e.clientX - r.left - x, e.clientY - r.top - y) < Math.max(14, size * .8)) bark(); }
@@ -379,7 +430,7 @@ canvas.addEventListener("pointermove", e => {
   if (touches.size === 1) { if (e.clientX !== was[0] || e.clientY !== was[1]) turnBy(e.clientX - was[0], e.clientY - was[1]); return; }
   if (touches.size !== 2) return;
   const [a, b] = [...touches.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
-  if (pinch) { target = null; setPlaying(false); set(lw + Math.log10(pinch / d)); }
+  if (pinch && d > 0) nudge(Math.log10(pinch / d), 32);
   pinch = d;
 });
 for (const type of ["pointerup", "pointercancel"]) canvas.addEventListener(type, e => {
@@ -403,7 +454,8 @@ strip.addEventListener("click", e => { const hit = laneAt(e); if (hit) openNote(
 strip.addEventListener("pointermove", e => { strip.style.cursor = laneAt(e) ? "pointer" : ""; });
 $("#level").addEventListener("click", () => setTurned(false));
 
-Z.onFrame(() => { dirty = true; });
+function wakeFrame() { dirty = true; }
+Z.onFrame(wakeFrame);
 if (typeof pageTheme !== "undefined") pageTheme.onChange(() => { dirty = true; });
 new ResizeObserver(resize).observe(canvas);
 requestAnimationFrame(frame);

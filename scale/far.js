@@ -127,6 +127,9 @@ export const widest = (w, h) => 2 * EDGE / .82 * Math.max(1, w / h);
 let web = null, asked = false;
 /** Fetch the surveys' galaxies; `then` is called when they are ready to draw. */
 export function load(then) {
+  // The small Milky Way drawn once the model is too small is a picture of the model's stars;
+  // it is built in the background so the zoom out does not stop to make it.
+  Z.prewarm?.('Milky Way');
   if (asked) return; asked = true;
   import('./galaxies.js').then(m => {
     web = m.GALAXIES.surveys.map(s => {

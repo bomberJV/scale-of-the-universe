@@ -37,7 +37,12 @@ function names() {
   sizes.layout({ chrome: 0, press: true });
   for (const [w, h] of [[920, 610], [350, 520]]) {
     for (let l = Math.log10(24); l > -34.8; l -= .04) {
-      for (const time of [0, 3.7, 11.3]) { ink.begin(); sizes.zoom(ctx, w, h, 10 ** l, time, null, { explorer: true }); for (const n of sizes.named()) seen.add(n); }
+      for (const time of [0,3.7,11.3]) {
+        for (const poreFocus of l < -5 && l > -8 ? [0,1] : [0]) {
+          ink.begin(); sizes.zoom(ctx,w,h,10**l,time,null,{explorer:true,poreFocus});
+          for (const n of sizes.named()) seen.add(n);
+        }
+      }
     }
   }
   return [...seen];
@@ -82,7 +87,7 @@ function subject(key, width, turn = null) {
     }
   });
   sizes.layout({ chrome: 0 }); ink.begin();
-  data.bee = sizes.zoom(ctx, 920, 610, width, 0, turn, { explorer: true, only: [key], measured: [] });
+  data.bee = sizes.zoom(ctx, 920, 610, width, 0, turn, { explorer: true, only: [key], measured: [], poreFocus:key==='pore'?1:0 });
   return data;
 }
 
@@ -104,21 +109,27 @@ test('the projected pore rim persists as individual subunits resolve', () => {
   }
 });
 
-test('the explorer follows a chromosome territory into chromatin, nucleosomes and DNA', () => {
+test('the main path follows chromosome 2 and the pore is a separate view at the same width', () => {
   const sequence = sizes.explorerStops.map(s => s.key);
   assert.deepEqual(sequence.slice(sequence.indexOf('nucleus'), sequence.indexOf('dna') + 1),
-    ['nucleus','chromosome','pore','chromatin','nucleosome','dna']);
+    ['nucleus','chromosome','chromatid','loop','pore','chromatin','nucleosome','dna']);
   assert.ok(!sizes.STOPS.some(s => s.key === 'chromosome' || s.key === 'chromatin'));
   const ctx = any();
   sizes.layout({ chrome: 0, press: true });
   for (const [w,h] of [[920,610],[350,520]]) {
-    const atStop = key => {
+    const atStop = (key,poreFocus=0) => {
       const {span} = sizes.explorerStops.find(s => s.key === key);
-      ink.begin(); sizes.zoom(ctx,w,h,span*w/sizes.short(w,h),0,null,{explorer:true});
+      ink.begin(); sizes.zoom(ctx,w,h,span*w/sizes.short(w,h),0,null,{explorer:true,poreFocus});
     };
     atStop('chromosome');
     assert.equal(noteFor(sizes.pick(w/2,h/2),[]).key,'chromosome');
-    atStop('pore');
+    assert.ok(sizes.named().includes('Chromosome 2 · at cell division'));
+    atStop('chromatid');
+    assert.equal(noteFor(sizes.pick(w/2,h/2),[]).key,'sister chromatid');
+    atStop('loop');
+    assert.equal(noteFor(sizes.pick(w/2,h/2),[]).key,'chromatin loop');
+    assert.ok(!sizes.named().some(n => n.startsWith('Nuclear pore')));
+    atStop('pore',1);
     const picked = new Set();
     for(let x=6;x<w;x+=6)for(let y=6;y<h;y+=6)picked.add(sizes.pick(x,y)?.split(' · ')[0]);
     for (const name of ['Adenovirus','Influenza virus','SARS-CoV-2','Rhinovirus']) {
@@ -127,6 +138,40 @@ test('the explorer follows a chromosome territory into chromatin, nucleosomes an
     }
     atStop('chromatin');
     assert.ok(sizes.named().some(n => n.startsWith('Chromatin')));
+    assert.equal(noteFor(sizes.pick(w/2,h/2),[]).key,'chromatin');
+    atStop('nucleosome');
+    assert.equal(noteFor(sizes.pick(w/2,h/2),[]).key,'nucleosome');
+  }
+});
+
+test('both ends of the selected chromosome loop meet its molecular chain through zoom and rotation', () => {
+  const distance = (a,b) => Math.hypot(a[0]-b[0],a[1]-b[1]);
+  for (const [w,h,turn] of [[920,610,null],[350,520,[0,0,1,0,1,0,-1,0,0]]]) {
+    const sample = span => {
+      let path = [];
+      const joins = [], chains = [];
+      const ctx = new Proxy({}, {get:(obj,k) => {
+        if(k==='beginPath') return () => {path=[];};
+        if(k==='moveTo' || k==='lineTo') return (x,y) => path.push([x,y]);
+        if(k==='stroke') return () => {
+          if(obj.strokeStyle==='#ffce82') joins.push(path);
+          if(obj.strokeStyle==='#ffdd97') chains.push(path);
+        };
+        return obj[k]??any();
+      }});
+      ink.begin(); sizes.zoom(ctx,w,h,span*w/sizes.short(w,h),0,turn,{explorer:true});
+      assert.equal(joins.length,2);
+      assert.equal(chains.length,1);
+      const chain=chains[0], ends=[joins[0][0],joins[0].at(-1),joins[1][0],joins[1].at(-1)];
+      for(const p of [chain[0],chain.at(-1)]) assert.ok(ends.some(e=>distance(p,e)<.0001),'a loop end moved away from its DNA');
+      return chain[0];
+    };
+    const widths=Array.from({length:22},(_,i)=>1.7e-6*.93**i);
+    const out=widths.map(sample), back=widths.toReversed().map(sample);
+    for(let i=0;i<out.length;i++) {
+      assert.ok(distance(out[i],back[out.length-i-1])<.0001);
+      if(i) assert.ok(distance(out[i],out[i-1])<Math.min(w,h)*.065,'the tracked loop jumped while zooming');
+    }
   }
 });
 

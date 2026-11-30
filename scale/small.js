@@ -5,7 +5,9 @@
 // V turns the scene in this page's axes (x right, y down, z away from the viewer); the shared
 // zoom's turn is in its own (x right, y up, z toward the viewer), so it is V seen with y and z
 // turned round.
-export function air(ctx, w, h, W, time, V, particles) {
+import { drawTheory } from './theory.js';
+
+export function air(ctx, w, h, W, time, V, particles, poreFocus = 0) {
   const F = [1, -1, -1], turn = [0, 1, 2].flatMap(i => [0, 1, 2].map(j => F[i] * V[i][j] * F[j]));
-  return redSizes.zoom(ctx, w, h, W, time, turn, { explorer: true, particles });
+  return redSizes.zoom(ctx, w, h, W, time, turn, { explorer: true, particles, drawTheory, poreFocus });
 }

@@ -1,9 +1,8 @@
 // New York from one person on a crossing to the five boroughs, through a camera with perspective.
 //
-// The camera always looks at the same point: 1.3 m above the middle of Seventh Avenue, just south of
-// the crossing at Times Square. It stands back from that point by whatever distance makes the frame
-// W metres wide there. Over the city it is locked to look up the avenue, so it moves only inside the
-// avenue's open corridor: no building, car or person can come between it and the point it looks at.
+// The starting view looks at a point 1.3 m above Seventh Avenue beside the Times Square crossing.
+// Far above the roofs a drag orbits that point. At street level the camera can travel across the
+// avenue and turn its lens toward the storefronts while its eye stays outside the building lots.
 //
 // Measured: the borough outlines (NYC Department of City Planning, as used on the red homepage),
 // Manhattan's grid (turned 29° from north, 80 m between streets, 280 m between avenues) and Central
@@ -11,9 +10,11 @@
 // tallest are about this), carrying the grid over the whole island, the lit windows and screens, and
 // the traffic and people, which are only the right size.
 import { tag } from "./earth.js";
+import { streetAim } from "./surface-camera.js";
 import { BOUNDARIES } from "./boundaries.js";
 import { BOROUGH_ROUTES, drawBoroughMap } from "./boroughs.js";
-import { PERCH, createPigeon, drawPerch, drawPigeon } from "./pigeon.js";
+import { PERCH, REFUGE, createPigeon, drawRefuge, drawPerch, drawPigeon } from "./pigeon.js";
+import { dogWalk, drawWalker, drawVolume } from "./dog-walker.js";
 import { MATERIALS, wallTones, landmarkMaterial, profileFor, makeBlock, writeBuildings, dressFront, drawCrown } from "./architecture.js";
 import { cityActivity } from "./city-activity.js";
 import { streetVehicles, crosswalk, signalPhase, drawRouteTraffic } from "./street-traffic.js";
@@ -172,8 +173,6 @@ const PEOPLE = (() => {
   for (let k = 0; k < 9; k++) out.push([-ROAD + hash(k, 41) * 2 * ROAD, 7 + (hash(k, 43) - .5) * 2.4, (k % 2 ? 1 : -1) * (1 + hash(k, 45) * .5), true, COATS[(k + 5) % COATS.length]]);
   return out;
 })();
-// One person on the south crosswalk, in front of the camera, walking slowly east.
-const WALKER = [-.6, -7.2];
 function walkLine(start, speed, time, limit) {
   const cycle = 4 * limit;
   const phase = ((start + limit + speed * time) % cycle + cycle) % cycle;
@@ -267,7 +266,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   // On a tall screen the lens is set by the height as well, so the view up and down is never much
   // wider than across; the camera stands back to keep W metres across the width.
   const cx = w / 2, cy = h / 2, fov = (30 + 32 * lock) * RAD, F = Math.max(w, h * .8) / 2 / Math.tan(fov / 2), d = W / 2 * F / (w / 2), NEAR = Math.max(.05, d * .03);
-  const [Te, Tn] = centre, Tz = TARGET[2];
+  const Tz = TARGET[2], [Te, Tn] = streetAim(centre, V, d, Tz);
   // A point east, north and up, in the camera's axes (right, down, ahead).
   const view = (e, n, z) => { const x = e - Te, y = Tn - n, q = Tz - z; return [V[0][0] * x + V[0][1] * y + V[0][2] * q, V[1][0] * x + V[1][1] * y + V[1][2] * q, V[2][0] * x + V[2][1] * y + V[2][2] * q + d]; };
   const at = (u, v, z = 0) => { const [e, n] = en(u, v); return view(e, n, z); };
@@ -456,6 +455,10 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       ctx.beginPath(); segment(at(-1.2,-10.5),at(0,-17.2)); segment(at(0,-17.2),at(1.2,-10.5));
       ctx.lineWidth=1;ctx.stroke();
     }
+    if (near > .001) {
+      ctx.globalAlpha = alpha * near;
+      drawRefuge(ctx, at, path);
+    }
     ctx.restore();
 
     // Cull the whole block, including the tallest ordinary roof, before queuing its lots.
@@ -528,15 +531,26 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         } else if (across) pu = walkLine(u, speed, time, 260);
         else pv = walkLine(v, speed, time, 150);
         if (Math.abs(pu) < ROAD && pv < -9) continue;
+        // Walk around the end of the refuge where it meets the south crosswalk.
+        if (across && pv < 0) pv += Math.max(0, REFUGE.back + .34 - pv) * (1 - ease((Math.abs(pu) - 1.6) / 3));
         const visible = opacity * (1 - hullCover(pu, pv));
         if (visible > .001) things.push({kind:'person',id,u:pu,v:pv,coat,phase:hash(u,v)*TAU,walking,opacity:visible});
       }
-      // The dog walker crosses on red and waits at the curb for the next walk phase.
-      const step = crosswalk(time), wu = step.u + WALKER[0];
-      const turn = Math.PI * ease((signalPhase(time)-56)/4), way = step.dir * Math.cos(turn), side = Math.sin(turn);
-      things.push({ kind:'dog', u:wu + way * .75, v:WALKER[1] + .3 + side*.35, way, side,
-        walking:step.walking || side>.001, hand:[wu + way * .22,WALKER[1] + .05] });
-      things.push({ kind:'person', id:PEOPLE.length, u:wu, v:WALKER[1], coat:'#3b5a78', phase:0, walking:step.walking, label:'Average American man · 175 cm', tall:1.754/1.7 });
+      const pair = dogWalk(time);
+      if (near > .01) {
+        ctx.save(); ctx.globalAlpha = near * alpha; ctx.fillStyle = '#20272452';
+        for (const [t, ru, rv] of [[pair.walker,.25,.21],[pair.dog,.29,.13]]) {
+          const shadow = [];
+          for (let i=0;i<16;i++) {
+            const x = ru * Math.cos(i * TAU / 16), y = rv * Math.sin(i * TAU / 16);
+            const du = t.kind === 'dog' ? t.way*x - t.side*y : x, dv = t.kind === 'dog' ? t.side*x + t.way*y : y;
+            shadow.push(at(t.u + du, t.v + dv, t.z + .001));
+          }
+          ctx.beginPath(); if (path(shadow)) ctx.fill();
+        }
+        ctx.restore();
+      }
+      things.push(pair.walker, pair.dog);
     }
     if (near > .01) for (const [what, u, v, k] of FURNITURE) things.push({ kind: 'furniture', what, u, v, k });
   }
@@ -564,7 +578,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       } else if (t.kind === 'person' && t.walking && people.length < 4) {
         people.push({ id: t.id, p: at(t.u, t.v, .1) });
       } else if (t.kind === 'dog') {
-        scene.dog = at(t.u, t.v, .3);
+        scene.dog = at(t.u, t.v, t.z + .3);
       } else if (t.kind === 'furniture') {
         if (t.what === 'subway') scene.subway = at(t.u, t.v, -2);
         if (t.what === 'cart' || t.what === 'newsstand') crowds.push({ id: t.u, p: at(t.u, t.v, 1.6) });
@@ -573,9 +587,19 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     return scene;
   };
   for (const t of things) {
+    if (t.kind === 'walker') {
+      const box = drawWalker(ctx, t, at, scr, NEAR, F, w, h, alpha * detail);
+      if (box) {
+        objects.push([...box, 'Man walking the puppy']);
+        if (!quiet && box[2]-box[0] > 12) redInk.take(box[0]-2,box[1]-2,box[2]-box[0]+4,box[3]-box[1]+4);
+        const name = w < 520 ? 'Man walking the puppy' : 'Man walking the puppy · 175 cm';
+        label(at(t.u, t.v, t.z + 1.77), name, below(W, 12, 28) * detail, true);
+      }
+      continue;
+    }
     if (t.kind === 'perch') {
       ctx.globalAlpha = alpha * near;
-      drawPerch(ctx, at, scr, path, NEAR, F, w, h);
+      drawPerch(ctx, at, scr, NEAR, F, w, h);
       continue;
     }
     if (t.kind === 'pigeon') {
@@ -903,32 +927,43 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   // A puppy about 30 cm tall at the shoulder, on a leash: drawn from points in the street, so he
   // is the right size and in the right place however the camera leans.
   function dog(t) {
-    const way = t.way, P = (du, dv, z) => at(t.u + way*du - t.side*dv, t.v + t.side*du + way*dv, z), feet = P(0, 0, 0);
-    if (feet[2] < NEAR * 2) return;
-    const k = F / feet[2]; if (k * .3 < 2) return;
-    const S = p => scr(p), wagA = Math.sin(time * 14) * .14, trot = t.walking ? Math.sin(time * 9) * .04 : 0;
-    ctx.save(); ctx.globalAlpha = alpha * detail * (t.opacity ?? 1); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    const way = t.way, P = (du, dv, z) => at(t.u + way*du - t.side*dv, t.v + t.side*du + way*dv, t.z + z), feet = P(0, 0, 0);
+    if (feet[2] - .6 < NEAR) return;
+    const k = F / feet[2]; if (k * .65 < 1.3) return;
+    const S = scr, wagA = Math.sin(time * 10) * .095, step = Math.min(.067, t.speed * .35), trot = Math.cos(t.gait * 2) * step * .28;
+    const noseDrop = t.sniff * .085, chin = .37 + trot - noseDrop;
+    ctx.save(); ctx.globalAlpha = alpha * detail; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     // The leash, sagging from the person's hand to his collar.
-    const hand = S(at(t.hand[0], t.hand[1], .85)), collar = S(P(.2, 0, .34)), sag = S(at((t.hand[0] + t.u + way * .2) / 2, (t.hand[1] + t.v) / 2, .35));
-    ctx.strokeStyle = '#e0473c'; ctx.lineWidth = Math.max(.6, .015 * k); ctx.beginPath(); ctx.moveTo(...hand); ctx.quadraticCurveTo(sag[0], sag[1], ...collar); ctx.stroke();
+    const hand = S(at(...t.hand)), collar = S(P(.19, 0, chin - .064));
+    const sag = S(at((t.hand[0] + t.u + way * .19) / 2, (t.hand[1] + t.v + t.side * .19) / 2, t.z + .30));
+    ctx.strokeStyle = '#de6852'; ctx.lineWidth = Math.max(.6, .014 * k); ctx.beginPath(); ctx.moveTo(...hand); ctx.quadraticCurveTo(sag[0], sag[1], ...collar); ctx.stroke();
     // Legs, trotting.
     ctx.strokeStyle = '#f2ece0'; ctx.lineWidth = Math.max(1, .05 * k);
-    for (const [du, dv, ph] of [[.14, -.06, 0], [.14, .06, Math.PI], [-.15, -.06, Math.PI], [-.15, .06, 0]]) { const top = S(P(du, dv, .2)), foot = S(P(du + Math.sin(time * 9 + ph) * .05, dv, 0)); ctx.beginPath(); ctx.moveTo(...top); ctx.lineTo(...foot); ctx.stroke(); }
+    const paws = [];
+    for (const [du, dv, ph] of [[.14, -.06, 0], [.14, .06, Math.PI], [-.15, -.06, Math.PI], [-.15, .06, 0]]) {
+      const top = S(P(du, dv, .2)), foot = S(P(du + Math.sin(t.gait + ph) * step, dv, Math.max(0,Math.cos(t.gait + ph)) * step * .5));
+      paws.push(foot); ctx.beginPath(); ctx.moveTo(...top); ctx.lineTo(...foot); ctx.stroke();
+    }
     // Tail, wagging side to side.
-    const tb = S(P(-.22, 0, .3)), tt = S(P(-.32, wagA * way, .42));
+    const tb = S(P(-.22, 0, .25)), tt = S(P(-.32, wagA, .39));
     ctx.strokeStyle = '#1e1a17'; ctx.lineWidth = Math.max(1, .04 * k); ctx.beginPath(); ctx.moveTo(...tb); ctx.lineTo(...tt); ctx.stroke(); ctx.fillStyle = '#f2ece0'; ctx.beginPath(); ctx.arc(tt[0], tt[1], Math.max(.8, .025 * k), 0, TAU); ctx.fill();
     // Body: a capsule from rump to chest.
-    const rump = S(P(-.17, 0, .27 + trot)), chest = S(P(.16, 0, .28 + trot));
-    ctx.strokeStyle = '#c98a4a'; ctx.lineWidth = Math.max(2, .17 * k); ctx.beginPath(); ctx.moveTo(...rump); ctx.lineTo(...chest); ctx.stroke();
+    const rump = S(P(-.145, 0, .213 + trot)), chest = S(P(.131, 0, .213 + trot));
+    drawVolume(ctx,rump,chest,.089*k,'#dea568','#bc8050','#895833');
     // The beagle's black saddle along his back.
-    const s0 = S(P(-.15, 0, .3 + trot)), s1 = S(P(.08, 0, .31 + trot)); ctx.strokeStyle = '#1e1a17'; ctx.lineWidth = Math.max(1.5, .11 * k); ctx.beginPath(); ctx.moveTo(...s0); ctx.lineTo(...s1); ctx.stroke();
-    ctx.strokeStyle = '#f2ece0'; ctx.lineWidth = Math.max(1, .08 * k); ctx.beginPath(); const c1 = S(P(.12, 0, .24 + trot)), c2 = S(P(.19, 0, .29 + trot)); ctx.moveTo(...c1); ctx.lineTo(...c2); ctx.stroke();
+    const s0 = S(P(-.137, 0, .248 + trot)), s1 = S(P(.067, 0, .255 + trot));
+    drawVolume(ctx,s0,s1,.057*k,'#4c4440','#2f2825','#242120');
+    drawVolume(ctx,S(P(.12, 0, .199 + trot)),S(P(.19, 0, chin - .075)),.056*k,'#fffae8','#e7dcc4','#a5917b');
     // Collar, head, ear, snout, nose, eye.
-    const head = S(P(.27, 0, .4 + trot)), snout = S(P(.37, 0, .37 + trot)), ear = S(P(.24, way > 0 ? -.05 : .05, .4 + trot)), eye = S(P(.31, way > 0 ? -.05 : .05, .43 + trot));
+    const cheek = (cu - t.u) * -t.side + (cv - t.v) * way >= 0 ? .053 : -.053;
+    const head = S(P(.25, 0, chin)), snout = S(P(.36, 0, chin - .032)), ear = S(P(.218, cheek, chin)), eye = S(P(.287, cheek, chin + .019));
     const dot = (p, r, ink) => { ctx.fillStyle = ink; ctx.beginPath(); ctx.arc(p[0], p[1], Math.max(.6, r * k), 0, TAU); ctx.fill(); };
-    ctx.strokeStyle = '#e0473c'; ctx.lineWidth = Math.max(1, .03 * k); ctx.beginPath(); ctx.moveTo(...S(P(.2, 0, .28 + trot))); ctx.lineTo(...S(P(.22, 0, .38 + trot))); ctx.stroke();
-    dot(head, .085, '#c98a4a'); dot(snout, .05, '#f2ece0'); dot(S(P(.415, 0, .37 + trot)), .018, '#2a1d17');
-    ctx.fillStyle = '#7a4a26'; ctx.beginPath(); ctx.ellipse(ear[0], ear[1] + .05 * k, Math.max(.6, .035 * k), Math.max(.9, .085 * k), 0, 0, TAU); ctx.fill();
+    ctx.strokeStyle = '#cf4639'; ctx.lineWidth = Math.max(.7, .03 * k); ctx.beginPath(); ctx.moveTo(...S(P(.185, 0, chin - .09))); ctx.lineTo(...S(P(.208, 0, chin - .012))); ctx.stroke();
+    const nose = S(P(.405, 0, chin - .032));
+    drawVolume(ctx,head,S(P(.28,0,chin+.01)),.079*k,'#e8b377','#c98a4a','#8b542e');
+    drawVolume(ctx,S(P(.305,0,chin-.026)),snout,.043*k,'#fff8ea','#eddfcd','#bdac97');
+    dot(nose, .019, '#2a1d17');
+    drawVolume(ctx,ear,S(P(.187,cheek*1.22,chin-.095)),.042*k,'#a26a39','#87532f','#684129');
     dot(eye, .012, '#1d1410');
     // Barking.
     if (bark > .02 && k * .3 > 10 && !quiet) {
@@ -936,15 +971,19 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       ctx.fillText('WOOF', snout[0] + way * .25 * k, snout[1] - .2 * k);
     }
     ctx.restore();
-    found.puppy = [head[0], head[1], .3 * k];
-    objects.push([Math.min(rump[0], snout[0]) - .1 * k, head[1] - .1 * k, Math.max(rump[0], snout[0]) + .1 * k, S(P(0, 0, 0))[1], 'Beagle puppy']);
-    label(P(0, 0, .5), 'Beagle puppy · about 28 cm tall', below(W, 5, 12) * detail);
+    const parts = [tt, rump, head, nose, ...paws], xs = parts.map(p => p[0]), ys = parts.map(p => p[1]);
+    const pad = Math.max(1.5,.055 * k), x0 = Math.min(...xs) - pad, y0 = Math.min(...ys) - pad, x1 = Math.max(...xs) + pad, y1 = Math.max(...ys) + pad;
+    if (x1 < 0 || y1 < 0 || x0 > w || y0 > h) return;
+    found.puppy = [(x0 + x1) / 2, (y0 + y1) / 2, Math.max(x1-x0,y1-y0) * .63];
+    objects.push([x0,y0,x1,y1,'Beagle puppy']);
+    if (!quiet && x1-x0 > 12) redInk.take(x0-2,y0-2,x1-x0+4,y1-y0+4);
+    label(P(.13, 0, .43), w < 520 ? 'Beagle puppy' : 'Beagle puppy · 28 cm at the shoulder', below(W, 8, 19) * detail, true);
   }
 
   function person(t) {
     const feet = at(t.u, t.v, 0); if (feet[2] < NEAR * 2) return;
     const k = F / feet[2]; if (k * 1.7 < 1.2) return;
-    const q = t.tall || 1, P = z => scr(at(t.u, t.v, z * q)), [fx, fy] = P(0), [hx, hy] = P(.9), [sx, sy] = P(1.45), [nx, ny] = P(1.62);
+    const P = z => scr(at(t.u, t.v, z)), [fx, fy] = P(0), [hx, hy] = P(.9), [sx, sy] = P(1.45), [nx, ny] = P(1.62);
     if (fx < -20 || fx > w + 20 || ny > h + 20 || fy < -20) return;
     const step = t.walking ? Math.sin(time * 6 + t.phase) * .16 * k : 0;
     ctx.globalAlpha = alpha * detail * (t.opacity ?? 1); ctx.lineCap = 'round';
@@ -952,8 +991,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     ctx.strokeStyle = t.coat; ctx.lineWidth = Math.max(1, .42 * k); ctx.beginPath(); ctx.moveTo(hx, hy - .05 * k); ctx.lineTo(sx, sy); ctx.stroke();
     ctx.fillStyle = '#c99c7a'; ctx.beginPath(); ctx.arc(nx, ny, Math.max(.6, .11 * k), 0, TAU); ctx.fill();
     if (k * 1.7 > 30) { ctx.fillStyle = '#2a2118'; ctx.beginPath(); ctx.arc(nx, ny - .03 * k, .1 * k, Math.PI, TAU); ctx.fill(); }
-    objects.push([Math.min(fx, nx) - .2 * k, ny - .15 * k, Math.max(fx, nx) + .2 * k, fy, t.label ? 'Average American man' : 'Pedestrian']);
-    if (t.label) label(at(t.u, t.v, 1.78), t.label, below(W, 9, 20) * detail);
+    objects.push([Math.min(fx, nx) - .2 * k, ny - .15 * k, Math.max(fx, nx) + .2 * k, fy, 'Pedestrian']);
   }
 
   // Names.

@@ -1,6 +1,7 @@
 // A temporary steel crowd barrier at the south crosswalk. Coordinates match city.js:
 // u across the avenue, v up it, and z above the pavement, all in metres.
 export const PERCH = Object.freeze({ left: -1.06, right: .76, u: -.36, v: -9.28, top: 1.235, tube: .024 });
+export const REFUGE = Object.freeze({ front: PERCH.v - .84, back: PERCH.v + 3.2, height: .105 });
 const TAU = Math.PI * 2, REST = .104, DURATION = 7.4, APPROACH = 3.4, RELEASE = 9;
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const smooth = x => { x = clamp(x); return x * x * (3 - 2 * x); };
@@ -57,17 +58,17 @@ export function createPigeon() {
   };
 }
 
-// Pipework in the same camera as the street, so a close crop shows just the part
-// of the rail it actually intersects. Its upper surface is exactly PERCH.top.
-export function drawPerch(ctx, at, scr, path, near, F, w, h) {
-  const {left, right, v, top, tube} = PERCH;
-  const sill = .105;
+// Draw the pavement before the figures who stand on it. The handrail is a
+// separate object, so it can pass in front of a figure when the visitor turns.
+export function drawRefuge(ctx, at, path) {
+  const {left, right, v} = PERCH;
+  const sill = REFUGE.height;
   ctx.save();
   // A raised pedestrian refuge, between the traffic lanes and behind the crossing.
   // Its chamfered nose faces approaching traffic. The feet are bolted to the concrete.
-  const front = v - .84, back = v + .54;
-  const island = [[left + .10, front], [right - .10, front], [right + .24, front + .30], [right + .24, back - .16],
-    [right + .07, back], [left - .07, back], [left - .24, back - .16], [left - .24, front + .30]];
+  const {front, back} = REFUGE;
+  const island = [[left + .10, front], [right - .10, front], [right + .89, v + .52], [right + .89, back - .22],
+    [right + .67, back], [left - .07, back], [left - .24, back - .16], [left - .24, front + .30]];
   const surface = (points, ink) => {
     ctx.beginPath();
     if (path(points)) { ctx.fillStyle = ink; ctx.fill(); }
@@ -90,6 +91,14 @@ export function drawPerch(ctx, at, scr, path, near, F, w, h) {
       paving([[x,v+.21],[x+.012,v+.21],[x+.012,v+.41],[x,v+.41]], '#9c8558');
     }
   }
+  ctx.restore();
+}
+
+// Pipework in the same camera as the street, so a close crop shows just the part
+// of the rail it actually intersects. Its upper surface is exactly PERCH.top.
+export function drawPerch(ctx, at, scr, near, F, w, h) {
+  const {left, right, v, top, tube} = PERCH, sill = REFUGE.height;
+  ctx.save();
   function pipe(a, b, radius, shade, glint) {
     let p = at(...a), q = at(...b);
     if (p[2] <= near && q[2] <= near) return;

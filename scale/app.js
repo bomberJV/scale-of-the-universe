@@ -2,15 +2,17 @@
 // width picks the scene: the small things (the zoom shared with red's homepage, /home/red/sizes.js,
 // drawn by small.js), New York and the globe (earth.js), the homepage's
 // pull back from the Earth to the Milky Way (cosmicZoom), then the galaxies beyond (far.js).
-import { globe, below, prepareGlobe } from "./earth.js";
+import { globe, below, tag } from "./earth.js";
 import { city as street, cityViews } from "./city.js";
 import { cityActivity } from "./city-activity.js";
 import { prepareBoroughMap } from "./boroughs.js";
 import { chromosomeFigure } from "./chromosome-figure.js";
 import { WheelZoom, wheelTravel } from "./wheel-zoom.js";
+import { SurfaceCamera, globeFrame, REGIONAL_WIDTH } from "./surface-camera.js";
 import { sound } from "./sound.js";
 import { NOTES, STOP_NOTES, noteFor } from "./notes.js";
 import { air } from "./small.js";
+import { THEORY_STOPS } from "./theory.js";
 import { waves, waveNote, waveRoom, waveAt } from "./waves.js";
 import { giants } from "./giants.js";
 // The shared zoom's words keep clear of this frame's edges; it has no header or rail over it.
@@ -47,67 +49,17 @@ function chooseMap(view) {
   if (reduced) mapCentre = [...view.centre];
   lastWidth = null; dirty = true;
 }
-// The visitor's turn of the scene: a rotation in the frame's own axes (x right, y down, z away),
-// applied about the middle of the frame (about the Milky Way, past it).
-let R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], V = R, turnedView = false;
-const times = (A, B) => A.map(row => [0, 1, 2].map(j => row[0] * B[0][j] + row[1] * B[1][j] + row[2] * B[2][j]));
+const camera = new SurfaceCamera();
+let V = camera.orbit, turnedView = false;
 function turnBy(dx, dy) {
-  if (city(10 ** lw) > .5) { lean = clamp(leanAt(10 ** lw) + dy * .005, .15, 1.42); setTurned(true); return; }
-  const a = dx * .008, b = dy * .008, ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b);
-  // Near things follow the pointer: about the frame's vertical axis, then its horizontal one.
-  R = times([[1, 0, 0], [0, cb, -sb], [0, sb, cb]], times([[ca, 0, -sa], [0, 1, 0], [sa, 0, ca]], R));
-  // Keep it a rotation: rebuild the axes at right angles.
-  const n = v => { const l = Math.hypot(...v); return v.map(c => c / l); }, x = n(R[0]), d = x[0] * R[1][0] + x[1] * R[1][1] + x[2] * R[1][2], y = n(R[1].map((c, i) => c - d * x[i]));
-  R = [x, y, [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]]];
-  limit(10 ** lw); setTurned(true); dirty = true;
+  camera.turn(dx, dy, 10 ** lw);
+  setTurned(true);
 }
-function setTurned(on) { turnedView = on; $("#level").hidden = !on; if (!on) { R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]; lean = LEAN; } dirty = true; }
-// Over the city the camera is locked: it looks up the avenue, so every building's height runs
-// straight up the frame beside the street and none can come between the camera and the crossing.
-// A drag there only leans it back or forward. Above the city and among the atoms it turns freely.
-const GRID = 29 * Math.PI / 180, LEAN = 58 * Math.PI / 180;
-let lean = LEAN;
-const city = W => below(W, 3e3, 3e4) * (1 - below(W, .2, 1.5));
-// Close in, the camera is lower than Midtown's roofs, so it may not look too steeply down: it
-// would sit among the towers. Above about 900 m it is over every roof and can look straight down.
-const leanAt = W => Math.max(lean, .15 + .67 * below(W, 350, 900));
-function cityPose(W = 10 ** lw) {
-  // Below a few metres the camera comes down to eye level and looks up the avenue, so the towers
-  // stay in view, out of focus, behind the small things.
-  const eye = below(W, 1.2, 9), l = leanAt(W) * (1 - eye) + 1.36 * eye, c = Math.cos(l), s = Math.sin(l), g = -GRID;
-  return times([[1, 0, 0], [0, c, s], [0, -s, c]], [[Math.cos(g), -Math.sin(g), 0], [Math.sin(g), Math.cos(g), 0], [0, 0, 1]]);
-}
-// Rotations as quaternions, to blend the visitor's turn into the locked view.
-function quat(m) {
-  const t = m[0][0] + m[1][1] + m[2][2];
-  let q;
-  if (t > 0) { const s = Math.sqrt(t + 1) * 2; q = [.25 * s, (m[2][1] - m[1][2]) / s, (m[0][2] - m[2][0]) / s, (m[1][0] - m[0][1]) / s]; }
-  else if (m[0][0] > m[1][1] && m[0][0] > m[2][2]) { const s = Math.sqrt(1 + m[0][0] - m[1][1] - m[2][2]) * 2; q = [(m[2][1] - m[1][2]) / s, .25 * s, (m[0][1] + m[1][0]) / s, (m[0][2] + m[2][0]) / s]; }
-  else if (m[1][1] > m[2][2]) { const s = Math.sqrt(1 + m[1][1] - m[0][0] - m[2][2]) * 2; q = [(m[0][2] - m[2][0]) / s, (m[0][1] + m[1][0]) / s, .25 * s, (m[1][2] + m[2][1]) / s]; }
-  else { const s = Math.sqrt(1 + m[2][2] - m[0][0] - m[1][1]) * 2; q = [(m[1][0] - m[0][1]) / s, (m[0][2] + m[2][0]) / s, (m[1][2] + m[2][1]) / s, .25 * s]; }
-  return q;
-}
-function matrix([w, x, y, z]) {
-  return [[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)], [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)], [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]];
-}
-function blend(A, B, k) {
-  if (k <= 0) return A; if (k >= 1) return B;
-  const a = quat(A), b = quat(B); let d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
-  if (d < 0) { b.forEach((v, i) => b[i] = -v); d = -d; }
-  const t = Math.acos(Math.min(1, d)), s = Math.sin(t), wa = s < 1e-5 ? 1 - k : Math.sin((1 - k) * t) / s, wb = s < 1e-5 ? k : Math.sin(k * t) / s;
-  const q = a.map((v, i) => v * wa + b[i] * wb), n = Math.hypot(...q);
-  return matrix(q.map(v => v / n));
-}
-// Nobody goes through the Earth. From space and among the atoms the view turns any way round; while
-// there is ground in the frame, the ground at Times Square never leans more than 74 degrees from
-// the viewer. Zooming in on the far side of the globe turns New York to the front on the way down.
-function limit(W) {
-  const most = (Math.PI - (Math.PI - 1.29) * below(W, 1.2e6, 1.4e7) - (1.29 - .55) * below(W, 1e5, 6e5)) * (1 - below(W, .04, .6)) + Math.PI * below(W, .04, .6), tilt = Math.acos(clamp(R[2][2], -1, 1));
-  if (tilt <= most) return;
-  let ax = R[1][2], ay = -R[0][2]; const l = Math.hypot(ax, ay);
-  if (l < 1e-6) { ax = 1; ay = 0; } else { ax /= l; ay /= l; }
-  const d = tilt - most, c = Math.cos(d), n = Math.sin(d), t = 1 - c;
-  R = times([[c + t * ax * ax, t * ax * ay, n * ay], [t * ax * ay, c + t * ay * ay, -n * ax], [-n * ay, n * ax, c]], R);
+function setTurned(on) {
+  if (!on) camera.reset();
+  turnedView = on;
+  $("#level").hidden = !on;
+  dirty = true;
 }
 let w = 0, h = 0, range = null, lw = Math.log10(90), playing = false, dirty = true, last = 0, clock = 0, seenPuppy = null;
 let flight = null, gestureTarget = null, gestureRate = 18;
@@ -122,9 +74,12 @@ function hearSource(id, x, y, depth, level) {
 // Where the frame stops on the way: a name, the frame's width in metres, and what is in it.
 // The small ones are the shared zoom's own stops (smallest first); their widths are set for the
 // frame's shape in measure().
-const SMALL = redSizes.explorerStops.filter(s => s.title).reverse();
+const SMALL = [...redSizes.explorerStops, ...THEORY_STOPS].filter(s => s.title).sort((a, b) => a.span - b.span);
 const STOPS = [
-  ...SMALL.map(s => [s.title, null, s.note]), ["Cars", 22, "A yellow cab, a sedan, an SUV and a pickup, 4.6 to 5.9 m"],
+  ...SMALL.map(s => [s.title, null, s.note]),
+  ["Beagle puppy", 3.6, "A beagle on a lead at the Times Square crossing"],
+  ["Man walking the puppy", 7, "The dog and his walker on the pedestrian refuge"],
+  ["Cars", 22, "A yellow cab, a sedan, an SUV and a pickup, 4.6 to 5.9 m"],
   ["Trucks and buses", 55, "A van, box, garbage and tractor-trailer trucks, and buses, 6 to 18.5 m"], ["Times Square", 90, "Broadway at Seventh Avenue"], ["Titanic", 520, "269 m long, set down on Seventh Avenue for scale"], ["Midtown’s towers", 3200, "The Empire State Building, 443 m, and its tall neighbours"],
   ["Manhattan", 2.6e4, "The grid and Central Park"], ["New York", 7e4, "The five boroughs"], ["Earth", 3.2e7, "12,742 km across"],
   ["Moon", 1.3e9, "384,400 km away"], ["Giant stars", 3.2e12, "Betelgeuse and the largest star known, set where the Sun is"], ["Planets", 1.1e13, "Out to Neptune and Pluto"], ["Nearest stars", 3e17, "Within about 15 light-years"],
@@ -134,11 +89,15 @@ const STOPS = [
 ].map(([name, width, note]) => ({ name, width, note }));
 
 const list = $("#stops");
+let poreSelected = false, poreFocus = 0;
 STOPS.forEach(s => {
   const li = document.createElement("li"), b = document.createElement("button");
   b.type = "button"; b.dataset.stop = s.name.toLowerCase().replace(/[^a-z]+/g, "-"); b.textContent = s.name;
   s.button = b;
   b.addEventListener("click", () => {
+    poreSelected = s.name === "Nuclear pore";
+    if (reduced) poreFocus = Number(poreSelected);
+    lastWidth = null;
     if (mapView !== cityViews.midtown) { mapPicker.value = "midtown"; chooseMap(cityViews.midtown); }
     travel(s.logWidth);
   });
@@ -201,7 +160,12 @@ let texts = [];
 }
 // What is at a point of the frame: a name or description written there, a thing in the street,
 // or, in the zoom below 8 m, a named thing itself.
-const thingAt = (x, y) => textAt(x, y) || (lw < Math.log10(24) ? redSizes.pick(x, y) : null) || (cityFound && cityFound.pick ? cityFound.pick(x, y) : null);
+function thingAt(x, y) {
+  if (lw >= Math.log10(24)) return textAt(x, y) || cityFound?.pick?.(x, y);
+  const streetObject = cityFound?.pick?.(x, y);
+  if (streetObject === "Beagle puppy" || streetObject === "Man walking the puppy") return streetObject;
+  return textAt(x, y) || redSizes.pick(x, y) || streetObject;
+}
 // The text at a point: the whole name for either line of one written on two (red/ink.js).
 function textAt(x, y) {
   for (let i = texts.length - 1; i >= 0; i--) { const r = texts[i]; if (x > r.x0 - 6 && x < r.x1 + 6 && y > r.y0 - 6 && y < r.y1 + 6) return redInk.whole(r.t); }
@@ -210,9 +174,8 @@ function textAt(x, y) {
 
 function draw() {
   const W = 10 ** lw;
-  if (lw > 4.5) prepareGlobe(wakeFrame);
   texts = []; redInk.begin(); redInk.take(0, 0, 220, 86);       // names keep off the frame-width readout
-  limit(W); V = blend(R, cityPose(), city(W));
+  V = camera.view(W);
   field.view = V; field.bee = null; field.stars.length = field.particles.length = 0;
   const source = sound.active ? hearSource : null;
   // The surveys' galaxies are fetched once the frame is out past the Earth, before they are needed.
@@ -227,25 +190,33 @@ function draw() {
     if (water > .01) { ctx.globalAlpha = water; ctx.fillStyle = "#0a1826"; ctx.fillRect(0, 0, w, h); ctx.globalAlpha = 1; }
     const earth = 1 - below(W, 6e4, 3e5);
     if (earth > .01) {
-      // Close in, the globe turns about Times Square, which stays in the middle of the frame; far out, about its own centre.
-      const r = EARTH / W * w, pin = below(W, 1.2e6, 1.4e7);
-      ctx.save(); ctx.globalAlpha = earth; studioScenes.field(ctx, w, h, "#10121c"); ctx.restore(); globe(ctx, w, h, w / 2 + pin * r * V[0][2], h / 2 + pin * r * V[1][2], r, earth, V);
+      const r = EARTH / W * w, frame = globeFrame(w, h, W, r, V);
+      ctx.save(); ctx.globalAlpha = earth; studioScenes.field(ctx, w, h, "#10121c"); ctx.restore();
+      globe(ctx, w, h, frame.x, frame.y, r, earth, V);
+      if (W > REGIONAL_WIDTH) {
+        const visible = below(W, 6e6, 1.2e7) * frame.visible;
+        if (visible > .01) {
+          ctx.save(); ctx.globalAlpha = visible; ctx.fillStyle = "#c4fa79"; ctx.beginPath();
+          ctx.arc(frame.cityX, frame.cityY, 2.4, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+          tag(ctx, frame.cityX, frame.cityY, "New York City", visible, w);
+        }
+      }
     }
     // The street stays behind the small things, going out of focus the way it would behind a
     // macro lens, until it fades between a hair's width and a virus's.
-    const locked = below(W, 3e3, 3e4), Vc = blend(R, cityPose(), locked), streetFocus = .65;
-    if (W >= streetFocus) {
+    const streetLens = below(W, 3e3, 3e4), streetFocus = .65;
+    if (W >= streetFocus && W <= REGIONAL_WIDTH) {
       const weight = mapWeight(W), centre = cityViews.midtown.centre.map((v, i) => v + (mapCentre[i] - v) * weight);
-      cityFound = street(ctx, w, h, W, clock, 1, Vc, locked, barking(), false, centre);
+      cityFound = street(ctx, w, h, W, clock, 1, W < 1.5 ? camera.streetView(W) : V, streetLens, barking(), false, centre);
       seenPuppy = cityFound.puppy; listenToStreet = cityFound.listen;
     }
-    else {
+    else if (W < streetFocus) {
       const keep = 1 - below(W, 5e-6, 2e-3);
       if (keep > .01) {
         const soft = clamp(Math.log10(streetFocus / W) * 4.5, 0, 14), s = clamp(1 / (1 + soft / 4), .3, 1), ow = Math.max(1, Math.round(w * s)), oh = Math.max(1, Math.round(h * s));
         back ??= document.createElement("canvas"); if (back.width !== ow || back.height !== oh) { back.width = ow; back.height = oh; }
         const b = back.getContext("2d"); b.setTransform(s, 0, 0, s, 0, 0); b.globalAlpha = 1; b.fillStyle = "#0c1512"; b.fillRect(0, 0, w, h);
-        const background = street(b, w, h, W, clock, 1, Vc, locked, barking(), soft > 2);
+        const background = street(b, w, h, W, clock, 1, camera.streetView(W), streetLens, barking(), soft > 2);
         cityFound = soft <= 2 ? background : null;
         seenPuppy = cityFound && cityFound.puppy; listenToStreet = background.listen;
         ctx.save(); ctx.globalAlpha = keep; if (soft > .5) ctx.filter = `blur(${(soft * s).toFixed(1)}px)`; ctx.drawImage(back, 0, 0, w, h); ctx.restore();
@@ -253,7 +224,7 @@ function draw() {
         ctx.save(); ctx.globalAlpha = keep * clamp(soft / 14, 0, .45); ctx.fillStyle = "#0a120f"; ctx.fillRect(0, 0, w, h); ctx.restore();
       }
     }
-    if (W < 24) { ctx.save(); field.bee = air(ctx, w, h, W, clock, V, sound.active ? field.particles : null); ctx.restore(); }
+    if (W < 24) { ctx.save(); field.bee = air(ctx, w, h, W, clock, V, sound.active ? field.particles : null, poreFocus); ctx.restore(); }
   } else if (lw <= range.galaxy) {
     studioScenes.field(ctx, w, h, "#10121c"); Z.beyond(0);
     // Move the focus along the disc as it comes into view. Both scenes rotate
@@ -309,7 +280,10 @@ function readout() {
   if (powerText.textContent !== power) powerText.textContent = power;
   slider.value = Math.round((lw - range.min) / (range.max - range.min) * 1000);
   let best = STOPS[0];
-  for (const stop of STOPS) if (Math.abs(stop.logWidth - lw) < Math.abs(best.logWidth - lw)) best = stop;
+  for (const stop of STOPS) {
+    if ((stop.name === "Nuclear pore" && !poreSelected) || (stop.name === "Chromatin loop" && poreSelected)) continue;
+    if (Math.abs(stop.logWidth - lw) < Math.abs(best.logWidth - lw)) best = stop;
+  }
   const returning = mapView.name && W < 14000 && W > 1300;
   const borough = mapView.name && (mapWeight(W) > .6 || returning) ? mapView : null;
   if (borough) best = STOPS.find(s => s.name === "New York");
@@ -389,6 +363,17 @@ function frame(now) {
     if (t === 1) { set(flight.to); flight = null; }
     else set(flight.from + (flight.to - flight.from) * t * t * (3 - 2 * t));
   } else if (playing) { set(lw + .42 * dt); if (lw >= range.max) setPlaying(false); }
+  // The pore and chromatin loop share a scale. The pore is a side trip to the
+  // nuclear envelope; free zoom follows the chromosome through its highlighted loop.
+  if (poreSelected && !flight && w) {
+    const span = 10 ** lw * redSizes.short(w, h) / w;
+    if (span < 70e-9 || span > 8e-6) { poreSelected = false; lastWidth = null; }
+  }
+  if (poreFocus !== Number(poreSelected)) {
+    const target = Number(poreSelected), follow = -Math.expm1(-12 * elapsed);
+    poreFocus = reduced || Math.abs(target - poreFocus) < .001 ? target : poreFocus + (target - poreFocus) * follow;
+    dirty = true;
+  }
   // The street and the air move continuously. The galaxy requests frames as its stars load and twinkle.
   const moving = !reduced && !document.hidden && (lw < 3 || (lw < 5.14 && now - lastCityDraw >= 80));
   if (w && range && (dirty || moving)) {
@@ -434,7 +419,8 @@ let opener = null, noteShown = 0;
 function openNote(note, label = "") {
   if (!note) return;
   const shown = ++noteShown, photo = $("#note-photo");
-  if (note.key !== "chromosome" && typeof labelPhoto !== "undefined") labelPhoto.fill(photo, note, label, () => shown === noteShown && !panel.hidden);
+  const illustrated = note.key === "chromosome" || note.kind.startsWith("Hypothesis") || note.kind === "Thought experiment";
+  if (!illustrated && typeof labelPhoto !== "undefined") labelPhoto.fill(photo, note, label, () => shown === noteShown && !panel.hidden);
   else { photo.replaceChildren(); photo.hidden = true; }
   $("#note-kind").textContent = note.kind.toUpperCase();
   $("#note-title").textContent = note.title;
@@ -487,8 +473,6 @@ canvas.addEventListener("pointerdown", e => {
   canvas.setPointerCapture(e.pointerId); touches.set(e.pointerId, [e.clientX, e.clientY]);
   if (touches.size === 2) { const [a, b] = touches.values(); pinch = Math.hypot(a[0] - b[0], a[1] - b[1]); }
   pressAt = touches.size === 1 ? { x: e.clientX, y: e.clientY, t: performance.now() } : null;
-  // Pressing the puppy on the crosswalk makes him bark.
-  if (seenPuppy) { const r = canvas.getBoundingClientRect(), [x, y, size] = seenPuppy; if (Math.hypot(e.clientX - r.left - x, e.clientY - r.top - y) < Math.max(14, size * .8)) bark(); }
 });
 canvas.addEventListener("pointermove", e => {
   const was = touches.get(e.pointerId); if (!was) return;
@@ -504,7 +488,11 @@ for (const type of ["pointerup", "pointercancel"]) canvas.addEventListener(type,
   // A press that did not drag, on a name or a description, opens its note.
   if (type === "pointerup" && pressAt && Math.hypot(e.clientX - pressAt.x, e.clientY - pressAt.y) < 6 && performance.now() - pressAt.t < 600) {
     const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, hit = thingAt(x, y);
-    if (hit) openNote(waveNote(hit) || noteFor(hit, cosmicZoom.galaxies || []), hit);
+    if (hit) {
+      const note = waveNote(hit) || noteFor(hit, cosmicZoom.galaxies || []);
+      if (note?.key === "beagle puppy" && seenPuppy) bark();
+      openNote(note, hit);
+    }
   }
   pressAt = null;
 });

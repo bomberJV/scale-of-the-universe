@@ -45,143 +45,20 @@ const GRATICULE = (() => {
   return lines;
 })();
 
-// NASA's May 2004 Blue Marble relief map includes ocean depths. Its illustrated cloud
-// cover is fixed to the surface. See tools/build_earth_surface.py and the Earth note.
-let texture, loading = false, refreshGlobe, revealed = -Infinity;
-export function prepareGlobe(refresh) {
-  if (loading) return;
-  loading = true; refreshGlobe = refresh;
-  const image = new Image();
-  image.onload = () => {
-    const canvas = document.createElement('canvas');
-    canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(image, 0, 0);
-    try { texture = ctx.getImageData(0, 0, canvas.width, canvas.height); }
-    catch { return; }   // The vector atlas is also available from a file origin.
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { refresh(); return; }
-    revealed = performance.now();
-    const reveal = () => { refresh(); if (performance.now() - revealed < 250) requestAnimationFrame(reveal); };
-    reveal();
-  };
-  image.src = new URL('./earth-surface.webp', import.meta.url).href;
-}
-
-const disc = { image: null, pose: null, radius: 0, moving: -Infinity, timer: 0 };
-const lightMaps = new Map();
-function lighting(n) {
-  if (lightMaps.has(n)) return lightMaps.get(n);
-  // These quantities depend on the light and disc geometry, never on the rotation.
-  const field = new Float32Array(n * n * 4);
-  for (let j = 0; j < n; j++) {
-    const sy = (2 * j + 1) / n - 1;
-    for (let i = 0; i < n; i++) {
-      const sx = (2 * i + 1) / n - 1, zz = 1 - sx * sx - sy * sy;
-      if (zz <= 0) continue;
-      const z = Math.sqrt(zz), sunlight = -.57 * sx - .44 * sy + .695 * z;
-      const light = .31 + .76 * ease((sunlight + .18) / 1.16);
-      const haze = (1 - z) ** 3 * (.10 + .52 * ease((sunlight + .25) / .95));
-      const d = (j * n + i) * 4;
-      field[d] = z; field[d + 1] = light * (1 - haze); field[d + 2] = haze;
-      field[d + 3] = Math.max(0, -.310 * sx - .239 * sy + .920 * z) ** 76;
-    }
-  }
-  if (lightMaps.size >= 2) lightMaps.delete(lightMaps.keys().next().value);
-  lightMaps.set(n, field);
-  return field;
-}
-function surfaceDisc(A, radius) {
-  const now = performance.now();
-  const changed = !disc.pose || A.some((row, i) => row.some((v, j) => Math.abs(v - disc.pose[i][j]) > .00085));
-  if (changed || Math.abs(radius - disc.radius) > .7) {
-    disc.moving = now;
-    clearTimeout(disc.timer); disc.timer = setTimeout(refreshGlobe, 170);
-  }
-  disc.radius = radius;
-  // Reuse the hemisphere throughout a zoom. While turning, sample fewer pixels
-  // and refine once the camera rests. The map uses Canvas 2D on every device.
-  const n = radius < 24 ? 72 : radius < 68 ? 160 : now - disc.moving < 150 ? 208 : radius < 145 ? 344 : 512;
-  if (!changed && disc.image && disc.image.width === n) return disc.image;
-  disc.pose = A.map(row => row.slice());
-  disc.image ??= document.createElement('canvas');
-  if (disc.image.width !== n) { disc.image.width = n; disc.image.height = n; }
-  const ctx = disc.image.getContext('2d');
-  if (!disc.frame || disc.frame.width !== n) disc.frame = ctx.createImageData(n, n);
-  const dst = disc.frame.data, src = texture.data, W = texture.width, H = texture.height, light = lighting(n);
-  const meridian = (.5 + HERE.lon / 360) * W, invPi = 1 / Math.PI;
-  // Invert the view and the New York-centred frame to obtain Earth longitude and latitude.
-  const north = A.map(row => cos0 * row[1] + sin0 * row[2]);
-  const front = A.map(row => cos0 * row[2] - sin0 * row[1]);
-  for (let j = 0; j < n; j++) {
-    const sy = (2 * j + 1) / n - 1, extent = Math.sqrt(1 - sy * sy);
-    const start = Math.max(0, Math.ceil((1 - extent) * n / 2 - .5));
-    const end = Math.min(n - 1, Math.floor((1 + extent) * n / 2 - .5));
-    for (let i = start; i <= end; i++) {
-      const d = (j * n + i) * 4, sx = (2 * i + 1) / n - 1, z = light[d];
-      const east = A[0][0] * sx + A[1][0] * sy - A[2][0] * z;
-      const fwd = front[0] * sx + front[1] * sy - front[2] * z;
-      const up = north[0] * sx + north[1] * sy - north[2] * z;
-      let u = meridian + Math.atan2(east, fwd) * W * .5 * invPi;
-      u -= Math.floor(u / W) * W;
-      const v = clamp((.5 - Math.asin(clamp(up, -1, 1)) * invPi) * H - .5, 0, H - 1);
-      const ix = Math.floor(u), iy = Math.floor(v), tx = u - ix, ty = v - iy;
-      const a = (iy * W + ix) * 4, b = ix + 1 < W ? a + 4 : a - (W - 1) * 4;
-      const row = iy + 1 < H ? W * 4 : 0;
-      // Water catches a compact glint between the Sun direction and the eye.
-      const water = clamp((src[a + 2] - src[a]) / 65) * clamp((src[a + 2] - src[a + 1]) / 32);
-      const shine = water * light[d + 3];
-      for (let k = 0; k < 3; k++) {
-        const top = src[a + k] + (src[b + k] - src[a + k]) * tx;
-        const bottom = src[a + row + k] + (src[b + row + k] - src[a + row + k]) * tx;
-        const scatter = k === 0 ? 80 : k === 1 ? 160 : 224;
-        dst[d + k] = (top + (bottom - top) * ty + water * k * 4) * light[d + 1] + scatter * light[d + 2] + shine * (46 + k * 6);
-      }
-      dst[d + 3] = Math.min(1, z * z * n * .65) * 255;
-    }
-  }
-  ctx.putImageData(disc.frame, 0, 0);
-  return disc.image;
-}
-
 /** The Earth as a disc of radius r pixels at x, y. */
 export function globe(ctx, w, h, x, y, r, alpha = 1, R = IDENTITY) {
   // A point of the sphere (east, north, toward the viewer) in the frame's axes (right, down, away), turned by R.
   const A = [[R[0][0], -R[0][1], -R[0][2]], [R[1][0], -R[1][1], -R[1][2]], [R[2][0], -R[2][1], -R[2][2]]];
   if (alpha < .01 || r < .5) return;
   ctx.save(); ctx.globalAlpha = alpha;
-  if (r < 3) { ctx.fillStyle = '#83bedb'; ctx.beginPath(); ctx.arc(x, y, Math.max(1, r), 0, TAU); ctx.fill(); ctx.restore(); return; }
-  const covers = r > Math.hypot(w, h);
+  if (r < 3) { ctx.fillStyle = '#7fb48a'; ctx.beginPath(); ctx.arc(x, y, Math.max(1, r), 0, TAU); ctx.fill(); ctx.restore(); return; }
   // The part of the sphere on screen, as an angle from its middle, when the globe is larger than the frame.
   const reach = Math.hypot(Math.max(x, w - x), Math.max(y, h - y)), cap = reach < r ? Math.asin(reach / r) + .02 : Math.PI;
-  const shell = Math.max(1.6, Math.min(25, r * .074));
-  const rim = 1 - ease((r / Math.max(w, h) - .80) / 1.15);
-  if (rim > .002) {
-    const halo = ctx.createRadialGradient(x, y, r - .7, x, y, r + shell);
-    halo.addColorStop(0, '#a4e5ffda'); halo.addColorStop(.17, '#6ebbee77');
-    halo.addColorStop(.44, '#4b90de30'); halo.addColorStop(1, '#326dba00');
-    ctx.globalAlpha = alpha * rim; ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(x, y, r + shell, 0, TAU); ctx.fill();
-  }
-  ctx.globalAlpha = alpha; ctx.fillStyle = '#12354b'; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+  if (reach > r) { const halo = ctx.createRadialGradient(x, y, r * .96, x, y, r * 1.16); halo.addColorStop(0, '#7fc79a55'); halo.addColorStop(1, '#7fc79a00'); ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(x, y, r * 1.16, 0, TAU); ctx.fill(); }
+  ctx.fillStyle = '#0f2a24'; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
   ctx.save(); ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.clip();
-  const map = texture ? (1 - ease((r / Math.max(w, h) - .85) / 2.65)) * ease((performance.now() - revealed) / 240) : 0;
-  if (map < .999) vectorSurface(ctx, x, y, r, alpha, A, covers, cap);
-  if (map > .001) {
-    ctx.globalAlpha = alpha * map;
-    ctx.drawImage(surfaceDisc(A, r), x - r, y - r, 2 * r, 2 * r);
-  }
-  if (rim > .002) {
-    const edge = ctx.createLinearGradient(x - r * .8, y - r * .6, x + r * .8, y + r * .6);
-    edge.addColorStop(0, '#d8f5fff0'); edge.addColorStop(.47, '#81bbeb8a'); edge.addColorStop(1, '#22437716');
-    ctx.globalAlpha = alpha * rim; ctx.strokeStyle = edge; ctx.lineWidth = Math.max(.9, Math.min(4.5, r * .014));
-    ctx.beginPath(); ctx.arc(x, y, r - ctx.lineWidth * .5, 0, TAU); ctx.stroke();
-  }
-  ctx.restore(); ctx.restore();
-}
-
-// At regional scale the vector coast stays crisp as the satellite pixels get larger.
-function vectorSurface(ctx, x, y, r, alpha, A, covers, cap) {
-  if (r > 40) {
-    ctx.strokeStyle = '#2b4a3f'; ctx.lineWidth = .7; ctx.globalAlpha = alpha * .6; ctx.beginPath();
+  if (r > 28) {
+    ctx.strokeStyle = '#2b4a3f'; ctx.lineWidth = .7; ctx.globalAlpha = alpha * .6 * ease((r - 28) / 22); ctx.beginPath();
     for (const line of GRATICULE) { let pen = false; for (const v of line) { if (A[2][0] * v[0] + A[2][1] * v[1] + A[2][2] * v[2] > 0) { pen = false; continue; } const sx = x + (A[0][0] * v[0] + A[0][1] * v[1] + A[0][2] * v[2]) * r, sy = y + (A[1][0] * v[0] + A[1][1] * v[1] + A[1][2] * v[2]) * r; if (pen) ctx.lineTo(sx, sy); else ctx.moveTo(sx, sy); pen = true; } }
     ctx.stroke(); ctx.globalAlpha = alpha;
   }
@@ -213,11 +90,13 @@ function vectorSurface(ctx, x, y, r, alpha, A, covers, cap) {
     // so the whole disc is added once to turn it back.
     if (Math.round(swept / TAU) * ring.sense === FLIP) { ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, TAU); ctx.closePath(); }
   }
-  ctx.fill('evenodd'); if (r > 120) { ctx.globalAlpha = alpha * .5; ctx.stroke(); ctx.globalAlpha = alpha; }
-  if (!covers) {
-    // Daylight from the upper left, and a darker limb.
+  ctx.fill('evenodd'); if (r > 90) { ctx.globalAlpha = alpha * .5 * ease((r - 90) / 45); ctx.stroke(); ctx.globalAlpha = alpha; }
+  // Daylight from the upper left. Ease into the flat regional chart on descent.
+  const daylight = 1 - ease((r / Math.hypot(w, h) - .78) / .52);
+  if (daylight > 0) {
     const light = ctx.createRadialGradient(x - r * .45, y - r * .5, r * .1, x, y, r * 1.02);
     light.addColorStop(0, '#ffffff22'); light.addColorStop(.55, '#00000000'); light.addColorStop(1, '#000000a0');
-    ctx.fillStyle = light; ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
+    ctx.globalAlpha = alpha * daylight; ctx.fillStyle = light; ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
   }
+  ctx.restore(); ctx.restore();
 }

@@ -11,15 +11,13 @@
 // no object has been measured, only lengths: the smallest change LIGO detects, the smallest
 // length a collider has reached, a neutrino's target, the wavelength of the most energetic
 // cosmic ray, where theory puts grand unification (dashed), then the Planck length. No objects
-// are drawn there, because none has been seen.
+// are drawn there in the homepage film. The explorer adds independent theory illustrations.
 //
 // Measured: every figure on a dimension line, each in SIZES with where it was looked up (also in
 // tools/homepage/RED.md and the scale app's notes), and how many molecules a cubic metre of water
 // holds (3.34 × 10²⁸, from 1,000 kg/m³ and 18.015 g/mol). Worked out from measurements: the weak
-// force's reach and the length a 13.6 TeV collision reaches. Left out on purpose: the lengths
-// only theories name (grand unification, the seesaw, strings) and pictures of the vacuum
-// (spacetime foam, particles flickering in and out). Drawn, not measured: every shape beyond those
-// figures, colours, motion, and where each thing sits.
+// force's reach and the reference length for a 13.6 TeV collision. The explorer supplies its
+// hypothesis diagrams from scale/theory.js. Shapes, colours, motion and placement are drawn.
 //
 // Everything is built in metres from simple solids (ellipsoids, tapered rods, flat plates and
 // lines) and seen in perspective from an eye 3.02 m from the middle of the frame, so the whole
@@ -701,7 +699,9 @@ const redSizes = (() => {
     return pts; });
   const LYSOSOMES = Array.from({ length: 14 }, (_, i) => { const a = hash(i, 91) * TAU, d = 7 + hash(i, 92) * 12; return [NUC.c[0] + Math.cos(a) * d, NUC.c[1] + Math.sin(a) * d * .85, (hash(i, 93) - .5) * .5, .25 + hash(i, 94) * .2]; });
   function cell(B, t, view) {
-    const S = view.S, whole = between(S, 1.2e-3, 4e-4, 1.4e-6, 6e-7); if (whole < .01) return;
+    const S = view.S;
+    const whole = between(S,1.2e-3,4e-4,1.4e-6,6e-7)*(view.explorer ? 1-divisionView(S) : 1);
+    if (whole < .01) return;
     const C = B.as(B.alpha * whole), cellF = focusOf(index.cell, S), nucF = focusOf(index.nucleus, S);
     // The floor of the cell, under everything in it, and the membrane over it (faint).
     C.p(CELL_EDGE.map(([x, y]) => [x, y, -1]), '#4a2a42', { alpha: .85, edge: '#e3a9c4', edgeAlpha: .55, edgeWidth: 1.2, plain: true });
@@ -795,8 +795,9 @@ const redSizes = (() => {
   })();
   function envelope(B, t, view) {
     const S = view.S;
-    const a = view.explorer ? between(S,42e-6,3.2e-6,390e-9,123e-9) : between(S,1.8e-5,3.2e-6,260e-9,78e-9);
-    const vir = between(S,4.8e-6,1.2e-6,view.explorer?340e-9:110e-9,view.explorer?155e-9:55e-9);
+    const coverage = view.explorer ? 1-divisionView(S)*(1-view.poreFocus) : 1;
+    const a = coverage * (view.explorer ? between(S,42e-6,3.2e-6,390e-9,123e-9) : between(S,1.8e-5,3.2e-6,260e-9,78e-9));
+    const vir = coverage * between(S,4.8e-6,1.2e-6,view.explorer?340e-9:110e-9,view.explorer?155e-9:55e-9);
     if (a < .006 && vir < .006) return;
     const here = B.pl.middle(), R = Math.min(.62 * Math.hypot(view.W, view.W * view.h / view.w) / 1e-9, 1600), sheet = '#7f6aa8', pore = '#b9a6e0';
     if (a > .01) {
@@ -983,16 +984,126 @@ const redSizes = (() => {
     const coil = n => { const step = .34 / Math.hypot(R, rise); for (let th = n.from; th <= n.to + 1e-9; th += step) { const p = coilAt(n.c, th, n.mid), t = tangentAt(th), out = unit(sub(p, add(n.c, [0, 0, rise * (th - n.mid)]))); path.push({ p, t, a: out, b: cross(t, out) }); } };
     const line = (p, q, mine) => { const t = unit(sub(q, p)), last = path[path.length - 1].a, a = unit(sub(last, times(t, dot(last, t)))), b = cross(t, a), n = Math.round(Math.hypot(...sub(q, p)) / .34); for (let i = 1; i < n; i++) path.push({ p: add(p, times(sub(q, p), i / n)), t, a, b, mine }); };
     nucleosomes.forEach((n, k) => { coil(n); if (k < nucleosomes.length - 1) line(k === target ? [-LINKER, 0, 0] : exitOf(n), k === target ? [LINKER, 0, 0] : entryOf(nucleosomes[k + 1]), k === target); });
-    const rr = seeded(5); path.forEach((s, i) => { s.s = i * .34; s.base = Math.floor(rr() * 4); });
+    const rr = seeded(5); path.forEach((s, i) => {
+      s.s=i*.34; s.base=Math.floor(rr()*4);
+      s.fromCore=Math.hypot(...sub(s.p,n2.c));
+    });
     // The pair the zoom goes into: the base pair at the middle of the measured stretch.
     let middle = 0; path.forEach((s, i) => { if (s.mine && Math.abs(s.p[0]) < Math.abs(path[middle].p[0]) + (path[middle].mine ? 0 : 1e9)) middle = i; });
     path[middle].base = 0;                                             // adenine on the first strand
     return { nucleosomes, path, middle, cores: [n1, n2].map(n => n.c) };
   })();
   const BASE_INKS = ['#ffcf6a', '#7fe3c2', '#ff9d8a', '#b8a6ff'];
-  // A schematic interphase territory. Neighbouring stretches of the same chain fill
-  // irregular domains. The last stretch meets the first point of the molecular DNA model.
-  const TERRITORY_CENTRE = [-560, 240, -460];
+  // Chromosome 2 in two cell-cycle states. Isolate its interphase territory first,
+  // then show a division-stage chromosome at the same site. The selected fold of
+  // its long arm ends in the molecular model's coordinates (nanometres).
+  const divisionView = S => narrowing(S,12e-6,7.8e-6);
+  const chromosome = (() => {
+    const axes = mul(T3(mul(DEEP,CHAIN_ROT)),mul(rotZ(-.24),rotX(-.39)));
+    const axis = (side,u) => {
+      const d = Math.abs(u);
+      return [side*(98+740*d+95*Math.sin(d*Math.PI))+50*Math.sin(u*3),
+        -u*(u<0 ? 1660 : 2480), 145*u+50*Math.sin(u*4+side)+side*32];
+    };
+    const radius = u => (132+132*ease(Math.abs(u)/.32))*(1+.07*Math.sin(u*16+.9));
+    function surface(side,u,angle,r=radius(u)) {
+      const tangent = unit(sub(axis(side,u+.001),axis(side,u-.001)));
+      const across = unit(cross([0,0,1],tangent)), front = cross(tangent,across);
+      return add(axis(side,u),add(times(across,r*Math.cos(angle)),times(front,r*Math.sin(angle))));
+    }
+    const locus = .48, face = 1.12, anchor = surface(1,locus,face);
+    const local = p => apply(axes,sub(p,anchor)), arms = [];
+    const middle = local([0,-90,0]), centromere = local([0,0,0]);
+    for (const side of [-1,1]) {
+      const sections = [], fibres = [], random = seeded(side>0 ? 2057 : 701);
+      for (let i=0;i<=36;i++) {
+        const u = i/18-1;
+        sections.push({p:local(axis(side,u)),radius:radius(u),shade:.055*Math.sin(u*34)+.035*Math.cos(u*58)});
+      }
+      // Short, interleaved folds roughen the surface. Both sisters share subtle
+      // variations in density along their arms. Individual folds are illustrative.
+      for (let k=0;k<480;k++) {
+        const u=-.985+1.97*(k+random())/480, angle=random()*TAU;
+        const size=.022+.029*random(), length=.19+.36*random(), tilt=random()*TAU, phase=random()*TAU;
+        const pts=[];
+        for(let j=0;j<=14;j++) {
+          const t=j/14, a=(t-.5)*2, b=.54*Math.sin(t*7+phase)+.12*Math.sin(t*15+phase);
+          const along=clamp(u+size*(a*Math.cos(tilt)-b*Math.sin(tilt)),-1,1);
+          pts.push(local(surface(side,along,angle+length*(a*Math.sin(tilt)+b*Math.cos(tilt)),radius(along)*(1+.045*Math.sin(t*4+phase)))));
+        }
+        fibres.push({pts,light:k%3!==0,width:8+13*random()});
+      }
+      // The same texture continues across the rounded telomere ends.
+      for(const u of [-1,1]) {
+        const end=axis(side,u), outward=unit(sub(end,axis(side,u*.99)));
+        const across=unit(cross([0,0,1],outward)), front=cross(outward,across), r=radius(u);
+        for(let k=0;k<48;k++) {
+          const angle=TAU*random(), latitude=Math.asin(random()), pts=[];
+          for(let j=0;j<=12;j++) {
+            const t=j/12-.5, a=angle+t*.49, b=latitude+.09*Math.sin(angle+j*.35);
+            const n=add(times(outward,Math.sin(b)),add(times(across,Math.cos(b)*Math.cos(a)),times(front,Math.cos(b)*Math.sin(a))));
+            pts.push(local(add(end,times(n,r*1.012))));
+          }
+          fibres.push({pts,light:k%3!==0,width:9+11*random()});
+        }
+      }
+      arms.push({side,sections,fibres});
+    }
+    // The exposed loop leaves and returns to the same arm. Between these two
+    // curves is the measured nucleosome geometry, joined at both ends.
+    const rim = u => local(surface(1,u,face));
+    const a = CHAIN.path[0], b = CHAIN.path[CHAIN.path.length-1];
+    const enter = unit(sub(CHAIN.path[1].p,a.p)), leave = unit(sub(b.p,CHAIN.path[CHAIN.path.length-2].p));
+    const smooth = knots => {
+      const pts = [];
+      for(let i=0;i<knots.length-1;i++) {
+        const a=knots[Math.max(0,i-1)], b=knots[i], c=knots[i+1], d=knots[Math.min(knots.length-1,i+2)];
+        for(let j=0;j<8;j++) {
+          const t=j/8, t2=t*t, t3=t2*t;
+          pts.push(b.map((v,k)=>.5*(2*v+(c[k]-a[k])*t+(2*a[k]-5*v+4*c[k]-d[k])*t2+(3*v-a[k]-3*c[k]+d[k])*t3)));
+        }
+      }
+      return [...pts,knots[knots.length-1]];
+    };
+    const rootA = rim(locus-.083), rootB = rim(locus+.084);
+    const approach = smooth([rootA,add(rootA,apply(axes,[12,-30,52])),apply(axes,[-115,122,90]),sub(a.p,times(enter,34)),a.p]);
+    const departure = smooth([b.p,add(b.p,times(leave,33)),apply(axes,[119,-62,110]),add(rootB,apply(axes,[36,62,50])),rootB]);
+    const flanks = [];
+    for(const [i,theta] of [.14,.54,1.74,2.12,2.55].entries()) {
+      const u=locus+(i%2-.5)*.13, base=radius(u);
+      const pts=[];
+      for(let j=0;j<=28;j++) {
+        const t=j/28, bend=Math.sin(Math.PI*t);
+        const pos=u+(t-.5)*.145+bend*.023*Math.cos(i+t*5);
+        pts.push(local(surface(1,pos,theta+.19*bend*Math.sin(i+t*5),base+(64+i*9)*bend)));
+      }
+      flanks.push(pts);
+    }
+    // Resolve both flanks into beads as well. The central stretch has an explicit
+    // base-pair path; these more distant histones give its packing some context.
+    const beads = [];
+    for(const pts of [approach,departure]) {
+      let next=12;
+      for(let i=1;i<pts.length;i++) {
+        const d=sub(pts[i],pts[i-1]), length=Math.hypot(...d), along=unit(d);
+        while(next<length) {
+          const c=add(pts[i-1],times(along,next));
+          const x=unit(cross(along,Math.abs(along[2])<.85 ? [0,0,1] : [1,0,0])), y=cross(along,x);
+          const wrap=[];
+          for(let j=0;j<=20;j++) {
+            const t=j/20, angle=t*TAU*1.65;
+            wrap.push(add(c,add(times(along,(t-.5)*4),add(times(x,4.3*Math.cos(angle)),times(y,4.3*Math.sin(angle))))));
+          }
+          beads.push({c,wrap}); next+=18+5*hash(i,beads.length);
+        }
+        next-=length;
+      }
+    }
+    const backbone = CHAIN.path.filter((_,i)=>i%3===0 || i===CHAIN.path.length-1).map(p=>p.p);
+    return {middle,centromere,arms,approach,departure,flanks,beads,backbone,
+      armCentre:local(axis(1,.31)),loopCentre:apply(axes,[10,8,24])};
+  })();
+  const TERRITORY_CENTRE = chromosome.middle;
   const territory = (() => {
     const domains = [[-570,-270,-55],[-690,240,-15],[-380,440,-110],[5,390,-30],
       [240,95,20],[-110,-80,110],[-360,-210,-40],[-100,-370,30],[260,-315,-60],[430,-190,25]];
@@ -1007,7 +1118,6 @@ const redSizes = (() => {
         knots.push(add(centre,apply(tilt,lobe)));
       }
     }
-    knots.push([140,-180,-240],[164,-104,-127],[102,-70,-91],[45,-25,-56],CHAIN.path[0].p);
     const pieces = [];
     for (let i = 0; i < knots.length-1; i++) {
       const a=knots[Math.max(0,i-1)], b=knots[i], c=knots[i+1], d=knots[Math.min(i+2,knots.length-1)];
@@ -1018,57 +1128,104 @@ const redSizes = (() => {
       }
       pieces.push(pts);
     }
-    const backbone = CHAIN.path.filter((_,i) => i%15===0 || i===CHAIN.path.length-1).map(s=>s.p);
-    return { domains: domains.map(p=>add(p,TERRITORY_CENTRE)), pieces, backbone };
+    return { domains: domains.map(p=>add(p,TERRITORY_CENTRE)), pieces };
   })();
 
   function chromosomeTerritory(B, view) {
-    const S = view.S, strength = between(S, 36e-6, 12e-6, 155e-9, 58e-9);
+    const S = view.S, strength = narrowing(S,56e-6,19e-6)*(1-divisionView(S));
     if (strength < .006) return;
     const fade = B.as(B.alpha*strength);
-    const context = 1 - narrowing(S, 2.9e-6, .68e-6)*.8;
-    const labelStrength = between(S,28e-6,13e-6,1.8e-6,.8e-6);
+    const labelStrength = narrowing(S,38e-6,19e-6);
     for (const c of territory.domains) {
-      fade.e(c, [248,207,148], '#cb8e68', { alpha: .23*context });
+      fade.e(c, [248,207,148], '#cb8e68', { alpha: .26 });
       fade.name(c,'Chromosome',{ focus: labelStrength, hitRadius: 180*B.px, pickOnly: true });
     }
     for (const [i, pts] of territory.pieces.entries()) {
-      const tail = i >= territory.pieces.length-6, highlighted = i >= territory.pieces.length-34, s = B.pl.s(pts[4]);
+      const s = B.pl.s(pts[4]);
       const margin = 330*B.px;
       if (s[0]<-margin || s[0]>view.w+margin || s[1]<-margin || s[1]>view.h+margin) continue;
-      const colour = highlighted ? '#ffe2a9' : ['#e7a26e','#da8165','#db8d6f','#f0c086'][Math.floor(i/17)%4];
-      const opacity = highlighted ? .98 : (.48+.28*hash(i,73))*context;
-      fade.l(pts, tail ? 8 : 31, colour, { alpha: opacity*.40, min: 1.1 });
-      fade.l(pts, tail ? 3 : highlighted ? 12 : 7, colour, { alpha: opacity, min: highlighted ? 1.1 : .6 });
+      const colour = ['#e7a26e','#da8165','#db8d6f','#f0c086'][Math.floor(i/17)%4];
+      const opacity = .54+.28*hash(i,73);
+      fade.l(pts,26,colour,{alpha:opacity*.4,min:.8});
+      fade.l(pts,9,colour,{alpha:opacity,min:.6});
     }
-    // Carry the highlighted fibre through the exact path that later resolves into
-    // DNA wrapped around histones. Sampling only changes its detail, never its position.
-    const coarse = 1-narrowing(S, 300e-9, 110e-9);
-    if (coarse > .01) {
-      fade.l(territory.backbone, 3.6, '#ffcc94', { alpha: coarse*.82, min: .75 });
-    }
-    fade.name(add(TERRITORY_CENTRE,[-180,130,0]), 'Chromosome · folded territory', {
+    fade.name(add(TERRITORY_CENTRE,[-180,130,0]), 'Chromosome 2 · interphase territory', {
       focus: labelStrength, size: 1.8e-6, leader: true, priority: true
     });
   }
+  function condensedChromosome(B,view) {
+    const S = view.S, stage = divisionView(S)*(1-view.poreFocus);
+    if (stage<.008 || S<55e-9) return;
+    const body = stage*(1-narrowing(S,2e-6,335e-9))**1.6;
+    if (body>.009) {
+      const C = B.as(body), names = between(S,12e-6,8e-6,3.1e-6,1.65e-6);
+      for (const {side,sections,fibres} of chromosome.arms) {
+        const ink = side>0 ? '#bd815f' : '#987b97';
+        for (let i=1;i<sections.length;i++) {
+          const a=sections[i-1], b=sections[i];
+          C.k(a.p,a.radius,b.p,b.radius,tone(ink,b.shade));
+          if (i%3===0) C.name(b.p,'Chromosome',{focus:names,hitRadius:b.radius*B.px,pickOnly:true});
+        }
+        const E = C.as(body*.64), pad=220*B.px;
+        for(const f of fibres) {
+          const q = B.pl.s(f.pts[7]);
+          if(q[0]<-pad || q[0]>view.w+pad || q[1]<-pad || q[1]>view.h+pad) continue;
+          E.l(f.pts,f.width,side>0?(f.light?'#e2ad82':'#835541'):(f.light?'#b99ab2':'#69566c'),{min:.68});
+        }
+      }
+      const centre = chromosome.centromere;
+      C.e(centre,[119,96,63],'#dfae83',{alpha:.78});
+      C.name(chromosome.middle,'Chromosome',{focus:names,hitRadius:B.px*170,pickOnly:true});
+      C.name(centre,'Centromere',{focus:names*.92,size:.6e-6,leader:true});
+      C.name(chromosome.arms[0].sections[7].p,'Chromosome 2 · at cell division',
+        {focus:names,leader:true,priority:true,size:3.2e-6});
+      C.name(chromosome.armCentre,'Sister chromatid · long arm',
+        {focus:between(S,8.4e-6,5.4e-6,.95e-6,.48e-6),size:1.4e-6,leader:true});
+    }
+    const F = B.as(stage*(1-narrowing(S,150e-9,56e-9)));
+    const detail = narrowing(S,2.3e-6,450e-9);
+    for(const pts of chromosome.flanks) F.l(pts,7,'#b89989',{alpha:.48*detail,min:.7});
+    const loopWidth=1-narrowing(S,660e-9,150e-9);
+    for (const pts of [chromosome.approach,chromosome.departure]) {
+      F.l(pts,6+11*loopWidth,'#d68b50',{alpha:.28,min:1.4});
+      F.l(pts,2.3+3.2*loopWidth,'#ffce82',{min:1.1});
+    }
+    if(detail>.015) for(const {c,wrap} of chromosome.beads) {
+      F.e(c,[3.5,3.5,3],'#af7e66',{alpha:detail});
+      F.l(wrap,1.75,'#ffe0a7',{alpha:detail,min:.65});
+    }
+    const coarse = 1-narrowing(S,370e-9,92e-9);
+    if(coarse>.008) F.l(chromosome.backbone,3.1,'#ffdd97',{alpha:coarse,min:1.25});
+    F.name(chromosome.departure[Math.floor(chromosome.departure.length*.5)],'Chromatin loop · on the long arm',
+      {focus:between(S,4.9e-6,2.4e-6,200e-9,90e-9),priority:true,size:390e-9,leader:true});
+    if(detail>.04) F.name(chromosome.loopCentre,'Chromatin loop',
+      {focus:detail*(1-narrowing(S,240e-9,150e-9)),hitRadius:82*B.px,pickOnly:true});
+  }
   const strandAt = (s, k) => { const u = s.s / 3.4 * TAU + k * 2.4; return add(s.p, add(times(s.a, Math.cos(u) * .95), times(s.b, Math.sin(u) * .95))); };
   function chromatin(B, t, view) {
-    if (view.explorer) chromosomeTerritory(B, view);
-    const S = view.S, a = narrowing(S, 330e-9, 140e-9); if (a < .01) return;
+    if (view.explorer) {
+      chromosomeTerritory(B,view);
+      condensedChromosome(B,view);
+    }
+    const S = view.S, a = narrowing(S,330e-9,140e-9)*(view.explorer ? 1-view.poreFocus : 1);
+    if (a < .01) return;
     const cores = a * presence(SIZES.nucleosome, S, [12, 30]), strands = a * presence(SIZES.dna, S, [1, 3]), detail = ease((B.px - 6) / 6);
     // At the DNA itself, the rest steps back; at the base pair, its own atoms take over.
     // Looking down the helix at the base pair, only its backbone stays round it, faint.
     const pairness = narrowing(S, 5e-9, 2.6e-9), Sn = S / 1e-9;
     const rest = (1 - .86 * narrowing(S, 24e-9, 11e-9)) * (1 - narrowing(S, 4e-9, 2.2e-9)), atoms = narrowing(S, 5e-9, 3e-9);
-    const alphaOf = s => s.mine ? 1 : rest * (1 - ease((Math.hypot(...s.p) - 2.4 * Sn) / (1.6 * Sn)));
+    const selected = view.explorer ? narrowing(S,120e-9,43e-9) : 0;
+    const alphaOf = s => s.mine ? 1 : (1-.82*selected*ease((s.fromCore-6)/8))*rest*
+      (1-ease((Math.hypot(...s.p)-2.4*Sn)/(1.6*Sn)));
     for (const n of CHAIN.nucleosomes) {
-      B.e(n.c, [3.3, 3.3, 2.9], view.explorer ? '#b3896a' : '#7d9cc4', { alpha: cores * rest });
+      const coreAlpha=cores*rest*(n.c===CHAIN.cores[1] ? 1 : 1-.82*selected);
+      B.e(n.c, [3.3, 3.3, 2.9], view.explorer ? '#b3896a' : '#7d9cc4', { alpha: coreAlpha });
       if (view.explorer && cores*rest>.04 && B.px>1) {
         const subunit = ease((B.px-1)/4);
         for (let j=0;j<8;j++) {
           const a=(j%4)*TAU/4+(j<4?0:.59);
           B.e(add(n.c,[1.65*Math.cos(a),1.65*Math.sin(a),j<4?-.85:.85]),[1.55,1.5,1.35],
-            ['#d1a888','#c89472','#dbc199','#b6806e'][j%4], {alpha: cores*rest*subunit});
+            ['#d1a888','#c89472','#dbc199','#b6806e'][j%4], {alpha: coreAlpha*subunit});
         }
       }
     }
@@ -1111,6 +1268,9 @@ const redSizes = (() => {
     B.name(n2, 'Histone core · eight proteins', { size: 1.2e-8, leader: true });
     const n0 = CHAIN.nucleosomes[2].c;
     B.name(n0, 'Chromatin · DNA on its histones', { focus: between(S, 400e-9, 200e-9, 70e-9, 45e-9) * a, leader: true });
+    if(view.explorer) B.name(times(add(...CHAIN.cores),.5),'Chromatin',{
+      focus:between(S,300e-9,175e-9,84e-9,48e-9)*a,hitRadius:20*B.px,pickOnly:true
+    });
   }
   // The DNA itself, measured: 2 nm across, 3.4 nm a turn.
   function dnaMarks(B) {
@@ -1312,13 +1472,13 @@ const redSizes = (() => {
   // cross-section, about 0.7 × 10⁻³⁸ cm² a nucleon, as a disc), the reduced wavelength ħc/E of
   // the most energetic particle seen (the Fly's Eye cosmic ray of 1991, 3.2 × 10²⁰ eV), where
   // grand unified theories put the forces' meeting (about 10¹⁶ GeV; theory, dashed), and the
-  // Planck length, built from measured constants (Brandon, 2026-11-21: "add sizes back between
-  // the quark and planck length"). No objects are drawn between: none has been seen.
+  // Planck length, built from measured constants. The explorer adds a separate figure for
+  // each hypothesis and keeps the reference rings at their physical scale.
   const MARKS = [
     [SIZES.weak, 'Reach of the weak force', 'about 2.5 × 10⁻¹⁸ m', 'm'],
-    [SIZES.quark, 'A quark is smaller than this', '0.43 × 10⁻¹⁸ m', 'm'],
+    [SIZES.quark, 'ZEUS quark radius bound', 'under 0.43 × 10⁻¹⁸ m', 'm'],
     [SIZES.ligo, 'Smallest change LIGO detects in its 4 km arms', 'about 10⁻¹⁹ m', 'm'],
-    [SIZES.collider, 'Smallest length a collider has reached', 'about 1.5 × 10⁻²⁰ m', 'm'],
+    [SIZES.collider, 'Collider energy scale', 'ħc/E ≈ 1.5 × 10⁻²⁰ m', 'm'],
     [SIZES.neutrino, 'A neutrino’s target at 1 GeV · its cross-section, as a disc', 'radius about 5 × 10⁻²² m', 'm'],
     [SIZES.cosmic, 'Wavelength of the most energetic particle seen (a cosmic ray, 1991)', '6 × 10⁻²⁸ m', 'm'],
     [SIZES.gut, 'Where the forces may unite · theory, not measured', 'about 2 × 10⁻³² m', 't'],
@@ -1342,7 +1502,7 @@ const redSizes = (() => {
     const g = ctx.createRadialGradient(x - r * .35, y - r * .4, r * .1, x, y, r); g.addColorStop(0, '#ffffff'); g.addColorStop(.35, ink); g.addColorStop(1, tone(ink, -.55));
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
   }
-  function deeper(ctx, view, time, dims, names) {
+  function deeper(ctx, view, time, dims, names, drawTheory, visitorTurn) {
     const { w, h, W, px, R } = view, show = ease(Math.log(SIZES.proton * .9 / W) / Math.log(3)); if (show < .01) return;
     const cx = w / 2, cy = h / 2, largest = Math.max(w, h);
     // A direction in the scene to the screen (y down).
@@ -1352,13 +1512,17 @@ const redSizes = (() => {
     const field = ctx.createRadialGradient(cx, cy, 0, cx, cy, largest * .75);
     field.addColorStop(0, '#1f1622'); field.addColorStop(.55, '#0f1019'); field.addColorStop(1, '#090b10');
     ctx.globalAlpha = show; ctx.fillStyle = field; ctx.fillRect(0, 0, w, h);
-    // The quark, as a ball: no size has been found, so its size on the screen is not a size.
+    // The glyph marks an unresolved quark. Retire it as the explorer passes its size bound.
+    const quark = show * (1 - ease(Math.log(2e-19 / (drawTheory ? view.S : W)) / Math.log(3)));
+    const glyph = drawTheory ? quark : show;
     const qr = clamp(Math.min(w, h) * .03, 12, 26);
-    glow(ctx, cx, cy, qr * 3.2, '#ffe6c840', show); ball(ctx, cx, cy, qr, KIND_INK.q, show);
+    if (glyph > .01) { glow(ctx, cx, cy, qr * 3.2, '#ffe6c840', glyph); ball(ctx, cx, cy, qr, KIND_INK.q, glyph); }
+    const theory = drawTheory ? drawTheory(ctx, view, time, names, visitorTurn) : 0;
     // Each length as a sphere: a faint body, a lit rim, its outline and one great circle; measured
     // ones carry a dimension line out to them.
     for (const m of MARKS) {
-      const r = m.size * px, alpha = show * ease((r - 5) / 16) * (1 - ease((r - .7 * largest) / (.4 * largest))); if (alpha < .02) continue;
+      if (drawTheory && m.kind === 't') continue; // the explorer draws the running couplings
+      const r = m.size * px, alpha = show * (1-theory) * ease((r - 5) / 16) * (1 - ease((r - .7 * largest) / (.4 * largest))); if (alpha < .02) continue;
       const ink = m.kind === 'p' ? '#e9c79a' : m.kind === 't' ? '#9fc3ff' : '#c4fa79', faint = m.kind === 't';
       const body = ctx.createRadialGradient(cx - r * .35, cy - r * .4, r * .05, cx, cy, r);
       body.addColorStop(0, ink + (faint ? '0c' : '18')); body.addColorStop(.85, ink + '06'); body.addColorStop(1, ink + (faint ? '1c' : '30'));
@@ -1375,9 +1539,12 @@ const redSizes = (() => {
     // Inside the proton, on the way down to one of its quarks: say where the frame is.
     const inside = show * ease(Math.log(THINGS[index.proton].span / 2 / W) / Math.log(2)) * (1 - ease(Math.log(THINGS[index.quark].span * 12 / W) / Math.log(3)));
     if (inside > .02) names.push({ at: [w / 2, redInk.room.top + 40], lines: w < 600 ? INSIDE_NARROW : INSIDE, alpha: inside, leader: false });
-    const quark = show * (1 - ease(Math.log(2e-19 / W) / Math.log(3)));
     if (quark > .02) names.push({ at: [cx, cy], lines: w < 600 ? QUARK_NAME_NARROW : QUARK_NAME, alpha: quark, leader: true });
-    for (const [from, to, words] of CAPTIONS) redInk.caption(ctx, w, h, words, show * ease(Math.log(from / W) / Math.log(2.2)) * (1 - ease(Math.log(to * 2.2 / W) / Math.log(2.2))));
+    for (const [from, to, words] of CAPTIONS) {
+      if (drawTheory && words[0] !== 'The Planck length') continue;
+      const span = drawTheory ? view.S : W;
+      redInk.caption(ctx, w, h, words, show * (1-theory) * ease(Math.log(from / span) / Math.log(2.2)) * (1 - ease(Math.log(to * 2.2 / span) / Math.log(2.2))));
+    }
     ctx.restore();
   }
 
@@ -1415,10 +1582,10 @@ const redSizes = (() => {
     { key: 'proton', title: 'Proton', note: 'Two up quarks and a down', span: 3.2e-15, travel: 10, unit: 1e-15, c: [0, 0, 0], d: null, rot: I3, build: null },
     { key: 'quark', title: 'Up quark', note: 'No size found: under 0.43 × 10⁻¹⁸ metres', span: 2.5e-18, travel: 12, hold: 16, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
     { key: 'ligo', title: 'LIGO’s smallest change', note: 'About 10⁻¹⁹ metres', span: 4e-19, travel: 8, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
-    { key: 'collider', title: 'Collider limit', note: 'About 10⁻²⁰ metres', span: 6e-20, travel: 8, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
+    { key: 'collider', title: 'Collider energy scale', note: 'A reference length from the LHC’s 13.6 TeV collision energy', span: 6e-20, travel: 8, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
     { key: 'neutrino', title: 'A neutrino’s target', note: 'About 5 × 10⁻²² metres', span: 1.9e-21, travel: 8, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
     { key: 'cosmic', title: 'Most energetic particle', note: 'Its wavelength: 6 × 10⁻²⁸ metres', span: 2.4e-27, travel: 12, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
-    { key: 'gut', title: 'Grand unification', note: 'Theory: about 2 × 10⁻³² metres', span: 8e-32, travel: 10, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
+    { key: 'gut', title: 'Grand unification', note: 'Hypothesis · Do the three gauge interactions have a common strength at high energy?', span: 8e-32, travel: 10, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
     { key: 'planck', title: 'Planck length', note: '1.6 × 10⁻³⁵ metres', span: 4.2e-35, travel: 16, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
     // In the air with no stop of their own.
     { key: 'acorn', span: .07, unit: 1e-3, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: acorn, aside: true, fly: FLY.acorn, stop: false },
@@ -1446,13 +1613,22 @@ const redSizes = (() => {
   const STOPS = THINGS.filter(t => t.stop !== false).map(({ key, span, travel, hold, title, note }) => ({ key, span, travel, hold: hold ?? HOLD, title, note }));
   // The exploratory stops use the existing cell and molecular coordinate frames.
   // Red's timed homepage keeps its original stops and timing.
-  const chromosomeStop = { key: 'chromosome', title: 'Chromosome', span: 3.15e-6,
-    note: 'A folded chromosome in interphase. Open its note to see the X shape during division.',
-    centre: add(THINGS[index.nucleosome].pos, apply(CHAIN_ROT, times(TERRITORY_CENTRE, 1e-9))) };
+  const molecularPoint = p => add(THINGS[index.nucleosome].pos,apply(CHAIN_ROT,times(p,1e-9)));
+  const chromosomeStop = { key:'chromosome',title:'Chromosome',span:6.4e-6,
+    note:'Chromosome 2 shown at cell division. Two sister chromatids share a centromere.',
+    centre:molecularPoint(chromosome.middle) };
+  const chromatidStop = { key:'chromatid',title:'Sister chromatid',span:2.15e-6,
+    note:'The gold fold belongs to the long arm of the copper-colored sister chromatid.',
+    centre:molecularPoint(chromosome.armCentre) };
+  const loopStop = { key:'loop',title:'Chromatin loop',span:THINGS[index.pore].span,
+    note:'Follow the gold loop from this arm into a string of nucleosomes.',
+    centre:molecularPoint(chromosome.loopCentre) };
   const chromatinStop = { key: 'chromatin', title: 'Chromatin', span: 145e-9,
-    note: 'Follow the same DNA as it wraps around histones', centre: THINGS[index.nucleosome].pos };
-  const insertChromosomes = list => list.flatMap(s => s.key === 'nucleus' ? [s,chromosomeStop] : s.key === 'pore' ? [s,chromatinStop] : [s]);
-  const explorerStops = insertChromosomes(STOPS.map(s => s.key === 'pore' ? {...s, note: 'A channel through two membranes, with virus sizes for comparison'} : s));
+    note: 'Along the same fold, DNA wraps around clusters of histone proteins.',
+    centre:molecularPoint(times(add(...CHAIN.cores),.5)) };
+  const insertChromosomes = list => list.flatMap(s => s.key==='nucleus' ? [s,chromosomeStop,chromatidStop] :
+    s.key==='pore' ? [loopStop,s,chromatinStop] : [s]);
+  const explorerStops = insertChromosomes(STOPS.map(s => s.key==='pore' ? {...s,note:'A nearby channel in the nuclear envelope, with viruses alongside for scale.'} : s));
   // Red's film in marks from the start of the zoom (red/story.js keeps the same schedule): each
   // stop's travel, eased in log width, to its span, then its hold, narrowing by 15%. `centre`
   // is the middle of each stop's hold, where whatever passes by crosses the middle of the frame.
@@ -1492,7 +1668,8 @@ const redSizes = (() => {
   // goes past them. `end`: the path stops at that thing after the last one before it (red's
   // homepage ends on the electron).
   const PATH = THINGS.filter(t => !t.aside), ENDS = new Map();
-  const explorerPath = insertChromosomes(PATH);
+  const explorerPath = insertChromosomes(PATH).filter(s=>s.key!=='pore')
+    .map(s=>s.key==='nucleosome' ? {...s,centre:molecularPoint(CHAIN.cores[1])} : s);
   const pathTo = end => { if (!end) return PATH; if (!ENDS.has(end)) ENDS.set(end, THINGS.slice(0, index[end]).filter(t => !t.aside).concat(THINGS[index[end]])); return ENDS.get(end); };
   function centreAt(S, PATH = pathTo()) {
     if (S >= PATH[0].span) return PATH[0].centre;
@@ -1619,11 +1796,14 @@ const redSizes = (() => {
     const S = W * short(w, h) / w, S0 = first(w, h); THINGS[0].span = S0;
     { const t = performance.now(); fadeStep = Math.min(.5, Math.max(0, (t - fadeAt) / 200)); fadeAt = t; }
     let C = o.centre || centreAt(S, o.explorer && !o.end ? explorerPath : pathTo(o.end));
+    const poreFocus = o.explorer && !o.centre ? (o.poreFocus || 0)*between(S,8e-6,5.1e-6,130e-9,70e-9) : 0;
+    if (poreFocus>0) C = add(C,times(sub(THINGS[index.pore].centre,C),poreFocus));
     const closing = o.centre ? 0 : narrowing(S, THINGS[index.proton].span * HOLD_RATE, THINGS[index.quark].span);
     if (closing > 0) C = add(times(C, 1 - closing), times(quarkAt(time), closing));
     const base = baseView(S), hx = .5 * w / short(w, h), hy = .5 * h / short(w, h);
-    const view = { R: mul(flat(turn), base), px: w / W, cx: w / 2, cy: h / 2, C, w, h, W, S, D: EYE, hx, hy, at: o.at ?? marksAt(S), end: o.end, explorer: o.explorer, bee: null };
-    view.particles = o.particles;
+    const visitorTurn = flat(turn);
+    const view = { R: mul(visitorTurn, base), px: w / W, cx: w / 2, cy: h / 2, C, w, h, W, S, D: EYE, hx, hy, at: o.at ?? marksAt(S), end: o.end, explorer: o.explorer, bee: null };
+    view.particles = o.particles; view.poreFocus = poreFocus;
     view.screen = q => { const f = view.D / Math.max(view.D * .1, view.D - q[2]); return [view.cx + q[0] * view.px * f, view.cy - q[1] * view.px * f, q[2], f]; };
     // What is in the air sits round the point the zoom closes on (the droplet), moving by the
     // clock; it is named while it is inside the frame.
@@ -1661,7 +1841,7 @@ const redSizes = (() => {
       if (k > .02) names.push({ at: [n[0] + 8e-12 * view.px * .7, n[1] - 8e-12 * view.px * .7], lines: INNER, alpha: k, leader: true });
       redInk.block(ctx, w < 520 ? EMPTY_NARROW : EMPTY_WIDE, w / 2, h / 2 + 70, empty, { align: 'center' });
     }
-    deeper(ctx, view, time, dims, names);
+    deeper(ctx, view, time, dims, names, o.drawTheory, visitorTurn);
     // Names and measures scale with their thing as it shows on screen (Brandon, 2026-11-20: "The
     // labels need to scale with the objects"): the usual size for a thing about a quarter of the
     // frame across, up to 1.5 times for one filling it, down to 0.85 for a speck.
@@ -1671,8 +1851,7 @@ const redSizes = (() => {
     // went unnamed (Brandon, 2026-11-25: "things like the nuclear pore and the virus are
     // unlabled").
     all = names.map(n => n.lines[0]);
-    const territoryFocus = o.explorer ? between(S,8e-6,4.5e-6,2.25e-6,1.15e-6) : 0;
-    for (const d of dims) d.alpha *= dimShows(d, w, h) * (1-territoryFocus);
+    for (const d of dims) d.alpha *= dimShows(d,w,h);
     for (const n of names) {
       const [x,y] = n.at, onScreen = x >= 0 && x <= w && y >= 0 && y <= h;
       n.bodyVisible = n.hitRadius && n.alpha>.12 && x+n.hitRadius>=0 && x-n.hitRadius<=w && y+n.hitRadius>=0 && y-n.hitRadius<=h;
@@ -1681,10 +1860,7 @@ const redSizes = (() => {
     // Every named thing in the frame can be pressed, whether or not its name is among the few written.
     picks = [];
     for (const n of names) {
-      // Preserve inspectable bodies as captions recede. At the territory stop the
-      // highlighted chromosome is the subject; the nearby pore has its own close-up.
-      const nearby = n.lines[0].startsWith('Chromosome') ? 1 : 1-territoryFocus;
-      const caption = (n.caption ?? 1)*nearby;
+      const caption = n.caption ?? 1;
       if (!o.only && (n.bodyVisible || n.alpha>.15) && redInk.opens(n.lines[0])) {
         const r = n.hitRadius ? Math.max(12,n.hitRadius) : clamp((n.size || S*.15)*view.px*.5,16,64);
         picks.push({x:n.at[0],y:n.at[1],r,text:n.lines[0],marker:n.pickOnly ? 0 : caption});

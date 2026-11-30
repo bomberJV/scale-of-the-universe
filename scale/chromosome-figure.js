@@ -1,4 +1,4 @@
-// A comparison of cell-cycle states in the note. The main frame stays in interphase.
+// The same cell-cycle comparison as the main chromosome view.
 export function chromosomeFigure() {
   const ns = 'http://www.w3.org/2000/svg';
   const element = (kind, attrs, parent) => {
@@ -24,8 +24,8 @@ export function chromosomeFigure() {
     path+=(i?'L':'M')+x.toFixed(1)+' '+y.toFixed(1)+' ';
   }
   line(path,'#eeb483',1.7);
-  line('M210 23 Q214 43 229 63 Q232 70 220 90 L205 112','#de8e62',12);
-  line('M248 22 Q245 43 233 64 Q229 71 244 89 L259 109','#f1bc87',12);
+  line('M210 23 Q214 43 229 63 Q232 70 220 90 L205 112','#987b97',12);
+  line('M248 22 Q245 43 233 64 Q229 71 244 89 L259 109','#bd815f',12);
   line('M227 65 Q232 69 237 65','#f4d9a4',5);
   label(75,132,'Interphase',13); label(75,147,'One chromosome territory');
   label(232,132,'Cell division',13); label(232,147,'Two sister chromatids');

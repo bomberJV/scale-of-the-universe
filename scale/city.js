@@ -15,7 +15,7 @@ import { BOUNDARIES } from "./boundaries.js";
 import { BOROUGH_ROUTES, drawBoroughMap } from "./boroughs.js";
 import { PERCH, REFUGE, createPigeon, drawRefuge, drawPerch, drawPigeon } from "./pigeon.js";
 import { dogWalk, drawWalker, drawVolume } from "./dog-walker.js";
-import { MATERIALS, wallTones, solidTones, landmarkMaterial, profileFor, makeBlock, writeBuildings, drawCrown, parcelView, roofEquipment } from "./architecture.js";
+import { MATERIALS, wallTones, solidTones, landmarkMaterial, profileFor, makeBlock, writeBuildings, drawCrown, parcelView, roofEquipment, orderStreetScene } from "./architecture.js";
 import * as facadeArt from "./facades.js";
 import { drawBuildingField } from "./building-field.js";
 import { cityActivity } from "./city-activity.js";
@@ -109,9 +109,11 @@ const LANDMARKS = [
 // The two tallest stand at their real heights in the skyline: [name, footprint across, along, roof, tip].
 const SKYLINE = [['Empire State Building', 120, 57, 381, 443], ['One World Trade Center', 61, 61, 417, 541], ['Chrysler Building', 60, 60, 282, 319], ['Central Park Tower', 40, 55, 472, 472],
   ['111 West 57th Street', 18, 24, 435, 435], ['One Vanderbilt', 60, 60, 397, 427], ['432 Park Avenue', 28, 28, 426, 426], ['Bank of America Tower', 60, 70, 288, 366], ['30 Rockefeller Plaza', 30, 100, 259, 259],
-  ['One Times Square', 17, 40, 111, 111]].map(([name, a, b, roof, tip]) => {
+  ['One Times Square', 17, 40, 111, 111]].map(([name, a, b, roof, tip], i) => {
   const L = LANDMARKS.find(l => l.name === name), [u, v] = uv(L.e, L.n);
-  return { name, u: u - a / 2, v: v - b / 2, bw: a, bh: b, roof, tip };
+  const style=landmarkMaterial(name);
+  return {name, u:u-a/2, v:v-b/2, bw:a, bh:b, top:roof, tip, kind:'tower',
+    key:9e8+i, s:.9, style, fromStyle:style, reveal:1, shape:1, front:15};
 });
 // The Titanic, set down in Seventh Avenue north of the crossing, for scale (Brandon, 2026-11-21:
 // "shit like the fucking titanic and buildings"): 269.1 m long, 28.2 m in the beam, 53.3 m from
@@ -165,7 +167,7 @@ function blockAt(i,j) {
     const crossesShore=(a,b,width,depth)=>!onIsland(a,b) || !onIsland(a+width,b) ||
       !onIsland(a+width,b+depth) || !onIsland(a,b+depth);
     const collision=crossesShore(u,v,bw,bh)?(a,b,width,depth)=>crossesShore(a,b,width,depth)||skyline(a,b,width,depth):skyline;
-    plan=makeBlock(i,j,u+.7,v+.7,bw-1.4,bh-1.4,height,collision);
+    plan=makeBlock(i,j,u+.7,v+.7,bw-1.4,bh-1.4,height,collision,skyline===noLandmark);
   }
   blockPlans.set(key,plan);
   return plan;
@@ -298,8 +300,12 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   const mark = name => (x0, y0, x1, y1) => objects.push([x0, y0, x1, y1, name]);
   // On a tall screen the lens is set by the height as well, so the view up and down is never much
   // wider than across; the camera stands back to keep W metres across the width.
-  const cx = w / 2, cy = h / 2, fov = (30 + 32 * lock) * RAD, F = Math.max(w, h * .8) / 2 / Math.tan(fov / 2), d = W / 2 * F / (w / 2), NEAR = Math.max(.05, d * .03);
+  const cx = w / 2, cy = h / 2, fov = (30 + 32 * lock) * RAD, F = Math.max(w, h * .8) / 2 / Math.tan(fov / 2), d = W / 2 * F / (w / 2);
   const Tz = TARGET[2], [Te, Tn] = streetAim(centre, V, d, Tz);
+  // The eye can turn metres from a tall facade even when the target is blocks away.
+  // Increase the near distance for distant views only after clearing the skyline.
+  const altitude = Tz + V[2][2] * d;
+  const NEAR = Math.max(.05, Math.min(d * .03, .25 + Math.max(0, altitude - 550) * .1));
   // A point east, north and up, in the camera's axes (right, down, ahead).
   const view = (e, n, z) => { const x = e - Te, y = Tn - n, q = Tz - z; return [V[0][0] * x + V[0][1] * y + V[0][2] * q, V[1][0] * x + V[1][1] * y + V[1][2] * q, V[2][0] * x + V[2][1] * y + V[2][2] * q + d]; };
   const at = (u, v, z = 0) => { const [e, n] = en(u, v); return view(e, n, z); };
@@ -412,7 +418,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   // Vehicles stay until they are a pixel or two long.
   const traffic = below(W, 2300, 8500), activity = cityActivity();
   const ship = below(W, 9e3, 1.8e4) * (1 - below(W, 130, 310));      // the whole crossing is open at street level
-  const things = [];
+  let things = [];
   const pigeon = pigeonAt(time, W);
   if (near > .001) {
     things.push({ kind: 'perch', u: (PERCH.left + PERCH.right) / 2, v: PERCH.v, z: PERCH.top * .58 });
@@ -507,7 +513,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       const farEnd = horizon * 1.05, maxU = farEnd + AVENUE, maxV = farEnd + STREET;
       const firstU=Math.max(-12,Math.floor((cu-maxU)/AVENUE)), lastU=Math.min(12,Math.ceil((cu+maxU)/AVENUE));
       const firstV=Math.max(-150,Math.floor((cv-maxV)/STREET)), lastV=Math.min(150,Math.ceil((cv+maxV)/STREET));
-      const nearBlocks=[], regions=[];
+      const nearBlocks=[], regions=[], meshDepth=3.6*F/5.5;
       for(let i=Math.floor(firstU/2)*2;i<lastU;i+=2)for(let j=Math.floor(firstV/4)*4;j<lastV;j+=4) {
         const u=i*AVENUE,v=j*STREET,bw=2*AVENUE,bh=4*STREET;
         if(!visibleParcel(u,v,bw,bh,253))continue;
@@ -518,13 +524,33 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         const closest=at(u+(gridU[2]<0?bw:0),v+(gridV[2]<0?bh:0),gridZ[2]<0?253:0)[2];
         // A chunk joins the mesh only once all of its windows and roof detail
         // have dissolved. Individual lots keep their physical silhouette.
-        if(closest>NEAR && 3.6*F/closest < 5.5)regions.push(region);
+        if(closest>Math.max(NEAR,meshDepth))regions.push(region);
         else nearBlocks.push(...region.blocks);
       }
+      const distantLandmarks=[];
+      for (const tower of SKYLINE) {
+        if(!visibleParcel(tower.u,tower.v,tower.bw,tower.bh,tower.tip)) continue;
+        const t={...tower,shade:localBuildings};
+        things.push(t);
+        const mid=at(t.u+t.bw/2,t.v+t.bh/2,t.top/2);
+        const closest=mid[2]-Math.hypot(t.bw,t.bh,t.tip)/2;
+        if(closest<=Math.max(NEAR,meshDepth)) continue;
+        const spanU=2*AVENUE,spanV=4*STREET;
+        const cellU=Math.floor((t.u+t.bw/2)/spanU)*spanU, cellV=Math.floor((t.v+t.bh/2)/spanV)*spanV;
+        const cellDepth=at(cellU+(gridU[2]<0?spanU:0),cellV+(gridV[2]<0?spanV:0),gridZ[2]<0?253:0)[2];
+        if(cellDepth<=Math.max(NEAR,meshDepth)) continue;
+        regions.push({key:t.name,blocks:[{plots:[t]}], landmark:true});
+        distantLandmarks.push(t);
+      }
       if(regions.length) {
-        const frame={gridU,gridV,gridZ,origin:at(0,0,0),focal:F,near:NEAR,eye:[cu,cv],horizon};
-        if(!drawBuildingField(ctx,w,h,frame,regions,alpha*localBuildings))
-          for(const region of regions)nearBlocks.push(...region.blocks);
+        // These chunks lie entirely beyond meshDepth. Give their depth buffer
+        // the precision of a distant near plane even at street level.
+        const frame={gridU,gridV,gridZ,origin:at(0,0,0),focal:F,near:Math.max(NEAR,meshDepth*.5),eye:[cu,cv],horizon};
+        if(drawBuildingField(ctx,w,h,frame,regions,alpha*localBuildings)) {
+          for(const t of distantLandmarks)t.inMesh=true;
+        } else {
+          for(const region of regions)if(!region.landmark)nearBlocks.push(...region.blocks);
+        }
       }
       for(const plan of nearBlocks){
         const x=plan.u+plan.bw/2,y=plan.v+plan.bh/2;
@@ -535,11 +561,6 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       }
     }
     if (localBuildings > .002) {
-      SKYLINE.forEach((t, i) => {
-        const style = landmarkMaterial(t.name);
-        if (visibleParcel(t.u,t.v,t.bw,t.bh,t.tip))
-          things.push({...t,kind:'tower',top:t.roof,s:.9,key:9e8+i,style,fromStyle:style,reveal:1,shape:1,shade:localBuildings,front:15});
-      });
       // The Statue of Liberty on its island: pedestal, then the figure.
       const lib = LANDMARKS.find(l => l.name === 'Statue of Liberty'), [lu, lv] = uv(lib.e, lib.n);
       things.push({ kind: 'statue', u: lu - 14, v: lv - 14, bw: 28, bh: 28, name: 'Statue of Liberty' });
@@ -600,13 +621,32 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   }
 
   // Everything that stands up, farthest first.
+  const paint = [], streetActors = [];
   for (const t of things) {
     const u = t.kind==='tower' ? clamp(cu,t.u,t.u+t.bw) : t.u+(t.bw||0)/2;
     const v = t.kind==='tower' ? clamp(cv,t.v,t.v+t.bh) : t.v+(t.bh||0)/2;
     const c = at(u,v,t.z||0);
     t.order = c[2]; t.depth = Math.hypot(c[0],c[1],c[2]);
+    if (t.bw !== undefined) { paint.push(t); continue; }
+    streetActors.push(t);
+    // Protect each actor's silhouette when choosing a gap to paint through.
+    let halfU = .55, halfV = .55, top = 2;
+    if (t.kind === 'car') {
+      const [length, width, height] = VEHICLES[t.type].size;
+      halfU = (t.along === 'u' ? length : width) / 2;
+      halfV = (t.along === 'u' ? width : length) / 2;
+      top = height;
+    } else if (t.kind === 'furniture') {
+      halfU = t.what === 'bikes' ? 9.5 : 3.5;
+      halfV = 3.5;
+      top = 12;
+    } else if (t.kind === 'perch' || t.kind === 'dog') {
+      halfU = halfV = 2;
+    }
+    t.halfU = halfU; t.halfV = halfV;
+    if (visibleParcel(t.u-halfU,t.v-halfV,2*halfU,2*halfV,(t.z || 0)+top)) paint.push(t);
   }
-  things.sort((a, b) => b.order - a.order);
+  things = orderStreetScene(paint, cu, cv);
   // Reuse this frame's camera and street actors, including sources behind the lens.
   // The mixer asks for positions at its own rate and only within earshot.
   let audibleActors;
@@ -616,7 +656,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       siren: at(115 * Math.sin(time * .083), -2 * STREET, 1.2) };
     // Rank by distance to the listener before allocating the limited voices.
     // A car far behind the camera can be first in paint order and last in earshot.
-    audibleActors ??= things.filter(t => (t.kind === 'car' && t.depth < 420) ||
+    audibleActors ??= streetActors.filter(t => (t.kind === 'car' && t.depth < 420) ||
       (t.kind === 'person' && t.walking) || t.kind === 'dog' || t.kind === 'furniture')
       .sort((a, b) => a.depth - b.depth);
     for (const t of audibleActors) {
@@ -713,6 +753,20 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     const floorPx=3.6*F/Math.max(NEAR,mid[2]-radius), detail=ease((floorPx-5.5)/3.5);
     const tones=floorPx < 5.5 ? solidTones(t,36*scale) : wallTones(t,36*scale);
     const top=t.top*(1-(1-profile[0][0])*portion), boundary=mark(t.name || 'Midtown office tower');
+    if (t.inMesh) {
+      // The depth buffer painted the skyline. Preserve its selectable setbacks.
+      let base=0;
+      for (const [height,left,right,front,back] of profile) {
+        const roof=height*t.top, points=[];
+        for(const u of [t.u+left*t.bw,t.u+(1-right)*t.bw])
+          for(const v of [t.v+front*t.bh,t.v+(1-back)*t.bh])
+            for(const z of [base,roof])points.push(scr(at(u,v,z)));
+        boundary(Math.min(...points.map(p=>p[0])), Math.min(...points.map(p=>p[1])),
+          Math.max(...points.map(p=>p[0])), Math.max(...points.map(p=>p[1])));
+        base=roof;
+      }
+      return;
+    }
     if(!t.name && mid[2]-radius>NEAR && floorPx<5.5) {
       // All corners are in front of the camera, and even the closest floor is
       // below the window threshold. Project these exact solids directly.

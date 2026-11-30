@@ -29,6 +29,73 @@ export function solidTones(t,pixels) {
   return pixels < 36 ? lowTones[Math.max(0,Math.min(24,Math.round(24*pixels/36)))][t.style] : averageWindows[t.style];
 }
 
+// A wide facade has no single depth. Split on streets or gaps between lots:
+// a ray from the eye must cross the nearer half before reaching the far half.
+// Keeping actors in the same traversal puts them on the correct side of a wall.
+export function orderStreetScene(things, eyeU, eyeV) {
+  const byDepth = (a, b) => b.order - a.order;
+  const result = [], blocks = new Map(), items = [];
+  for (const t of things) {
+    if (!t.block) { items.push(t); continue; }
+    let group = blocks.get(t.block);
+    if (!group) {
+      group = {...t.block, kind:'tower', lots:[], order:t.order};
+      blocks.set(t.block, group); items.push(group);
+    }
+    group.lots.push(t);
+    group.order = Math.max(group.order, t.order);
+  }
+  function emit(item) {
+    if (!item.lots) { result.push(item); return; }
+    // Each block contains two rows, divided by a single rear property line.
+    // Within a row the frontages are disjoint intervals along the avenue axis.
+    const direction = eyeV < item.midV ? 1 : -1;
+    const distance = t => Math.max(0, t.u - eyeU, eyeU - t.u - t.bw);
+    item.lots.sort((a, b) => direction * (b.row - a.row) || distance(b) - distance(a));
+    for (const lot of item.lots) result.push(lot);
+  }
+  function visit(items, alongU = true, actorBounds = true, triedOther = false) {
+    if (items.length < 2 || !items.some(t => t.kind === 'tower')) {
+      for (const item of items.sort(byDepth)) emit(item);
+      return;
+    }
+    const axis = alongU ? 'u' : 'v', extent = alongU ? 'bw' : 'bh';
+    const radius = alongU ? 'halfU' : 'halfV', eye = alongU ? eyeU : eyeV;
+    const start = t => t[axis] - (actorBounds ? t[radius] || 0 : 0);
+    const end = t => t[axis] + (t[extent] ?? (actorBounds ? t[radius] || 0 : 0));
+    items.sort((a, b) => start(a) - start(b));
+    // Take every empty street on this axis in one sweep. A rectangular city
+    // then needs just its avenue pass and a street pass inside each avenue.
+    const slabs = [];
+    let first = 0, limit = end(items[0]);
+    for (let i = 1; i < items.length; i++) {
+      if (start(items[i]) > limit) {
+        slabs.push({first, last:i, limit});
+        first = i;
+        limit = end(items[i]);
+      } else limit = Math.max(limit, end(items[i]));
+    }
+    if (!slabs.length) {
+      if (!triedOther) return visit(items, !alongU, actorBounds, true);
+      // A long vehicle can span the only gap between two towers. Its centre
+      // places it on the road while the two actual facades still separate.
+      if (actorBounds && items.some(t => t.halfU)) return visit(items, true, false);
+      for (const item of items.sort(byDepth)) emit(item);
+      return;
+    }
+    slabs.push({first, last:items.length, limit});
+    function draw(slab) {
+      if (slab.last === slab.first + 1) emit(items[slab.first]);
+      else visit(items.slice(slab.first, slab.last), !alongU, actorBounds);
+    }
+    let i = 0;
+    while (i < slabs.length && slabs[i].limit < eye) draw(slabs[i++]);
+    for (let j = slabs.length - 1; j >= i; j--) draw(slabs[j]);
+  }
+  visit(items);
+  return result;
+}
+
 // Plane coefficients in the city's orthonormal street grid. The nearest corner
 // may be behind the viewer even while the side of a tower fills the canvas.
 // Reject an entire parcel only when its furthest corner is outside one plane.
@@ -107,29 +174,40 @@ export function storeyVertices(site, emit) {
 
 // A twisted glass shaft and a tiered metal crown give the two spired landmarks
 // distinct outlines. Their roofs and antennas terminate at the catalogued heights.
-export function drawCrown(ctx,t,at,path,shade) {
+const glass=['#597582','#46717e','#3d5968','#354c59'];
+const metal=['#c1c6ba','#9ea9a0','#84968d','#a9b6ab','#8e9f96','#bec7b9','#9fab9f','#85958e'];
+export const crownInks = [...glass, ...metal, '#82939a', '#c6d2cb'];
+
+export function crownGeometry(t,at,face) {
   const kind = crownFor(t.name);
   if(!kind)return t.top;
-  const x=t.u+t.bw/2,y=t.v+t.bh/2,faces=[];
+  const x=t.u+t.bw/2,y=t.v+t.bh/2;
   function ring(z,rx,ry,angle,n) {
     return Array.from({length:n},(_,i)=>{const a=angle+i*2*Math.PI/n;return at(x+rx*Math.cos(a),y+ry*Math.sin(a),z);});
   }
-  function face(points,ink) { faces.push({points,ink,z:points.reduce((v,p)=>v+p[2],0)/points.length}); }
   let antenna=t.top;
   if(kind==='facets') {
     const bottom=ring(t.top*.2,t.bw/Math.SQRT2,t.bh/Math.SQRT2,Math.PI/4,4), cap=ring(t.top,t.bw*.49,t.bh*.49,Math.PI/2,4);
-    const glass=['#597582','#46717e','#3d5968','#354c59'];
     for(let i=0;i<4;i++) {const j=(i+1)%4;face([bottom[i],bottom[j],cap[i]],glass[i]);face([bottom[j],cap[j],cap[i]],glass[j]);}
     face(cap,'#82939a');
   } else {
-    const h=t.tip-t.top, colors=['#c1c6ba','#9ea9a0','#84968d','#a9b6ab','#8e9f96','#bec7b9','#9fab9f','#85958e'];
+    const h=t.tip-t.top;
     let last=ring(t.top,t.bw*.29,t.bh*.32,Math.PI/8,8);
     for(let level=1;level<=4;level++) {
       const f=level/4, radius=(1-f*.88), z=t.top+h*f*.76, next=ring(z,t.bw*.29*radius,t.bh*.32*radius,Math.PI/8,8);
-      for(let i=0;i<8;i++) {const j=(i+1)%8;face([last[i],last[j],next[j],next[i]],colors[(i+level)%8]);}
+      for(let i=0;i<8;i++) {const j=(i+1)%8;face([last[i],last[j],next[j],next[i]],metal[(i+level)%8]);}
       last=next; antenna=z;
     }
   }
+  return antenna;
+}
+
+export function drawCrown(ctx,t,at,path,shade) {
+  const faces=[];
+  const antenna = crownGeometry(t, at, (points,ink) => {
+    faces.push({points,ink,z:points.reduce((v,p)=>v+p[2],0)/points.length});
+  });
+  if (!faces.length) return antenna;
   ctx.globalAlpha=shade;
   faces.sort((a,b)=>b.z-a.z);
   for(const f of faces){ctx.beginPath();if(path(f.points)){ctx.fillStyle=f.ink;ctx.fill();}}
@@ -138,9 +216,11 @@ export function drawCrown(ctx,t,at,path,shade) {
 
 // The cache stores dimensions and materials. Only visible parcels are submitted to
 // the depth sorter; the camera never changes any plot's seed or underlying footprint.
-export function makeBlock(i, j, u, v, w, h, heightAt, landmark) {
+export function makeBlock(i, j, u, v, w, h, heightAt, landmark, groupLots = true) {
   const plots = [], seed = (i * 1000 + j) * 20;
   const midline = h * (.46 + .08 * hash(i,j,44));
+  // Blocks intersecting a named landmark sort individual lots around its footprint.
+  const block = groupLots ? {u,v,bw:w,bh:h,midV:v+midline} : null;
   for (let row = 0; row < 2; row++) {
     const cuts = [0];
     for (let col = 1; col < 7; col++) cuts.push(w * (col + (hash(seed,col,row+9) - .5) * .72) / 7);
@@ -158,7 +238,7 @@ export function makeBlock(i, j, u, v, w, h, heightAt, landmark) {
         : heightAt(x+width/2,y+depth/2,s);
       const gap = low ? .20 : .45;
       const front = (row ? 4 : 1) | (col===0 ? 8 : col===6 ? 2 : 0);
-      plots.push({ kind:'tower',u:x+gap,v:y+gap,bw:width-2*gap,bh:depth-2*gap,top,key,s,style,
+      plots.push({ kind:'tower',u:x+gap,v:y+gap,bw:width-2*gap,bh:depth-2*gap,top,key,s,style,block,row,
         fromStyle:style, front,shape:1,reveal:1,shade:1,depth:0 });
     }
   }

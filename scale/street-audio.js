@@ -37,10 +37,37 @@ function seamless(ac, buffer) {
   return out;
 }
 
+export function recordingURL(name) {
+  return new URL('./audio/' + name + '.mp3', import.meta.url).href;
+}
+
+export function nativeRecordingURL(name) {
+  return recordingURL(name);
+}
+
+// A packaged download may supply an HTTPS copy if native playback of its
+// embedded bytes is unsupported. The ordinary site already uses HTTPS clips.
+export function alternateRecordingURL(name) {
+  return null;
+}
+
+export function embeddedRecording(url) {
+  const prefix = 'data:audio/mpeg;base64,';
+  if (!url.startsWith(prefix)) return null;
+  const binary = atob(url.slice(prefix.length)), bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
 export async function loadRecording(ac, name, loop = false) {
-  const response = await fetch(new URL('./audio/' + name + '.mp3', import.meta.url));
-  if (!response.ok) throw Error('Audio unavailable');
-  const buffer = await ac.decodeAudioData(await response.arrayBuffer());
+  const url = recordingURL(name);
+  let data = embeddedRecording(url)?.buffer;
+  if (!data) {
+    const response = await fetch(url);
+    if (!response.ok) throw Error('Audio unavailable');
+    data = await response.arrayBuffer();
+  }
+  const buffer = await ac.decodeAudioData(data);
   return loop ? seamless(ac, buffer) : buffer;
 }
 

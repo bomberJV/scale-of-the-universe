@@ -733,7 +733,7 @@ const redSizes = (() => {
   })();
   function cell(B, t, view) {
     const S = view.S;
-    const whole = between(S,1.2e-3,4e-4,1.4e-6,6e-7)*(view.explorer ? (1-narrowing(S,11.4e-6,6.7e-6))*(1-view.poreFocus) : 1);
+    const whole = between(S,1.2e-3,4e-4,1.4e-6,6e-7)*(view.explorer ? (1-narrowing(S,4.5e-6,1.8e-6))*(1-view.poreFocus) : 1);
     if (whole < .01) return;
     const C = B.as(B.alpha * whole), cellF = focusOf(index.cell, S), nucF = focusOf(index.nucleus, S);
     // An optical section through the nucleus. The cytoplasm and its surface
@@ -756,14 +756,15 @@ const redSizes = (() => {
     C.p(CELL_EDGE.map(([x, y]) => [x, y, 1]), '#7a4a6a', { alpha: .18*cytoplasm, edge: '#ffd8ea', edgeAlpha: .4, edgeWidth: .8, plain: true, bias: 1 });
     // The nucleus, the membrane over it, the nucleolus seen through it.
     const nuc = between(S, 5e-4, 1.6e-4, 1.8e-6, 9e-7);
-    C.e(NUC.c, NUC.r, view.explorer ? '#514c77' : '#5d4c9c', { alpha: nuc * (view.explorer ? .58+.37*nuclearSection : .95) });
+    const prophase = view.explorer ? divisionView(S) : 0;
+    C.e(NUC.c, NUC.r, view.explorer ? '#514c77' : '#5d4c9c', { alpha: nuc * (view.explorer ? .58+.37*nuclearSection : .95), bias: -6*nuclearSection });
     if (nuclearSection>.008) {
       // Fixed concentrations of nuclear stain mottle the section. Its texture
       // stays inside the nuclear boundary under a turn.
-      const section = C.as(C.alpha*nuc*nuclearSection);
+      const section = C.as(C.alpha*nuc*nuclearSection*(1-.88*prophase));
       for (const g of nuclearStain) stain(section,g.p,g.r,'#a79bbd',g.a,1.8);
     }
-    C.e(NUCLEOLUS.c, NUCLEOLUS.r, '#8a6fd6', { alpha: nuc * .45, bias: 2.4 });
+    C.e(NUCLEOLUS.c, NUCLEOLUS.r, '#8a6fd6', { alpha: nuc * .45*(1-prophase), bias: 2.4 });
     C.e(NUC.c, [5.2, 5.2, 2.9], '#7a4a6a', { alpha: nuc * .14*cytoplasm, bias: .8 });
     // Organelles: mitochondria with their folds, vesicles, the rough ER round the nucleus, the Golgi.
     const org = between(S, 2.2e-4, 8e-5, 2.6e-6, 1.3e-6)*cytoplasm, O = C.as(C.alpha * org);
@@ -1044,7 +1045,7 @@ const redSizes = (() => {
   // Chromosome 2 in two cell-cycle states. Isolate its interphase territory first,
   // then show a division-stage chromosome at the same site. The selected fold of
   // its long arm ends in the molecular model's coordinates (nanometres).
-  const divisionView = S => narrowing(S,17e-6,13.2e-6);
+  const divisionView = S => narrowing(S,14.2e-6,8.2e-6);
   const chromosome = (() => {
     const axes = mul(T3(mul(DEEP,CHAIN_ROT)),mul(rotZ(-.24),rotX(-.39)));
     const axis = (side,u) => {
@@ -1168,10 +1169,10 @@ const redSizes = (() => {
   })();
 
   function chromosomeTerritory(B, view) {
-    const S = view.S, strength = narrowing(S,70e-6,29e-6)*(1-narrowing(S,11.4e-6,6.7e-6))*(1-view.poreFocus);
+    const S = view.S, strength = narrowing(S,70e-6,29e-6)*(1-divisionView(S))*(1-view.poreFocus);
     if (strength < .006) return;
     const fade = B.as(B.alpha*strength);
-    const labelStrength = narrowing(S,50e-6,24e-6);
+    const labelStrength = narrowing(S,50e-6,24e-6)*(1-narrowing(S,13.5e-6,11e-6));
     for (const {c,r,grain} of territory) {
       stain(fade,c,r*1.37,'#b86945',.70);
       stain(fade,c,r,'#ecaa70',.69);
@@ -1182,13 +1183,12 @@ const redSizes = (() => {
       focus: labelStrength, size: 1.8e-6, leader: true, priority: true
     });
   }
-  function condensedChromosome(frame,view) {
+  function condensedChromosome(B,view) {
     const S = view.S, stage = divisionView(S)*(1-view.poreFocus);
     if (stage<.008 || S<55e-9) return;
-    const B=frame.child(comparisonOffset(S),I3);
     const body = stage*(1-narrowing(S,2e-6,335e-9))**1.6;
     if (body>.009) {
-      const C = B.as(body), names = between(S,17e-6,13.2e-6,3.1e-6,1.65e-6);
+      const C = B.as(body), names = between(S,12.3e-6,9.4e-6,3.1e-6,1.65e-6);
       for (const {side,sections,fibres} of chromosome.arms) {
         const ink = side>0 ? '#bd815f' : '#987b97';
         for (let i=1;i<sections.length;i++) {
@@ -1209,8 +1209,7 @@ const redSizes = (() => {
       C.e(centre,[119,96,63],'#dfae83',{alpha:.78});
       C.name(chromosome.middle,'Chromosome',{focus:names,hitRadius:B.px*170,pickOnly:true});
       C.name(centre,'Centromere',{focus:names*.92*narrowing(S,10e-6,7.4e-6),size:.6e-6,leader:true});
-      const divisionLabel=view.w<600 && S>8e-6 ? 'Division-stage chromosome' : 'Chromosome 2 · at cell division';
-      C.name(chromosome.arms[0].sections[7].p,divisionLabel,
+      C.name(chromosome.arms[0].sections[7].p,'Chromosome 2 · early prophase',
         {focus:names,leader:true,priority:true,size:3.2e-6});
       C.name(chromosome.armCentre,'Sister chromatid · long arm',
         {focus:between(S,8.4e-6,5.4e-6,.95e-6,.48e-6),size:1.4e-6,leader:true});
@@ -1687,16 +1686,13 @@ const redSizes = (() => {
   // The exploratory stops use the existing cell and molecular coordinate frames.
   // Red's timed homepage keeps its original stops and timing.
   const molecularPoint = p => add(THINGS[index.nucleosome].pos,apply(CHAIN_ROT,times(p,1e-9)));
-  // An adjacent specimen, outside the interphase nucleus. Its centromere and
-  // two sisters are already in view when the camera leaves the painted territory.
-  // Once the arm fills the frame, bring its isolated coordinate system back onto
-  // the detailed molecular model. The same translation is applied to the eye.
-  const referenceCentre = add(THINGS[index.nucleus].centre,apply(T3(DEEP),[5.7e-6,-.22e-6,0]));
-  const referenceShift = times(apply(T3(CHAIN_ROT),sub(referenceCentre,molecularPoint(chromosome.middle))),1e9);
-  const comparisonOffset = S => times(referenceShift,1-narrowing(S,2.15e-6,.65e-6));
-  const specimenSeparation = S => narrowing(S,THINGS[index.nucleus].span*HOLD_RATE,6.4e-6);
+  // The original film follows an envelope pore. The explorer follows a chromosome
+  // instead. Centre the cell around the four arm tips once so the nuclear outline
+  // encloses both sisters under any rotation. The loop and its DNA stay fixed.
+  const armTips = chromosome.arms.flatMap(({sections})=>[sections[0].p,sections[sections.length-1].p]);
+  const cellShift = sub(molecularPoint(times(armTips.reduce(add),1/armTips.length)),THINGS[index.nucleus].centre);
   const chromosomeStop = { key:'chromosome',title:'Chromosome',span:6.4e-6,
-    note:'A separate division-stage specimen shows chromosome 2 with two sister chromatids.',
+    note:'Inside the nuclear envelope, an early-prophase model shows the two sisters of chromosome 2.',
     centre:molecularPoint(chromosome.middle) };
   const chromatidStop = { key:'chromatid',title:'Sister chromatid',span:2.15e-6,
     note:'The gold fold belongs to the long arm of the copper-colored sister chromatid.',
@@ -1754,7 +1750,11 @@ const redSizes = (() => {
   // homepage ends on the electron).
   const PATH = THINGS.filter(t => !t.aside), ENDS = new Map();
   const explorerPath = insertChromosomes(PATH).filter(s=>s.key!=='pore')
-    .map(s=>s.key==='nucleosome' ? {...s,centre:molecularPoint(CHAIN.cores[1])} : s);
+    .map(s=>{
+      if (s.key==='cell' || s.key==='nucleus') return {...s,centre:add(s.centre,cellShift)};
+      if (s.key==='nucleosome') return {...s,centre:molecularPoint(CHAIN.cores[1])};
+      return s;
+    });
   const pathTo = end => { if (!end) return PATH; if (!ENDS.has(end)) ENDS.set(end, THINGS.slice(0, index[end]).filter(t => !t.aside).concat(THINGS[index[end]])); return ENDS.get(end); };
   function centreAt(S, PATH = pathTo()) {
     if (S >= PATH[0].span) return PATH[0].centre;
@@ -1881,11 +1881,8 @@ const redSizes = (() => {
     const S = W * short(w, h) / w, S0 = first(w, h); THINGS[0].span = S0;
     { const t = performance.now(); fadeStep = Math.min(.5, Math.max(0, (t - fadeAt) / 200)); fadeAt = t; }
     let C = o.centre || centreAt(S, o.explorer && !o.end ? explorerPath : pathTo(o.end));
-    if(o.explorer && !o.centre && !o.end && S<THINGS[index.nucleus].span && S>.65e-6) {
-      C=add(C,times(apply(CHAIN_ROT,comparisonOffset(S)),1e-9*specimenSeparation(S)));
-    }
     const poreFocus = o.explorer && !o.centre ? (o.poreFocus || 0)*between(S,8e-6,5.1e-6,130e-9,70e-9) : 0;
-    if (poreFocus>0) C = add(C,times(sub(THINGS[index.pore].centre,C),poreFocus));
+    if (poreFocus>0) C = add(C,times(sub(add(THINGS[index.pore].centre,cellShift),C),poreFocus));
     const closing = o.centre ? 0 : narrowing(S, THINGS[index.proton].span * HOLD_RATE, THINGS[index.quark].span);
     if (closing > 0) C = add(times(C, 1 - closing), times(quarkAt(time), closing));
     const base = baseView(S), hx = .5 * w / short(w, h), hy = .5 * h / short(w, h);
@@ -1910,7 +1907,8 @@ const redSizes = (() => {
     const grid = o.street ? ground(ctx, view) : null;
     for (const [i, thing] of THINGS.entries()) {
       if (!thing.build || (thing.street && !o.street) || (o.only && !o.only.includes(thing.key))) continue;
-      const pl = placed(view, thing.pos, thing.rot, thing.unit), focus = o.only ? ((o.measured || o.only).includes(thing.key) ? 1 : 0) : thing.fly ? seen[i] : focusOf(i, S);
+      const pos = o.explorer && (i===index.cell || i===index.pore) ? add(thing.pos,cellShift) : thing.pos;
+      const pl = placed(view, pos, thing.rot, thing.unit), focus = o.only ? ((o.measured || o.only).includes(thing.key) ? 1 : 0) : thing.fly ? seen[i] : focusOf(i, S);
       SIZE = thing.span; thing.build(builder(pl, items, dims, names, thing.fly ? thing.shows : 1, focus, time), time, view); SIZE = 0;
     }
     liquid(items, view, time);

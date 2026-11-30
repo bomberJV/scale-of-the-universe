@@ -453,8 +453,10 @@ sound.onChange(() => { showSound(); dirty = true; });
 showSound();
 // Sound may start only after the visitor clicks, taps or presses a key.
 // Phones need the sound to be unlocked inside a tap; try on every kind of press until it runs.
-for (const type of ["pointerdown", "pointerup", "touchend", "click", "keydown"]) {
-  addEventListener(type, e => { if (!soundButton.contains(e.target)) sound.wake(); }, { passive: true, capture: true });
+for (const type of ["pointerup", "touchend", "click", "keydown"]) {
+  addEventListener(type, e => {
+    if (e.isTrusted && !soundButton.contains(e.target)) sound.wake();
+  }, { passive: true, capture: true });
 }
 document.addEventListener("visibilitychange", () => sound.visibility());
 addEventListener("pagehide", () => sound.hide());

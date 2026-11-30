@@ -123,7 +123,7 @@ test('the main path follows chromosome 2 and the pore is a separate view at the 
     };
     atStop('chromosome');
     assert.equal(noteFor(sizes.pick(w/2,h/2),[]).key,'chromosome');
-    assert.ok(sizes.named().includes('Chromosome 2 · at cell division'));
+    assert.ok(sizes.named().includes('Chromosome 2 · early prophase'));
     atStop('chromatid');
     assert.equal(noteFor(sizes.pick(w/2,h/2),[]).key,'sister chromatid');
     atStop('loop');
@@ -175,27 +175,51 @@ test('both ends of the selected chromosome loop meet its molecular chain through
   }
 });
 
-test('the painted interphase territory and the division specimen coexist at different positions during the zoom', () => {
-  sizes.layout({chrome:0,press:true});
-  for(const [w,h] of [[920,610],[350,520]]) {
-    const ctx=any(), short=sizes.short(w,h);
-    function sample(span) {
-      ink.begin(); sizes.zoom(ctx,w,h,span*w/short,0,null,{explorer:true});
-      const state={interphase:[],division:[]};
-      for(let y=8;y<h-8;y+=8) for(let x=8;x<w-8;x+=8) {
-        const hit=sizes.pick(x,y) || '';
-        if(/interphase/i.test(hit)) state.interphase.push([x,y]);
-        if(/at cell division|division-stage chromosome/i.test(hit)) state.division.push([x,y]);
+test('the two sister chromatids stay inside the projected nucleus through zoom and rotation', () => {
+  sizes.layout({chrome:0});
+  for (const [w,h] of [[920,610],[350,520]]) {
+    for (const turn of [null,[0,0,1,0,1,0,-1,0,0],[1,0,0,0,0,-1,0,1,0]]) {
+      function sample(span) {
+        let ellipse, origin, tilt, axes, caps = [];
+        const outline = [];
+        // Collect the actual nuclear ellipse and the two round ends of each rendered
+        // arm segment. Both are in canvas pixels after the visitor's camera turn.
+        const ctx = new Proxy({}, {get:(obj,k)=>{
+          if (k==='translate') return (x,y)=>{origin=[x,y];};
+          if (k==='rotate') return angle=>{tilt=angle;};
+          if (k==='scale') return (x,y)=>{axes=[x,y];};
+          if (k==='beginPath') return ()=>{caps=[];};
+          if (k==='arc') return (x,y,r)=>{caps.push([x,y,r]);};
+          if (k==='createRadialGradient') return ()=>({addColorStop:(at,ink)=>{
+            if (at===.55 && ink==='#514c77') ellipse={origin,tilt,axes};
+          }});
+          if (k==='createLinearGradient') return ()=>({addColorStop:at=>{
+            if (at===.42 && caps.length===2) outline.push(...caps);
+          }});
+          return obj[k]??any();
+        }});
+        const width=span*w/sizes.short(w,h);
+        ink.begin(); sizes.zoom(ctx,w,h,width,0,turn,{explorer:true,only:['cell'],measured:[]});
+        ink.begin(); sizes.zoom(ctx,w,h,width,0,turn,{explorer:true,only:['nucleosome'],measured:[]});
+        assert.ok(ellipse,'missing nuclear envelope at '+span);
+        assert.ok(outline.length>=120,'missing sister chromatids at '+span);
+        const [cx,cy]=ellipse.origin, [rx,ry]=ellipse.axes;
+        const c=Math.cos(ellipse.tilt), s=Math.sin(ellipse.tilt);
+        const normalized=(x,y)=>[(c*(x-cx)+s*(y-cy))/rx,(-s*(x-cx)+c*(y-cy))/ry];
+        for (const [x,y,r] of outline) {
+          for(let i=0;i<16;i++) {
+            const angle=i*Math.PI/8;
+            const distance=Math.hypot(...normalized(x+r*Math.cos(angle),y+r*Math.sin(angle)));
+            assert.ok(distance<1,'a chromosome arm crossed the envelope at '+span);
+          }
+        }
+        return normalized(outline[0][0],outline[0][1]);
       }
-      const mid=points=>points.reduce((a,p)=>a+p[0],0)/points.length;
-      return [mid(state.interphase),mid(state.division)];
-    }
-    const spans=[13.5e-6,12.7e-6,12e-6,11.4e-6];
-    const inward=spans.map(sample), outward=spans.toReversed().map(sample).reverse();
-    assert.deepEqual(inward,outward);
-    for(const [territory,reference] of inward) {
-      assert.ok(Number.isFinite(territory) && Number.isFinite(reference),'both specimen labels must open a note');
-      assert.ok(reference-territory>short*.23,'the division model overlapped the source inside the nucleus');
+      const spans=[13e-6,12e-6,11e-6,10e-6,8.2e-6,7.2e-6,6.4e-6];
+      const inward=spans.map(sample), outward=spans.toReversed().map(sample).reverse();
+      assert.deepEqual(inward,outward);
+      for(const [x,y] of inward) assert.ok(Math.hypot(x-inward[0][0],y-inward[0][1])<.01,
+        'the chromosome moved relative to the nuclear outline during zoom');
     }
   }
 });

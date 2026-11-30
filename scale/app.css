@@ -46,6 +46,10 @@ details a{color:var(--lime)}
 .still-link{display:inline-block;margin-top:8px;color:var(--muted);font-size:12px}
 .scale-bar .sound{white-space:nowrap}
 @media(max-width:540px){.scale-bar{flex-wrap:wrap}.scale-bar input{order:5;flex-basis:100%}}
+@media(max-width:540px){
+  .column{position:relative}
+  .column:has(.stage.has-frame) .sound{position:absolute;top:10px;right:10px;z-index:3;min-width:0;min-height:44px;padding:8px 12px;font-size:13px}
+}
 
 .side .more{margin-top:8px;padding:0;border:0;background:none;border-radius:0;color:var(--lime);font-size:13px;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
 .theory-companion{border-block-start:1px solid var(--line);padding-block-start:12px}

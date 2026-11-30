@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeBlock, writeBuildings, parcelView, profileFor, storeyVertices } from '../scale/architecture.js';
+import { makeBlock, writeBuildings, parcelView, profileFor, storeyVertices, orderStreetScene, crownGeometry, crownInks } from '../scale/architecture.js';
 
 const height = (x, y, seed) => 22 + Math.round(170 * seed);
 const make = (overlaps = () => false) => makeBlock(1, -3, 0, 0, 250, 62, height, overlaps);
@@ -12,6 +12,31 @@ function atResolution(block, pixels) {
 function roofAt(actors, x, y) {
   return actors.find(t => t.u <= x && t.u+t.bw > x && t.v <= y && t.v+t.bh > y)?.top;
 }
+
+test('a wide facade occludes the next lot along a sightline from either sidewalk', () => {
+  for (const side of [-1, 1]) {
+    const near = {kind:'tower', u:side > 0 ? 15 : -35, v:0, bw:20, bh:60, order:35};
+    const far = {kind:'tower', u:side > 0 ? 38 : -68, v:8, bw:30, bh:17, order:30};
+    const car = {kind:'car', u:side*12, v:9, halfU:1, halfV:2.5, order:12};
+    assert.deepEqual(orderStreetScene([near, far, car], 0, -1), [far, near, car]);
+    assert.deepEqual(orderStreetScene([near, far, car], side*100, 50), [car, near, far]);
+  }
+});
+
+test('distant landmark meshes retain the painted crown faces and antenna heights', () => {
+  for (const name of ['One World Trade Center', 'Chrysler Building']) {
+    let count = 0;
+    const antenna = crownGeometry({name,u:0,v:0,bw:60,bh:60,top:300,tip:350},
+      (u,v,z) => [u,v,z], (points,ink) => {
+        assert.ok(crownInks.includes(ink));
+        assert.ok(points.length === 3 || points.length === 4);
+        assert.ok(points.flat().every(Number.isFinite));
+        count++;
+      });
+    assert.ok(count > 0);
+    assert.ok(antenna >= 300 && antenna < 350);
+  }
+});
 
 test('every resolved lot keeps its height, footprint and material from the street to the neighborhood', () => {
   const block = make(), points = block.plots.map(t => [t.u+t.bw/2, t.v+t.bh/2]);

@@ -35,3 +35,5 @@ jobs:
           node tests/browser/street.cjs
           node tests/browser/street.cjs --phone
           node tests/browser/street.cjs --webkit
+          node tests/browser/mobile-audio.cjs
+          node tests/browser/mobile-audio.cjs --webkit

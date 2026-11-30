@@ -1,4 +1,6 @@
-import { MATERIALS, storeyVertices, solidTones } from './architecture.js';
+import { MATERIALS, storeyVertices, solidTones, crownGeometry, crownInks } from './architecture.js';
+
+const wallRows=MATERIALS.length*5, paletteRows=wallRows+crownInks.length;
 
 // Regional views contain thousands of visible masonry and glass lots. A single
 // depth-tested mesh draws their positions, heights and setbacks on the city grid.
@@ -17,8 +19,9 @@ void main() {
   gl_Position=vec4(p.x*lens.x,p.y*-lens.y,p.z-2.*near,p.z);
   float floorPx=3.6*focal/max(near,p.z);
   float tone=(min(24.,floor(floorPx*(24./3.6)+.5))+.5)/25.;
-  tint=texture2D(palette,vec2(tone,(parcel.w+.5)/30.)).rgb;
-  haze=1.-smoothstep(.80,1.04,distance(parcel.xy,eye)/horizon);
+  float material=parcel.w<0. ? -1.-parcel.w : parcel.w;
+  tint=texture2D(palette,vec2(tone,(material+.5)/${paletteRows}.)).rgb;
+  haze=parcel.w<0. ? 1. : 1.-smoothstep(.80,1.04,distance(parcel.xy,eye)/horizon);
 }`;
 const fragmentSource = `
 precision mediump float;
@@ -32,7 +35,7 @@ const rgb = hex => [1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
 let themeRevision=0;
 if(typeof pageTheme!=='undefined')pageTheme.onChange(()=>themeRevision++);
 function uploadPalette(gl,texture) {
-  const values=new Uint8Array(25*30*4);
+  const values=new Uint8Array(25*paletteRows*4);
   for(let style=0;style<MATERIALS.length;style++)for(let bin=0;bin<25;bin++){
     const tones=solidTones({style},36*bin/24);
     for(let face=0;face<5;face++){
@@ -41,10 +44,14 @@ function uploadPalette(gl,texture) {
       values.set(rgb(ink),offset);values[offset+3]=255;
     }
   }
+  crownInks.forEach((ink,i)=>{
+    const color=rgb(typeof pageTheme==='undefined'?ink:pageTheme.tint(ink));
+    for(let bin=0;bin<25;bin++)values.set([...color,255],4*((wallRows+i)*25+bin));
+  });
   gl.bindTexture(gl.TEXTURE_2D,texture);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
-  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,25,30,0,gl.RGBA,gl.UNSIGNED_BYTE,values);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,25,paletteRows,0,gl.RGBA,gl.UNSIGNED_BYTE,values);
 }
 let state, failed=false;
 function make() {
@@ -71,7 +78,21 @@ function make() {
 function upload(gl,blocks) {
   const faces=[];
   for(const block of blocks)for(const lot of block.plots) {
-    storeyVertices(lot,(side,...points)=>faces.push({points,ink:lot.style*5+side}));
+    function face(points,material) {
+      if(points.length===3)points=[...points,points[2]];
+      faces.push({points,ink:lot.name ? -1-material : material});
+    }
+    storeyVertices(lot,(side,...points)=>face(points,lot.style*5+side));
+    if(!lot.name)continue;
+    const antenna=crownGeometry(lot,(u,v,z)=>[u,v,z],(points,ink)=>face(points,wallRows+crownInks.indexOf(ink)));
+    if(lot.tip>antenna) {
+      const u=lot.u+lot.bw/2,v=lot.v+lot.bh/2,r=1.1;
+      const base=[[u-r,v-r],[u+r,v-r],[u+r,v+r],[u-r,v+r]];
+      for(let i=0;i<4;i++){
+        const a=base[i], b=base[(i+1)%4];
+        face([[...a,antenna],[...b,antenna],[...b,lot.tip],[...a,lot.tip]],paletteRows-1);
+      }
+    }
   }
   const vertices=new Float32Array(faces.length*4*4),indices=new Uint16Array(faces.length*6);
   for(let i=0;i<faces.length;i++){

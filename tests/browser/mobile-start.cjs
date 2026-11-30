@@ -11,6 +11,9 @@ module.exports = async function checkMobileStart(page) {
   await page.emulateMedia({reducedMotion:'no-preference'});
   await page.reload();
   await page.locator('#stage.has-frame').waitFor();
+  const sound = await page.locator('#sound').boundingBox(), view = await page.locator('#view').boundingBox();
+  assert.ok(sound && view && sound.y >= view.y && sound.y + sound.height <= view.y + view.height,
+    'the phone sound control is reachable directly in the street view');
   const colors = await page.locator('#view').evaluate(c => {
     const pixels = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
     const sample = new Set();

@@ -1,14 +1,93 @@
 // Sound is unlocked by a gesture and follows the current scene continuously.
-import { streetAudio } from './street-audio.js';
-import { fieldAudio } from './field-audio.js';
+import { acoustics, alternateRecordingURL, embeddedRecording, nativeRecordingURL, streetAudio } from './street-audio.js';
+import { fieldAudio, fieldLevels } from './field-audio.js';
 
 const KEY = 'scale-sound';
 let enabled = true;
 try { enabled = localStorage.getItem(KEY) !== 'off'; } catch { /* private browsing */ }
-let ac, master, street, field, timer, resuming, listener, nextMix = 0, lastHowl = -60;
+let ac, master, street, field, timer, listener, nextMix = 0, lastHowl = -60;
+let graphUnavailable = false, graphAudible = false, requested = false, away = false;
+let media, currentTrack, objectURL, alternateURL, mediaTimer;
+let nativeWanted = false, nativePlaying = false, nativeMixAt = 0;
+let currentWidth = Math.log10(90), currentListener, currentSources;
 const layers = [];
 const smooth = x => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
 const band = (x, lo, hi, edge = .7) => smooth((x - lo + edge) / edge) * smooth((hi + edge - x) / edge);
+const streetAmount = lw => smooth((lw + 1.15) / 1.3) * smooth((3.25 - lw) / .65);
+
+function releaseObjectURL() {
+  if (objectURL) { URL.revokeObjectURL(objectURL); objectURL = null; }
+}
+
+function playNative() {
+  clearTimeout(mediaTimer);
+  media.play()?.catch(() => { if (media.paused) { nativePlaying = false; listener?.(); } });
+  if (alternateURL) mediaTimer = setTimeout(tryAlternate, 2400);
+}
+
+function tryAlternate() {
+  if (!nativeWanted || !alternateURL || (!media.error && media.readyState >= 2)) return;
+  media.src = alternateURL;
+  alternateURL = null;
+  releaseObjectURL();
+  playNative();
+}
+
+// Some phone web views only provide a media element. Keep one unlocked player
+// across the journey so a change of scale doesn't need another tap.
+function nativeMix(retry = false) {
+  if (!media) {
+    media = new Audio();
+    media.loop = true;
+    media.preload = 'auto';
+    media.setAttribute('playsinline', '');
+    for (const event of ['playing', 'pause', 'error']) media.addEventListener(event, () => {
+      nativePlaying = nativeWanted && !media.paused && !media.error && media.readyState >= 2;
+      if (event === 'error' && media.error) tryAlternate();
+      listener?.();
+    });
+  }
+  const f = fieldLevels(currentWidth), city = streetAmount(currentWidth);
+  const beds = [
+    ['city', city], ['wind', Math.max(f.roofs, f.wind * .82)], ['shore', f.shore],
+    ['bee-bed', f.bee], ['cell-bed', Math.max(f.bubbles, f.fizz)],
+    ['nucleus-bed', f.nucleus], ['quark-bed', f.quarks], ['quantum-bed', f.unknown],
+    ['planck-bed', f.planck], ['orbit-bed', f.orbit], ['stars-bed', f.stars],
+    ['cosmic-bed', f.horizon],
+  ];
+  let [track, level] = beds[0];
+  for (const [name, amount] of beds) if (amount > level) { track = name; level = amount; }
+  if (track === 'city' && level > .001) {
+    const scene = currentListener?.();
+    if (scene) level *= (.43 + .57 * (scene.activity?.vehicles ?? 1)) *
+      (scene.avenue ? acoustics(scene.avenue, 90).level : 1);
+  } else if (track === 'bee-bed') level *= currentSources?.bee?.level ?? .55;
+  media.muted = level < .001;
+  media.volume = Math.min(1, .78 * level);
+  const changed = track !== currentTrack;
+  if (changed) {
+    currentTrack = track;
+    nativePlaying = false;
+    const url = nativeRecordingURL(track);
+    alternateURL = alternateRecordingURL(track);
+    releaseObjectURL();
+    const bytes = embeddedRecording(url);
+    if (bytes) objectURL = URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }));
+    media.src = objectURL || url;
+  }
+  if (changed || retry) {
+    // Call play inside the same activation as resume: Safari may leave the
+    // latter pending indefinitely and a later timeout cannot unlock media.
+    if (media.error) media.load();
+    playNative();
+  }
+}
+
+function stopNative() {
+  clearTimeout(mediaTimer);
+  nativeWanted = nativePlaying = false;
+  if (media && !media.paused) media.pause();
+}
 
 function connectScore() {
   const noise = ac.createBuffer(1, ac.sampleRate * 3, ac.sampleRate);
@@ -39,31 +118,64 @@ function connectScore() {
 }
 
 function start() {
-  if (!enabled || document.hidden) return;
+  if (!enabled || away || document.hidden) return;
+  requested = true;
   clearTimeout(timer);
-  if (!ac) {
-    const Context = globalThis.AudioContext || globalThis.webkitAudioContext;
-    if (!Context) return;
-    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { /* optional */ }
-    ac = new Context(); master = ac.createGain(); master.gain.value = 0;
-    const limiter = ac.createDynamicsCompressor();
-    limiter.threshold.value = -11; limiter.knee.value = 9; limiter.ratio.value = 5;
-    master.connect(limiter).connect(ac.destination);
-    street = streetAudio(ac, master);
-    field = fieldAudio(ac, master);
-    connectScore();
-    ac.onstatechange = () => listener?.();
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { /* optional */ }
+  if (ac?.state === 'closed') {
+    ac.onstatechange = null;
+    ac = null; graphAudible = false;
+    layers.length = 0;
   }
-  master.gain.setTargetAtTime(.78, ac.currentTime, .035);
-  if (ac.state !== 'running' && !resuming) {
-    // Start a silent sample inside the gesture for iOS.
+  if (!ac && !graphUnavailable) {
+    const Context = globalThis.AudioContext || globalThis.webkitAudioContext;
+    if (Context) {
+      try {
+        ac = new Context(); master = ac.createGain(); master.gain.value = 0;
+        const limiter = ac.createDynamicsCompressor();
+        limiter.threshold.value = -11; limiter.knee.value = 9; limiter.ratio.value = 5;
+        master.connect(limiter).connect(ac.destination);
+        street = streetAudio(ac, master);
+        field = fieldAudio(ac, master);
+        connectScore();
+        ac.onstatechange = () => {
+          if (ac.state === 'running') selectGraph();
+          else if (enabled && !away && !document.hidden) start();
+          listener?.();
+        };
+      } catch {
+        ac?.close?.()?.catch(() => {});
+        ac = null;
+      }
+    }
+    graphUnavailable = !ac;
+  }
+  if (ac?.state === 'running') { selectGraph(); return; }
+  if (ac) {
+    graphAudible = false;
+    master.gain.cancelScheduledValues(ac.currentTime);
+    master.gain.setValueAtTime(0, ac.currentTime);
     const unlock = ac.createBufferSource(); unlock.buffer = ac.createBuffer(1, 1, ac.sampleRate);
     unlock.connect(ac.destination); unlock.onended = () => unlock.disconnect(); unlock.start();
-    resuming = ac.resume().catch(() => {}).finally(() => { resuming = null; listener?.(); });
+    ac.resume().then(selectGraph).catch(() => {});
   }
+  nativeWanted = true;
+  nativeMix(true);
+}
+
+function selectGraph() {
+  if (ac?.state !== 'running' || !enabled || away || document.hidden || graphAudible) return;
+  stopNative();
+  graphAudible = true;
+  master.gain.cancelScheduledValues(ac.currentTime);
+  master.gain.setTargetAtTime(.78, ac.currentTime, .035);
+  nextMix = 0;
+  listener?.();
 }
 
 function pause(immediate = false) {
+  stopNative();
+  graphAudible = false;
   if (!ac) return;
   street.clear(); field.clear(); nextMix = 0;
   const t = ac.currentTime;
@@ -76,7 +188,7 @@ function pause(immediate = false) {
 
 export const sound = {
   get on() { return enabled; },
-  get active() { return enabled && ac?.state === 'running' && !document.hidden; },
+  get active() { return enabled && !away && !document.hidden && (graphAudible || nativePlaying); },
   onChange(fn) { listener = fn; },
   set(value) {
     enabled = value;
@@ -84,24 +196,28 @@ export const sound = {
     if (enabled) start(); else pause();
     listener?.();
   },
-  wake() { if (!this.active) start(); },
-  visibility() { if (document.hidden) pause(true); else if (ac) start(); },
-  hide() { pause(true); },
-  restore() { if (ac) start(); },
+  wake() { if (!graphAudible && (!nativePlaying || ac)) start(); },
+  visibility() { if (document.hidden) pause(true); else if (requested) start(); },
+  hide() { away = true; pause(true); listener?.(); },
+  restore() { away = false; if (requested) start(); },
   frame(lw, listen, moving, sources) {
-    if (!this.active) return;
+    currentWidth = lw; currentListener = listen; currentSources = sources;
+    if (nativeWanted && performance.now() >= nativeMixAt) {
+      nativeMix(); nativeMixAt = performance.now() + 65;
+    }
+    if (!graphAudible || !this.active) return;
     const t = ac.currentTime;
     if (t < nextMix) return;
     nextMix = t + 1 / 15;
     for (const layer of layers) layer.gain.setTargetAtTime(band(lw, layer.lo, layer.hi), t, .20);
     field.update(lw, sources);
-    const amount = smooth((lw + 1.15) / 1.3) * smooth((3.25 - lw) / .65);
+    const amount = streetAmount(lw);
     street.update(amount > .001 && listen ? listen() : null, amount, moving);
   },
   bark() { if (enabled && !document.hidden) { start(); street?.bark(); nextMix = 0; } },
   // The Moon's old Easter egg is heard only when someone opens its note.
   howl() {
-    if (!this.active || ac.currentTime - lastHowl < 30) return;
+    if (!graphAudible || !this.active || ac.currentTime - lastHowl < 30) return;
     const t = ac.currentTime; lastHowl = t;
     const voice = ac.createOscillator(), body = ac.createBiquadFilter(), level = ac.createGain();
     voice.type = 'triangle'; voice.frequency.setValueAtTime(250, t);

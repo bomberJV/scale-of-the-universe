@@ -1,5 +1,7 @@
 # Sound recordings
 
+The nine `*-bed.mp3` loops were rendered from the project's own interactive score for browsers that need native media playback. They cover the bee, cellular and subatomic scales, planetary space, stars and the cosmic web.
+
 The city recording and individual sources are bundled with the project. All clips have been re-encoded as MP3s, trimmed and level-matched. The background, crowd and engine loops have crossfaded ends. Stereo is retained for the street recording. Other clips are mono so the camera can place them.
 
 | File | Recording and recordist | License |

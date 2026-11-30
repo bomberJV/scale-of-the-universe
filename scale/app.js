@@ -431,7 +431,8 @@ let opener = null, noteShown = 0;
 function openNote(note, label = "") {
   if (!note) return;
   const shown = ++noteShown, photo = $("#note-photo");
-  if (typeof labelPhoto !== "undefined") labelPhoto.fill(photo, note, label, () => shown === noteShown && !panel.hidden); else photo.hidden = true;
+  if (note.key !== "chromosome" && typeof labelPhoto !== "undefined") labelPhoto.fill(photo, note, label, () => shown === noteShown && !panel.hidden);
+  else { photo.replaceChildren(); photo.hidden = true; }
   $("#note-kind").textContent = note.kind.toUpperCase();
   $("#note-title").textContent = note.title;
   const body = $("#note-body"); body.replaceChildren(...note.body.map(t => Object.assign(document.createElement("p"), { textContent: t })));

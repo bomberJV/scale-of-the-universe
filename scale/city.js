@@ -608,14 +608,18 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   things.sort((a, b) => b.order - a.order);
   // Reuse this frame's camera and street actors, including sources behind the lens.
   // The mixer asks for positions at its own rate and only within earshot.
+  let audibleActors;
   if (W < 2000) found.listen = () => {
     const vehicles = [], people = [], crowds = [];
     const scene = { avenue: at(0, 5, 1.5), vehicles, people, crowds, activity,
       siren: at(115 * Math.sin(time * .083), -2 * STREET, 1.2) };
-    // Nearest first. A disappearing actor keeps its identity if it comes back into range.
-    for (let i = things.length - 1; i >= 0; i--) {
-      const t = things[i];
-      if (t.kind === 'car' && t.depth < 420 && vehicles.length < 32) {
+    // Rank by distance to the listener before allocating the limited voices.
+    // A car far behind the camera can be first in paint order and last in earshot.
+    audibleActors ??= things.filter(t => (t.kind === 'car' && t.depth < 420) ||
+      (t.kind === 'person' && t.walking) || t.kind === 'dog' || t.kind === 'furniture')
+      .sort((a, b) => a.depth - b.depth);
+    for (const t of audibleActors) {
+      if (t.kind === 'car' && vehicles.length < 32) {
         const p = at(t.u, t.v, .8);
         let radial = 0;
         if (t.speed) {
@@ -623,12 +627,12 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
           radial = p.reduce((dot, x, j) => dot + x * (next[j] - x), 0) / Math.max(1, Math.hypot(...p));
         }
         vehicles.push({ id: t.id, p, radial, type: t.type, moving: !t.stopped, presence:t.opacity });
-      } else if (t.kind === 'person' && t.walking && people.length < 4) {
+      } else if (t.kind === 'person' && people.length < 4) {
         people.push({ id: t.id, p: at(t.u, t.v, .1) });
       } else if (t.kind === 'dog') {
         scene.dog = at(t.u, t.v, t.z + .3);
       } else if (t.kind === 'furniture') {
-        if (t.what === 'subway') scene.subway = at(t.u, t.v, -2);
+        if (t.what === 'subway' && !scene.subway) scene.subway = at(t.u, t.v, -2);
         if (t.what === 'cart' || t.what === 'newsstand') crowds.push({ id: t.u, p: at(t.u, t.v, 1.6) });
       }
     }

@@ -15,6 +15,14 @@ module.exports = async function checkStreetFigures(page, mobile, stop) {
       let tap;
       for (const t of [0, 8, 26, 50, 84]) {
         const scene = city(ctx,w,h,width,t,1,camera,1,0,true);
+        const { vehicles, people, crowds } = scene.listen();
+        if (!vehicles.length) throw Error('No vehicle within earshot');
+        for (const sources of [vehicles, people, crowds]) {
+          const distances = sources.map(source => Math.hypot(...source.p));
+          if (distances.some((distance, i) => i > 0 && distance < distances[i-1] - .01)) {
+            throw Error('Sound sources must be ordered by distance to the listener');
+          }
+        }
         for (const target of ['Man walking the puppy', 'Beagle puppy']) {
           const box = scene.objects.find(b => b[4] === target);
           if (!box || box[0]<0 || box[2]>w || box[1]<0 || box[3]>h) throw Error(target + ' left the frame at ' + t);

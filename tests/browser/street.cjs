@@ -155,6 +155,7 @@ async function run() {
       assert.ok(retreat.every((v, i) => !i || v <= retreat[i - 1]), 'reversing the mouse wheel stops outward travel');
       assert.ok(retreat.at(-1) < retreat[0] * .72, 'the inward notch is fully delivered');
     }
+    if (mobile) await require('./mobile-start.cjs')(page);
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ browser: browser.version(), mobile, curb, roofs, stars, recordings: samples.size }));
   } finally { await browser.close(); }

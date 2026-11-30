@@ -91,12 +91,18 @@ function upload(gl,blocks) {
 // at a shoreline have the same reserved footprints as their near counterparts.
 export function drawBuildingField(ctx,w,h,frame,regions,alpha) {
   if(failed || !regions.length || alpha<.001)return false;
-  if(!state) {
-    try { state=make(); } catch { state=null; }
-    if(!state){failed=true;return false;}
+  try {
+    state ??= make();
+    if(!state || state.gl.isContextLost()){failed=true;return false;}
+    drawRegions(ctx,w,h,frame,regions,alpha);
+    return true;
+  } catch {
+    failed=true;
+    return false;
   }
+}
+function drawRegions(ctx,w,h,frame,regions,alpha) {
   const {canvas,gl,uniforms,pos,texture,chunks}=state;
-  if(gl.isContextLost()){failed=true;return false;}
   const dpr=Math.min(1.5,ctx.canvas.width/w),width=Math.max(1,Math.round(w*dpr)),height=Math.max(1,Math.round(h*dpr));
   if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height;}
   if(state.revision!==themeRevision){ uploadPalette(gl,texture);state.revision=themeRevision; }
@@ -112,6 +118,7 @@ export function drawBuildingField(ctx,w,h,frame,regions,alpha) {
     gl.vertexAttribPointer(pos,4,gl.FLOAT,false,16,0);
     gl.drawElements(gl.TRIANGLES,mesh.count,gl.UNSIGNED_SHORT,0);
   }
-  ctx.save();ctx.globalAlpha=alpha;ctx.drawImage(canvas,0,0,w,h);ctx.restore();
-  return true;
+  ctx.save();
+  try {ctx.globalAlpha=alpha;ctx.drawImage(canvas,0,0,w,h);}
+  finally {ctx.restore();}
 }

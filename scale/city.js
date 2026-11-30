@@ -243,6 +243,7 @@ function tile(ctx, cell, style) {
   if (TILES[key]) return TILES[key];
   const material = MATERIALS[style], [wide,tall] = material.pane;
   const c = document.createElement('canvas'); c.width = 8 * cell; c.height = 12 * cell; const g = c.getContext('2d');
+  if (!g) return material.dim;
   for (let i = 0; i < 8; i++) for (let j = 0; j < 12; j++) {
     const r = windowLight[j][i];
     if (r > .7) g.fillStyle = material.lamps[r > .96 ? 2 : r > .86 ? 1 : 0]; else if (r > .25) g.fillStyle = material.dim+'cc'; else continue;

@@ -174,6 +174,7 @@ function textAt(x, y) {
 
 function draw() {
   const W = 10 ** lw;
+  if (W >= 1200 && W <= REGIONAL_WIDTH) prepareBoroughMap(wakeFrame);
   texts = []; redInk.begin(); redInk.take(0, 0, 220, 86);       // names keep off the frame-width readout
   V = camera.view(W);
   field.view = V; field.bee = null; field.stars.length = field.particles.length = 0;
@@ -241,12 +242,14 @@ function draw() {
   // A soft vignette, the same in every scene, and a shade behind the readout in the corner.
   if (!vignette || vignette.w !== w || vignette.h !== h) {
     const c = document.createElement("canvas"); c.width = Math.ceil(w); c.height = Math.ceil(h); const g = c.getContext("2d");
+    if (g) {
     const v = g.createRadialGradient(w / 2, h / 2, Math.min(w, h) * .45, w / 2, h / 2, Math.hypot(w, h) * .62); v.addColorStop(0, "#00000000"); v.addColorStop(1, "#00000070");
     g.fillStyle = v; g.fillRect(0, 0, w, h);
     const corner = g.createRadialGradient(0, 0, 0, 0, 0, 260); corner.addColorStop(0, "#00000080"); corner.addColorStop(1, "#00000000"); g.fillStyle = corner; g.fillRect(0, 0, 260, 200);
-    vignette = { w, h, c };
+    }
+    vignette = { w, h, c: g ? c : null };
   }
-  ctx.drawImage(vignette.c, 0, 0, w, h);
+  if (vignette.c) ctx.drawImage(vignette.c, 0, 0, w, h);
   rule(W);
   settling = redInk.settling();
   drawWaves();
@@ -360,6 +363,16 @@ function setPlaying(on) {
 }
 
 let lastCityDraw = 0;
+const stage = $("#stage");
+let failedFrame = null;
+function showStill() {
+  stage.classList.remove("has-frame");
+}
+canvas.addEventListener("contextlost", event => {
+  event.preventDefault();
+  showStill();
+});
+canvas.addEventListener("contextrestored", () => { failedFrame = null; resize(); dirty = true; });
 function frame(now) {
   const elapsed = last ? clamp((now - last) / 1000, 0, .15) : 0, dt = Math.min(.05, elapsed); last = now;
   if (!reduced) clock += dt;
@@ -397,21 +410,34 @@ function frame(now) {
   }
   // The street and the air move continuously. The galaxy requests frames as its stars load and twinkle.
   const moving = !reduced && !document.hidden && (lw < 3 || (lw < 5.14 && now - lastCityDraw >= 80));
-  if (w && range && (dirty || moving)) {
+  if (w && range && (dirty || moving) && !(failedFrame && failedFrame.lw === lw && failedFrame.w === w && failedFrame.h === h)) {
     // draw() can request the next frame, including on the first jump to the Milky Way.
     dirty = false;
-    draw();
-    lastCityDraw = now;
-    readout();
+    try {
+      draw();
+      lastCityDraw = now;
+      readout();
+      failedFrame = null;
+      if (!ctx.isContextLost?.() && !stage.classList.contains("has-frame")) {
+        stage.classList.add("has-frame");
+      }
+    } catch (error) {
+      failedFrame = {lw, w, h};
+      showStill();
+      console.error("Scale scene could not draw", error);
+      requestAnimationFrame(frame);
+      return;
+    }
     if (settling) dirty = true;
-  } else if (w && range && wavesMove && !reduced && !document.hidden) drawWaves();
+  } else if (!failedFrame && w && range && wavesMove && !reduced && !document.hidden) drawWaves();
   sound.frame(lw, listenToStreet, !reduced, field);
   requestAnimationFrame(frame);
 }
 
 function resize() {
   const r = canvas.getBoundingClientRect(), dpr = Math.min(1.65, devicePixelRatio || 1);
-  if (!r.width) return;
+  if (!r.width || !r.height) return;
+  if (r.width === w && r.height === h && canvas.width === Math.round(w*dpr) && canvas.height === Math.round(h*dpr)) return;
   w = r.width; h = r.height; canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   stripTall = waveRoom(w).tall; strip.style.height = stripTall + "px"; strip.width = Math.round(w * dpr); strip.height = Math.round(stripTall * dpr); sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   measure(); set(lw);
@@ -534,11 +560,12 @@ $("#level").addEventListener("click", () => setTurned(false));
 
 function wakeFrame() { dirty = true; }
 Z.onFrame(wakeFrame);
-prepareBoroughMap(wakeFrame);
 if (typeof pageTheme !== "undefined") pageTheme.onChange(() => {
   companion.firstElementChild?.redraw();
   noteModelFigure?.redraw();
   dirty = true;
 });
-new ResizeObserver(resize).observe(canvas);
+resize();
+if (typeof ResizeObserver !== "undefined") new ResizeObserver(resize).observe(canvas);
+else addEventListener("resize", resize);
 requestAnimationFrame(frame);

@@ -3,14 +3,15 @@
 export { BOROUGH_ROUTES } from './borough-roads.js';
 const WEST = -26000, NORTH = 20000, WIDTH = 52000, HEIGHT = 51000;
 let map = null, started = false;
+let retryAfter = 0;
 let projection = null, previousKey = '';
 
 export function prepareBoroughMap(redraw) {
-  if (started || typeof Image === 'undefined') return;
+  if (started || typeof Image === 'undefined' || Date.now() < retryAfter) return;
   started = true;
   const image = new Image();
   image.onload = () => { map = image; redraw(); };
-  image.onerror = () => { started = false; };
+  image.onerror = () => { started = false; retryAfter = Date.now() + 30000; };
   image.src = new URL('./borough-map.webp', import.meta.url).href;
 }
 
@@ -34,6 +35,7 @@ export function drawBoroughMap(ctx, view, scr, near, focal, w, h, opacity) {
   const pw = Math.max(1, Math.round(w*density)), ph = Math.max(1, Math.round(h*density));
   if (projection.width !== pw || projection.height !== ph) { projection.width=pw; projection.height=ph; }
   ctx = projection.getContext('2d');
+  if (!ctx) return;
   ctx.setTransform(pw/w,0,0,ph/h,0,0); ctx.clearRect(0,0,w,h);
   ctx.globalCompositeOperation = 'copy';
   function patch(u, v, du, dv, depth) {

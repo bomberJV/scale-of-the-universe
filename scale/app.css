@@ -32,6 +32,18 @@
 details a{color:var(--lime)}
 
 .stage{position:relative}
+.scene-window{position:relative}
+#scene-start{position:absolute;inset:0;z-index:2;background:#101710;color:#f2f1e7;display:flex;flex-direction:column}
+.has-frame #scene-start:not(:target){display:none}
+.stage:not(.has-frame) .hud,.stage:not(.has-frame) .stage-label{visibility:hidden}
+.scene-stills{display:flex;flex:1;min-height:0;overflow-x:auto;scroll-snap-type:x mandatory;overscroll-behavior-x:contain}
+.scene-stills figure{position:relative;flex:0 0 100%;height:100%;margin:0;scroll-snap-align:start}
+.scene-stills img{display:block;width:100%;height:100%;object-fit:contain}
+.scene-stills figcaption{position:absolute;top:10px;left:12px;padding:3px 8px;border-radius:3px;background:#101710e8;color:#f2f1e7;font-size:13px}
+.still-nav{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:5px 12px;font-size:12px}
+.still-nav a{color:inherit}
+.stage:not(.has-frame) .still-nav a{display:none}
+.still-link{display:inline-block;margin-top:8px;color:var(--muted);font-size:12px}
 .scale-bar .sound{white-space:nowrap}
 @media(max-width:540px){.scale-bar{flex-wrap:wrap}.scale-bar input{order:5;flex-basis:100%}}
 

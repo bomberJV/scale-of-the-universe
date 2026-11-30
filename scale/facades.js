@@ -5,6 +5,7 @@ const BAY = 40, STOREY = 32;
 const artCache = new Map();
 const patterns = new WeakMap();
 const smaller = new WeakMap();
+const compactTextures = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
 if(typeof pageTheme!=='undefined')pageTheme.onChange(()=>artCache.clear());
 const TINT = [
   ['#344d57','#627c83','#364b53','#91a7a9'], // curtain wall
@@ -38,6 +39,7 @@ function makeArt(w,h) {
 
 function elevation(style,variant,shaded) {
   const canvas=makeArt(8*BAY,10*STOREY), g=canvas.getContext('2d'), w=canvas.width, h=canvas.height;
+  if (!g) return null;
   const [base,light,joint,pale]=TINT[style], masonry=style===1||style===4;
   rect(g,base,0,0,w,h);
   if(masonry){
@@ -126,6 +128,7 @@ const SHOPS=[
 ];
 function storefront(style,tenant,bays,shadow) {
   const canvas=makeArt(bays*120,120),g=canvas.getContext('2d'),w=canvas.width;
+  if (!g) return null;
   const [label,fascia,warm]=SHOPS[tenant], frame=style===1||style===4?'#58483b':'#4e5b58';
   rect(g,frame,0,0,w,120);
   rect(g,'#9b9482',0,0,w,4);rect(g,'#222b2a',0,4,w,4);
@@ -183,6 +186,7 @@ function storefront(style,tenant,bays,shadow) {
 // Original artwork inside the Times Square sign frames.
 function display(kind){
   const c=makeArt(224,288),g=c.getContext('2d');
+  if (!g) return null;
   if(kind===0){
     rect(g,gradient(g,0,0,190,288,[[0,'#16486a'],[.55,'#217d91'],[1,'#19344a']]),0,0,224,288);
     const disc=gradient(g,39,54,154,175,[[0,'#ffc589'],[.6,'#e97e63'],[1,'#bf5a69']]);
@@ -213,6 +217,7 @@ function display(kind){
 
 function escape() {
   const c=makeArt(96,64),g=c.getContext('2d'),steel='#393934';
+  if (!g) return null;
   rect(g,steel,0,52,96,4);rect(g,'#8d8576',0,51,96,1.5);
   rect(g,steel,0,38,96,2);
   for(let i=1;i<96;i+=11)rect(g,steel,i,39,1.6,14);
@@ -224,8 +229,8 @@ function escape() {
 }
 
 function tileFor(a){
-  let tile=artCache.get(a.key);
-  if(tile)return tile;
+  if(artCache.has(a.key))return artCache.get(a.key);
+  let tile;
   if(a.kind==='wall')tile=elevation(a.style,a.variant,a.shade);
   else if(a.kind==='shop')tile=storefront(a.style,a.variant,a.bays,a.shade);
   else if(a.kind==='display')tile=display(a.variant);
@@ -244,11 +249,26 @@ function cachedPattern(ctx,tile) {
 // Canvas patterns can alias when a face is nearly edge-on. Prefilter each tile
 // once at half sizes, preserving shop lettering along the better-resolved axis.
 function filtered(tile,scale){
+  // On touch screens use a single smaller tile per source. This avoids
+  // allocating a chain of canvas contexts for every distant shop and wall.
+  if(compactTextures){
+    if(scale>=.45 || tile.width<24 || tile.height<24)return tile;
+    let thumbnail=smaller.get(tile);
+    if(!thumbnail){
+      thumbnail=makeArt(Math.ceil(tile.width/4),Math.ceil(tile.height/4));
+      const g=thumbnail.getContext('2d');
+      if(g)g.drawImage(tile,0,0,thumbnail.width,thumbnail.height);
+      else thumbnail=tile;
+      smaller.set(tile,thumbnail);
+    }
+    return thumbnail;
+  }
   while(scale<.65&&tile.width>=24&&tile.height>=24){
     let half=smaller.get(tile);
     if(!half){
       half=makeArt(Math.max(1,Math.round(tile.width/2)),Math.max(1,Math.round(tile.height/2)));
-      const g=half.getContext('2d');g.imageSmoothingQuality='high';g.drawImage(tile,0,0,half.width,half.height);
+      const g=half.getContext('2d');if(!g)return tile;
+      g.imageSmoothingQuality='high';g.drawImage(tile,0,0,half.width,half.height);
       smaller.set(tile,half);
     }
     tile=half;scale*=2;
@@ -349,6 +369,7 @@ export function paintFacadeArt(ctx,corners,art,w,h,f,near,alpha){
   const ss=poly.map(p=>p[0]),tt=poly.map(p=>p[1]);
   const s0=Math.min(...ss),s1=Math.max(...ss),t0=Math.min(...tt),t1=Math.max(...tt);
   let tile=tileFor(art);
+  if(!tile)return;
   const mid=screen((s0+s1)/2,(t0+t1)/2),zc=Math.max(near,mid[2]);
   const ux=(f*dx-(mid[0]-w/2)*dz)/(zc*tile.width*art.across),uy=(f*dy-(mid[1]-h/2)*dz)/(zc*tile.width*art.across);
   const wx=(f*vx-(mid[0]-w/2)*vz)/(zc*tile.height*art.down),wy=(f*vy-(mid[1]-h/2)*vz)/(zc*tile.height*art.down);
@@ -356,6 +377,7 @@ export function paintFacadeArt(ctx,corners,art,w,h,f,near,alpha){
   tile=filtered(tile,Math.max(major*.28,minor)*ctx.canvas.width/w);
   const width=tile.width*art.across,height=tile.height*art.down,offset=(art.phase||0)*tile.height;
   const pattern=cachedPattern(ctx,tile);
+  if(!pattern)return;
   ctx.save();ctx.globalAlpha=alpha;ctx.beginPath();
   for(let i=0;i<projected.length;i++){const p=projected[i];if(i)ctx.lineTo(p[0],p[1]);else ctx.moveTo(p[0],p[1]);}
   ctx.closePath();ctx.clip();ctx.fillStyle=pattern;

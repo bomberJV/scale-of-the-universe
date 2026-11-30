@@ -35,7 +35,7 @@ const between = (size, small, large) => ease((size - small) / (small * 1.4)) * (
 const T = [[-.0548755604, -.8734370902, -.4838350155], [.4941094279, -.4448296300, .7469822445], [-.8676661490, -.1980763734, .4559837762]];
 const fromSky = (ra, dec, r) => { const v = [Math.cos(dec * RAD) * Math.cos(ra * RAD), Math.cos(dec * RAD) * Math.sin(ra * RAD), Math.sin(dec * RAD)]; return T.map(row => dot(row, v) * r); };
 
-export const LY = 9.4607e15, EDGE = 46.5e9;
+export const AU = 1.495978707e11, LY = AU * Z.auPerLightYear, EDGE = 46.5e9;
 const [S0, S1, S2] = Z.view, CENTRE = Z.centre;
 const galaxies = Z.galaxies, andromeda = galaxies.find(g => g.name === 'Andromeda'), triangulum = galaxies.find(g => g.name === 'Triangulum');
 const NAMED = new Set(['M32', 'M110', 'M87']);
@@ -117,7 +117,7 @@ function swing(w, h) {
 function rotated(v, axis, angle) { const c = Math.cos(angle), s = Math.sin(angle), k = cross(axis, v), along = dot(axis, v) * (1 - c); return v.map((x, i) => x * c + k[i] * s + axis[i] * along); }
 
 /** The frame's width [light-years] at which this module takes over from the pull back. */
-export const start = (w, h) => Z.span(w, h, 1) / 63241.077;
+export const start = (w, h) => Z.span(w, h, 1) / Z.auPerLightYear;
 /** The widest frame: the observable universe with room round it. */
 export const widest = (w, h) => 2 * EDGE / .82 * Math.max(1, w / h);
 
@@ -276,7 +276,7 @@ export function draw(ctx, w, h, W, R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], onSour
   // The Milky Way moves toward its place in the Local Group's frame only as fast as the frame
   // widens, so it stays in view all the way out.
   const move = ease(clamp(.3 * w / (Math.hypot(...sw.box) * px))) * ease(Math.log(W / W1) / Math.log(1.6));
-  const mx = home.x + (w / 2 - sw.box[0] * px - home.x) * move, my = home.y + (h / 2 - sw.box[1] * px - home.y) * move;
+  const mx = w / 2 - sw.box[0] * px * move, my = h / 2 - sw.box[1] * px * move;
   const at = v => [mx + (dot(v, right) - dot(CENTRE, right)) * px, my + (dot(v, down) - dot(CENTRE, down)) * px];
   const disc = 50000 * px, notes = ease(Math.log(W / W1) / Math.log(4)), boxes = [[0, h - 40, w, h], [0, 0, w, 24], [0, 0, 190, 78]], labels = [];
   Z.beyond(ease(Math.log(W / W1) / Math.log(1.8)));

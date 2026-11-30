@@ -777,7 +777,7 @@ const cosmicZoom = (() => {
   // many draws in a row were slow.
   const plain={shown:0,cost:0,slow:0};
   if(typeof pageTheme!=='undefined')pageTheme.onChange(()=>{makeSprites();discDots.retheme();for(const k in pictures)delete pictures[k]});
-  function draw(ctx,w,h,fold,q,sheet,spin=0,push=1,rims=0,pose=null,turn=null,zoom=1,onSource=null){
+  function draw(ctx,w,h,fold,q,sheet,spin=0,push=1,rims=0,pose=null,turn=null,zoom=1,onSource=null,galaxyFocus=null){
     const reach=.4*Math.min(w,h),largest=Math.max(w,h),globe=Math.min(w*.3,h*.36),narrow=w<700;
     const now=performance.now(),step=quiet?0:clamp((now-lastTime)/260,.02,.34);lastTime=now;frame++;quiet=false;
     const centre=[w/2,h/2],home=studioScenes.sunPoint(w,h,.4,true);
@@ -812,15 +812,20 @@ const cosmicZoom = (() => {
     // For the lit Moon (moon.js): a galactic direction as [right, down, toward the eye].
     const into=cross(right,down),screen=g=>[dot(g,right),dot(g,down),-dot(g,into)];
 
-    // The Earth holds the centre until the Sun approaches the frame, then the Sun takes
-    // it. Near the end the Sun moves to its place in the galaxy.
-    const settle=ease((Math.log10(60)-Math.log10(magnification))/Math.log10(60));
-    const sunCentre=[centre[0]+(home.x-centre[0])*settle,centre[1]+(home.y-centre[1])*settle];
-    if(spin||push!==1||pose){
+    const sunCentre=centre.slice();
+    if(galaxyFocus!==null){
+      // The explorer keeps a point on the Sun-to-core line at screen centre.
+      // Project it after the visitor's turn so the stars rotate about that same point.
+      sunCentre[0]-=dot(centreAt,right)*zl*galaxyFocus;
+      sunCentre[1]-=dot(centreAt,down)*zl*galaxyFocus;
+    }else if(spin||push!==1||pose){
       // The galaxy's centre keeps the place the finished pull back gave it, unless posed.
       const last=reach/finalField*ly;let gx=home.x+dot(centreAt,second[0])*last,gy=home.y+dot(centreAt,second[1])*last;
       if(pose){gx+=(pose.x-gx)*pose.fit;gy+=(pose.y-gy)*pose.fit}
       sunCentre[0]=gx-dot(centreAt,right)*zl;sunCentre[1]=gy-dot(centreAt,down)*zl;
+    }else{
+      const settle=ease((Math.log10(60)-Math.log10(magnification))/Math.log10(60));
+      sunCentre[0]+=(home.x-centre[0])*settle;sunCentre[1]+=(home.y-centre[1])*settle;
     }
     const earthFlat=flat(earth.at),near=reach/1.6,arrive=ease(Math.log(near*60/z)/Math.log(60)),offset=Math.min(z,near*arrive);
     const earthAt=[sunCentre[0]+earthFlat[0]*offset,sunCentre[1]+earthFlat[1]*offset];
@@ -1213,5 +1218,5 @@ const cosmicZoom = (() => {
   // The disc's axis in the pull back's last frame, as screen right, screen down and depth.
   const discAxis=[second[0][2],second[1][2],second[2][2]];
   return {draw,galaxy,axis:discAxis,length,dots:discDots,onFrame(fn){wake=fn},
-    span,finished,view:second,centre:centreAt,galaxies:otherGalaxies,picture,prewarm:key=>prewarm(key),beyond(k){beyond=clamp(k)}};
+    span,finished,auPerLightYear,view:second,centre:centreAt,galaxies:otherGalaxies,picture,prewarm:key=>prewarm(key),beyond(k){beyond=clamp(k)}};
 })();

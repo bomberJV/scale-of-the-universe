@@ -116,6 +116,7 @@ async function run() {
     });
     await stop('Milky Way');
     await page.waitForFunction(() => window.drewReadyGalaxy === true);
+    await require('./galaxy-camera.cjs')(page);
     await stop('Cars');
     assert.equal(await page.evaluate(() => typeof window.output), 'undefined');
     if (mobile) await control.tap(); else await control.click();

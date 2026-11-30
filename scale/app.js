@@ -18,7 +18,7 @@ redInk.links(t => { const n = waveNote(t) || noteFor(t, cosmicZoom.galaxies || [
 redSizes.layout({ chrome: 0, press: true }); redInk.fit(40, 40);                 // names keep off the frame's top line and the ruler at its foot (the readout is taken in draw)
 import * as far from "./far.js";
 
-const Z = cosmicZoom, AU = 1.495978707e11, LY = far.LY, EARTH = 6.378137e6, PLANCK = 1.616255e-35;
+const Z = cosmicZoom, AU = far.AU, LY = far.LY, EARTH = 6.378137e6, PLANCK = 1.616255e-35;
 // The pull back draws the Earth through this; here the Earth is always this page's globe.
 globalThis.worldAtlas = { fold(ctx, w, h, { x, y, r }) { globe(ctx, w, h, x, y, r, 1, V); } };
 
@@ -256,7 +256,10 @@ function draw() {
     if (W < 24) { ctx.save(); field.bee = air(ctx, w, h, W, clock, V, sound.active ? field.particles : null); ctx.restore(); }
   } else if (lw <= range.galaxy) {
     studioScenes.field(ctx, w, h, "#10121c"); Z.beyond(0);
-    Z.draw(ctx, w, h, 0, qFor(lw), null, 0, 1, 0, null, turnedView ? V : null, 1, source);
+    // Move the focus along the disc as it comes into view. Both scenes rotate
+    // about the core by the time the intergalactic view takes over.
+    const galaxyWidth = 10 ** range.galaxy, focus = 1 - below(W, galaxyWidth / 5, galaxyWidth * .9);
+    Z.draw(ctx, w, h, 0, qFor(lw), null, 0, 1, 0, null, turnedView ? V : null, 1, source, focus);
     giants(ctx, w, h, W);
   } else far.draw(ctx, w, h, W / LY, V, source);
   if (field.stars.length > 16) {

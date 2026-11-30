@@ -1045,7 +1045,7 @@ const redSizes = (() => {
   // Chromosome 2 in two cell-cycle states. Isolate its interphase territory first,
   // then show a division-stage chromosome at the same site. The selected fold of
   // its long arm ends in the molecular model's coordinates (nanometres).
-  const divisionView = S => narrowing(S,14.2e-6,8.2e-6);
+  const divisionView = S => narrowing(S,21e-6,7.2e-6);
   const chromosome = (() => {
     const axes = mul(T3(mul(DEEP,CHAIN_ROT)),mul(rotZ(-.24),rotX(-.39)));
     const axis = (side,u) => {
@@ -1168,25 +1168,53 @@ const redSizes = (() => {
     });
   })();
 
+  // The painted territory and the condensed chromosome are the same material.
+  // Each sample of the two sisters has a place inside the territory; through
+  // the division view it travels to its place on its arm, so the paint condenses
+  // into the X instead of one picture replacing the other.
+  const condensing = (() => {
+    const random=seeded(4471), out=[];
+    for (const {side,sections} of chromosome.arms) sections.forEach((sec,i) => {
+      // Arms keep their order in the territory: points near each other on an arm start near each other.
+      const toward = add(TERRITORY_CENTRE,times(sub(sec.p,TERRITORY_CENTRE),.34));
+      let lobe=territory[0];
+      for (const t of territory) if (Math.hypot(...sub(t.c,toward))<Math.hypot(...sub(lobe.c,toward))) lobe=t;
+      const d=[random()*2-1,random()*2-1,random()*2-1], k=lobe.r*.62*Math.cbrt(random())/Math.max(.2,Math.hypot(...d));
+      const start=add(add(times(lobe.c,.55),times(toward,.45)),times(d,k));
+      const grain=[0,1,2].map(()=>({o:[random()-.5,random()-.5,random()-.5].map(v=>v*1.3),r:.32+.3*random(),a:.3+.3*random()}));
+      out.push({side,i,start,end:sec.p,r0:lobe.r*.52,r1:sec.radius*1.32,grain});
+    });
+    return out;
+  })();
+  // How far the paint has condensed, and how much of it is the solid chromosome.
+  const condensed = S => ease(divisionView(S)/.85);
+  const solidChromosome = S => ease((divisionView(S)-.6)/.4);
+
   function chromosomeTerritory(B, view) {
-    const S = view.S, strength = narrowing(S,70e-6,29e-6)*(1-divisionView(S))*(1-view.poreFocus);
+    const S = view.S, stage = divisionView(S);
+    const strength = narrowing(S,70e-6,29e-6)*(1-solidChromosome(S))*(1-view.poreFocus);
     if (strength < .006) return;
-    const fade = B.as(B.alpha*strength);
+    const fade = B.as(B.alpha*strength), t = condensed(S);
     const labelStrength = narrowing(S,50e-6,24e-6)*(1-narrowing(S,13.5e-6,11e-6));
-    for (const {c,r,grain} of territory) {
-      stain(fade,c,r*1.37,'#b86945',.70);
-      stain(fade,c,r,'#ecaa70',.69);
-      for (const g of grain) stain(fade,g.p,g.r*1.32,'#ffcf91',g.a);
-      fade.name(c,'Chromosome',{focus:labelStrength,hitRadius:r*B.px,pickOnly:true});
+    for (const g of condensing) {
+      const p = add(times(g.start,1-t),times(g.end,t)), r = g.r0+(g.r1-g.r0)*t;
+      // Paint covers both sisters; the second sister takes its own colour as it forms.
+      const tint = g.side<0 ? t : 0;
+      stain(fade,p,r*1.25,'#b86945',.55*(1-tint));
+      stain(fade,p,r,'#ecaa70',.62*(1-tint));
+      if (tint>.01) stain(fade,p,r*1.1,'#987b97',.75*tint);
+      const grain = 1-.7*t;
+      for (const q of g.grain) stain(fade,add(p,times(q.o,r)),r*q.r,g.side<0&&t>.5?'#c9a9c4':'#ffcf91',q.a*grain);
+      if (g.i%6===0) fade.name(p,'Chromosome',{focus:labelStrength,hitRadius:r*B.px,pickOnly:true});
     }
     fade.name(add(TERRITORY_CENTRE,[-180,130,0]),view.w<600 ? 'Interphase territory' : 'Chromosome 2 · interphase territory', {
-      focus: labelStrength, size: 1.8e-6, leader: true, priority: true
+      focus: labelStrength*(1-stage), size: 1.8e-6, leader: true, priority: true
     });
   }
   function condensedChromosome(B,view) {
     const S = view.S, stage = divisionView(S)*(1-view.poreFocus);
     if (stage<.008 || S<55e-9) return;
-    const body = stage*(1-narrowing(S,2e-6,335e-9))**1.6;
+    const body = solidChromosome(S)*(1-view.poreFocus)*(1-narrowing(S,2e-6,335e-9))**1.6;
     if (body>.009) {
       const C = B.as(body), names = between(S,12.3e-6,9.4e-6,3.1e-6,1.65e-6);
       for (const {side,sections,fibres} of chromosome.arms) {

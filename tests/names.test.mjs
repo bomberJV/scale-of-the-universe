@@ -179,9 +179,9 @@ test('the two sister chromatids stay inside the projected nucleus through zoom a
   sizes.layout({chrome:0});
   for (const [w,h] of [[920,610],[350,520]]) {
     for (const turn of [null,[0,0,1,0,1,0,-1,0,0],[1,0,0,0,0,-1,0,1,0]]) {
-      function sample(span) {
-        let ellipse, origin, tilt, axes, caps = [];
-        const outline = [];
+      function sample(span, paintOnly=false) {
+        let ellipse, origin, tilt, axes, caps = [], chromatin = false;
+        const outline = [], paint = [];
         // Collect the actual nuclear ellipse and the two round ends of each rendered
         // arm segment. Both are in canvas pixels after the visitor's camera turn.
         const ctx = new Proxy({}, {get:(obj,k)=>{
@@ -190,6 +190,8 @@ test('the two sister chromatids stay inside the projected nucleus through zoom a
           if (k==='scale') return (x,y)=>{axes=[x,y];};
           if (k==='beginPath') return ()=>{caps=[];};
           if (k==='arc') return (x,y,r)=>{caps.push([x,y,r]);};
+          // The condensing paint is drawn as soft sprites; keep their centres.
+          if (k==='drawImage') return (img,x,y,dw)=>{if(chromatin && dw>2) paint.push([x+dw/2,y+dw/2,dw/2]);};
           if (k==='createRadialGradient') return ()=>({addColorStop:(at,ink)=>{
             if (at===.55 && ink==='#514c77') ellipse={origin,tilt,axes};
           }});
@@ -200,8 +202,18 @@ test('the two sister chromatids stay inside the projected nucleus through zoom a
         }});
         const width=span*w/sizes.short(w,h);
         ink.begin(); sizes.zoom(ctx,w,h,width,0,turn,{explorer:true,only:['cell'],measured:[]});
+        chromatin = true;
         ink.begin(); sizes.zoom(ctx,w,h,width,0,turn,{explorer:true,only:['nucleosome'],measured:[]});
         assert.ok(ellipse,'missing nuclear envelope at '+span);
+        if (paintOnly) {
+          assert.ok(paint.length>=60,'missing chromosome paint at '+span);
+          const [cx,cy]=ellipse.origin, [rx,ry]=ellipse.axes, c=Math.cos(ellipse.tilt), s=Math.sin(ellipse.tilt);
+          for (const [x,y,r] of paint) {
+            const d=Math.hypot((c*(x-cx)+s*(y-cy))/rx,(-s*(x-cx)+c*(y-cy))/ry);
+            assert.ok(d<1,'chromosome paint left the nucleus at '+span);
+          }
+          return;
+        }
         assert.ok(outline.length>=120,'missing sister chromatids at '+span);
         const [cx,cy]=ellipse.origin, [rx,ry]=ellipse.axes;
         const c=Math.cos(ellipse.tilt), s=Math.sin(ellipse.tilt);
@@ -215,8 +227,11 @@ test('the two sister chromatids stay inside the projected nucleus through zoom a
         }
         return normalized(outline[0][0],outline[0][1]);
       }
-      const spans=[13e-6,12e-6,11e-6,10e-6,8.2e-6,7.2e-6,6.4e-6];
-      const inward=spans.map(sample), outward=spans.toReversed().map(sample).reverse();
+      // From the painted territory the paint condenses into the two sisters,
+      // which become solid from about 11 µm.
+      for (const span of [24e-6,20e-6,16e-6,13e-6,12e-6,11e-6]) sample(span,true);
+      const spans=[11e-6,10e-6,8.2e-6,7.2e-6,6.4e-6];
+      const inward=spans.map(s=>sample(s)), outward=spans.toReversed().map(s=>sample(s)).reverse();
       assert.deepEqual(inward,outward);
       for(const [x,y] of inward) assert.ok(Math.hypot(x-inward[0][0],y-inward[0][1])<.01,
         'the chromosome moved relative to the nuclear outline during zoom');

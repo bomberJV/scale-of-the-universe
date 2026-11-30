@@ -65,3 +65,14 @@ test('a wheel train carries velocity, and a reversal starts from the displayed f
   zoom.clear();
   assert.equal(zoom.target, null);
 });
+
+test('a busy first paint cannot consume the opening of a notch or a batched wheel train', () => {
+  const zoom = new WheelZoom();
+  zoom.retarget(0, .192, 0, false);
+  zoom.retarget(0, .384, 30, true);
+  zoom.retarget(0, .576, 260, true);
+  const first = zoom.sample(340);
+  assert.ok(first > 0 && first < .576 * .18);
+  for (let time = 356; time < 1350; time += 16) zoom.sample(time);
+  close(zoom.position, .576);
+});

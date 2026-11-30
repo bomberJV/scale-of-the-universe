@@ -13,6 +13,7 @@ export class WheelZoom {
   position = 0;
   velocity = 0;
   updated = 0;
+  firstFrame = false;
   lastInput = -Infinity;
   lastPixelStep = 0;
   precise = false;
@@ -36,13 +37,26 @@ export class WheelZoom {
   }
 
   retarget(displayed, destination, now, continuing) {
-    if (continuing && this.target !== null) this.sample(now);
-    else { this.position = displayed; this.velocity = 0; }
-    this.updated = now;
+    if (continuing && this.target !== null) {
+      if (!this.firstFrame) this.advance(now);
+    } else {
+      this.position = displayed; this.velocity = 0;
+      this.updated = now; this.firstFrame = true;
+    }
     this.target = destination;
   }
 
   sample(now) {
+    // Several notches can arrive while the browser is still painting the first street
+    // view. Start visibly at the displayed width even after a long initial paint.
+    if (this.firstFrame && now > this.updated) {
+      this.updated = Math.max(this.updated, now - 50);
+      this.firstFrame = false;
+    }
+    return this.advance(now);
+  }
+
+  advance(now) {
     if (this.target === null) return this.position;
     // The exact critically damped response gives the same motion at any refresh rate.
     // Anchor it to delivery of the notch so time spent drawing the prior frame is excluded.
@@ -60,5 +74,5 @@ export class WheelZoom {
     return this.position;
   }
 
-  clear() { this.target = null; this.velocity = 0; }
+  clear() { this.target = null; this.velocity = 0; this.firstFrame = false; }
 }

@@ -133,15 +133,35 @@ const cosmicZoom = (() => {
   }
   // Blue-white through orange, by B−V colour.
   const inks=['#a9c1ff','#c6d6ff','#eef1ff','#fff7ea','#ffe9c9','#ffd5a1','#ffbd7d','#ffa25f'];
-  // The glow drawn for each ink, made again in the page's colours when its theme changes.
-  const sprites=[];
+  // The glow drawn for each ink, made again in the page's colours when its theme changes. A
+  // star as a picture shows it: a small white-hot core, a glow of its own colour round that,
+  // and a faint wide halo, so a bright star reads as a point of light and not a ball. (They were
+  // soft balls of colour until Brandon, 2026-11-29: the new Milky Way "makes the background
+  // galaxies and the individual stars look like shit".) `points` are the small stars' dots: a
+  // round soft spot of the star's colour, where a square was drawn before.
+  // The brightest also get the four thin rays a telescope's picture gives a bright star.
+  const sprites=[],points=[],rays=[];
   function makeSprites(){
-    sprites.length=0;
+    sprites.length=0;points.length=0;rays.length=0;
     for(const ink of inks.slice(0,8)){
-      const c=document.createElement('canvas');c.width=c.height=64;
-      const g=c.getContext('2d'),glow=g.createRadialGradient(32,32,0,32,32,32);
-      glow.addColorStop(0,'#ffffff');glow.addColorStop(.16,'#ffffff');glow.addColorStop(.3,ink+'c8');glow.addColorStop(.55,ink+'38');glow.addColorStop(1,ink+'00');
-      g.fillStyle=glow;g.fillRect(0,0,64,64);sprites.push(c);
+      const c=document.createElement('canvas');c.width=c.height=96;
+      const g=c.getContext('2d'),glow=g.createRadialGradient(48,48,0,48,48,48);
+      glow.addColorStop(0,'#ffffff');glow.addColorStop(.1,'#ffffff');glow.addColorStop(.17,ink+'f4');glow.addColorStop(.26,ink+'b8');
+      glow.addColorStop(.38,ink+'6a');glow.addColorStop(.54,ink+'2c');glow.addColorStop(.74,ink+'0c');glow.addColorStop(1,ink+'00');
+      g.fillStyle=glow;g.fillRect(0,0,96,96);sprites.push(c);
+      const d=document.createElement('canvas');d.width=d.height=24;
+      const h=d.getContext('2d'),spot=h.createRadialGradient(12,12,0,12,12,12);
+      spot.addColorStop(0,ink+'ff');spot.addColorStop(.3,ink+'ff');spot.addColorStop(.55,ink+'70');spot.addColorStop(1,ink+'00');
+      h.fillStyle=spot;h.fillRect(0,0,24,24);points.push(d);
+      const e=document.createElement('canvas');e.width=e.height=128;
+      const r=e.getContext('2d');
+      for(const across of [false,true]){
+        const line=across?r.createLinearGradient(0,64,128,64):r.createLinearGradient(64,0,64,128);
+        line.addColorStop(0,ink+'00');line.addColorStop(.3,ink+'30');line.addColorStop(.45,ink+'a0');line.addColorStop(.5,'#ffffff');
+        line.addColorStop(.55,ink+'a0');line.addColorStop(.7,ink+'30');line.addColorStop(1,ink+'00');
+        r.fillStyle=line;if(across)r.fillRect(0,63,128,2);else r.fillRect(63,0,2,128);
+      }
+      rays.push(e);
     }
     const c=document.createElement('canvas');c.width=c.height=64;
     const g=c.getContext('2d'),glow=g.createRadialGradient(32,32,0,32,32,32);
@@ -395,21 +415,34 @@ const cosmicZoom = (() => {
       const hex=pageTheme.tint('#'+rgb.map(v=>v.toString(16).padStart(2,'0')).join(''));
       return [1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255);
     };
-    function colourData(kinds){
-      const col=new Float32Array(kinds.length*4),inks=tint.map(themed),blue=themed([198,214,255]),pink=themed([255,179,198]);
-      for(let i=0;i<kinds.length;i++){const k=kinds[i],knot=k===1,rgb=knot?(i%3===0?pink:blue):inks[k],at=i*4;col[at]=rgb[0];col[at+1]=rgb[1];col[at+2]=rgb[2];col[at+3]=strength[k]}
+    // Each star has a colour of its own, a real star's: its spectral class, O to M, drawn at random
+    // from what its part of the galaxy holds (classes: Mitchell Charity's blackbody star colours).
+    // Along an arm the brighter stars are mostly young, hot and blue-white, the fainter a mix of
+    // white, yellow, orange and red; between the arms and in the bar the stars are older and
+    // warmer. Mixed together, weighted by their light, they come out at about the tint each part
+    // had when it was one colour, so from far out the galaxy looks as it did.
+    const classes=[[155,176,255],[170,191,255],[202,215,255],[248,247,255],[255,244,234],[255,210,161],[255,204,111]];
+    function classOf(kind,s){
+      const hot=kind===0?.3+.65*clamp((s-.33)/.5):kind===2?.1:.03,q=Math.random();
+      if(Math.random()<hot)return q<.08?0:q<.55?1:2;
+      const w=kind===0?[.32,.3,.28]:kind===2?[.22,.36,.32]:[.1,.3,.45];
+      return q<w[0]?3:q<w[0]+w[1]?4:q<w[0]+w[1]+w[2]?5:6;
+    }
+    function colourData(kinds,tones){
+      const col=new Float32Array(kinds.length*4),inks=classes.map(themed),blue=themed([198,214,255]),pink=themed([255,179,198]);
+      for(let i=0;i<kinds.length;i++){const k=kinds[i],knot=k===1,rgb=knot?(i%3===0?pink:blue):inks[tones[i]],at=i*4;col[at]=rgb[0];col[at+1]=rgb[1];col[at+2]=rgb[2];col[at+3]=strength[k]}
       return col;
     }
     function cores(){gl.uniform3fv(where.core,themed([255,255,255]));gl.uniform3fv(where.pinkCore,themed([255,244,246]))}
     function retheme(){
       if(!gl||failed||gl.isContextLost())return;
-      for(const set of sets){gl.bindBuffer(gl.ARRAY_BUFFER,set.c);gl.bufferData(gl.ARRAY_BUFFER,colourData(set.kinds),gl.STATIC_DRAW)}
+      for(const set of sets){gl.bindBuffer(gl.ARRAY_BUFFER,set.c);gl.bufferData(gl.ARRAY_BUFFER,colourData(set.kinds,set.tones),gl.STATIC_DRAW)}
       cores();
     }
-    const tint=[[213,223,255],[255,255,255],[234,223,206],[255,220,174]],strength=[1,.95,.55,.8];
+    const strength=[1,.95,.55,.8];
     const vertex=`attribute vec3 p;attribute vec4 c;attribute float s;attribute float k;attribute float n;attribute float r;
       uniform vec3 R;uniform vec3 D;uniform vec2 sun;uniform vec4 m;uniform vec2 shift;uniform vec2 view;uniform float grain;uniform float gap;uniform float larger;uniform float time;uniform float twinkle;
-      varying vec4 vc;varying float vk;varying float vf;
+      varying vec4 vc;varying float vk;varying float vf;varying vec3 vg;
       float hash(vec2 q){vec3 h=fract(vec3(q.xyx)*0.1031);h+=dot(h,h.yzx+33.33);return fract((h.x+h.y)*h.z);}
       void main(){
         vec2 css=sun+vec2(dot(p,R),dot(p,D));
@@ -420,10 +453,15 @@ const cosmicZoom = (() => {
         // A square dot is drawn whole pixels wide, dimmed by the share of them its true size
         // covers, so a dot carries as much light as the 2D canvas gives it.
         float whole=k>0.5?max(size,1.0):max(ceil(size),1.0);
+        // A star more than a pixel across is drawn round, the way a star's light falls off in a
+        // picture: a soft bell with as much light as the square it replaces, the brightest with a
+        // core that burns white. (They were square specks.)
+        vg=vec3(0.0);
+        if(k<0.5&&size>1.0){float sig=0.42*size;whole=ceil(sig*6.0);vg=vec3(sig,0.902*max(1.0,size/2.0),whole);}
         gl_PointSize=whole;
         // A dot round the Sun comes in as the gap left for the cataloged stars closes.
         float shown=clamp((n-gap)/0.12,0.0,1.0);
-        vc=vec4(c.rgb,c.a*shown*(k>0.5?1.0:min(1.0,size*size/(whole*whole))));vk=k;
+        vc=vec4(c.rgb,c.a*shown*(k>0.5||vg.x>0.0?1.0:min(1.0,size*size/(whole*whole))));vk=k;
         // Twinkling, where it is on (see twinkle above): nearly a third of the brighter stars
         // flicker, each unevenly (three waves of unrelated speeds), and the bright knots a little.
         // r is the star's own random number. Brandon, 2026-11-29: "maybe even heavier on the
@@ -439,13 +477,16 @@ const cosmicZoom = (() => {
         vf=flash;
         if(flash>0.002){gl_PointSize=max(whole,(7.0+9.0*h2)*scale*(0.35+0.65*flash));vc.a=max(vc.a,flash);}
       }`;
-    const fragment=`precision mediump float;varying vec4 vc;varying float vk;varying float vf;uniform vec3 core;uniform vec3 pinkCore;
+    const fragment=`precision mediump float;varying vec4 vc;varying float vk;varying float vf;varying vec3 vg;uniform vec3 core;uniform vec3 pinkCore;
       void main(){
         float a=vc.a;vec3 rgb=vc.rgb;
         if(vf>0.002){
           // A flare: a white core in a soft glow of the star's own colour.
           float r=length(gl_PointCoord-0.5)*2.0;if(r>1.0)discard;
           float w=1.0-smoothstep(0.0,0.4,r);rgb=mix(rgb,core,w);a*=max(w,exp(-r*r*3.0)*(1.0-r*r));
+        }else if(vg.x>0.0){
+          float rp=length(gl_PointCoord-0.5)*vg.z,I=vg.y*exp(-rp*rp/(2.0*vg.x*vg.x));
+          rgb=mix(rgb,core,clamp(I-1.0,0.0,1.0)*0.7);a*=min(I,1.0);
         }else if(vk>0.5){
           float r=length(gl_PointCoord-0.5)*2.0;if(r>1.0)discard;
           // The sprite's gradient: white core, then the ink, then nothing at the rim.
@@ -469,8 +510,9 @@ const cosmicZoom = (() => {
         const k=stars.kind[i],knot=k===1,pink=knot&&i%3===0;kind[i]=knot?(pink?2:1):0;
       }
       const buffer=data=>{const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW);return b};
-      const kinds=stars.kind.slice(0,n),own=new Float32Array(n);for(let i=0;i<n;i++)own[i]=Math.random();
-      return {count:n,kinds,p:buffer(pos),c:buffer(colourData(kinds)),s:buffer(stars.size.subarray(0,n)),k:buffer(kind),n:buffer(stars.near),r:buffer(own)};
+      const kinds=stars.kind.slice(0,n),own=new Float32Array(n),tones=new Uint8Array(n);
+      for(let i=0;i<n;i++){own[i]=Math.random();tones[i]=classOf(kinds[i],stars.size[i])}
+      return {count:n,kinds,tones,p:buffer(pos),c:buffer(colourData(kinds,tones)),s:buffer(stars.size.subarray(0,n)),k:buffer(kind),n:buffer(stars.near),r:buffer(own)};
     }
     const point=set=>{for(const [name,width] of [['p',3],['c',4],['s',1],['k',1],['n',1],['r',1]]){gl.bindBuffer(gl.ARRAY_BUFFER,set[name]);gl.vertexAttribPointer(spots[name],width,gl.FLOAT,false,0,0)}};
     const unload=set=>{for(const name of ['p','c','s','k','n','r'])gl.deleteBuffer(set[name])};
@@ -805,8 +847,11 @@ const cosmicZoom = (() => {
         const alpha=starlight*Math.min(1,(faintest-magnitude)/1.5)*Math.min(1,(edge-starDistance[i])/soft);
         // A small star is a square at least three quarters of a pixel wide; once settled it may
         // be as small as the model's, at their strength.
-        if(size<1.75){const dot=Math.max(.75-(.75-1/3)*settled,size);ctx.globalAlpha=alpha*Math.min(.95,.42+.45*size+.4*settled);ctx.fillStyle=inks[starInk[i]];ctx.fillRect(x-dot/2,y-dot/2,dot,dot)}
-        else{ctx.globalAlpha=alpha;ctx.drawImage(sprites[starInk[i]],x-size*2.3,y-size*2.3,size*4.6,size*4.6)}
+        if(size<1.75){const dot=Math.max(.75-(.75-1/3)*settled,size)*1.6;ctx.globalAlpha=alpha*Math.min(.95,.42+.45*size+.4*settled);ctx.drawImage(points[starInk[i]],x-dot,y-dot,2*dot,2*dot)}
+        else{
+          ctx.globalAlpha=alpha;ctx.drawImage(sprites[starInk[i]],x-size*2.6,y-size*2.6,size*5.2,size*5.2);
+          if(size>3.4){const ray=size*4.5;ctx.globalAlpha=alpha*Math.min(1,(size-3.4)/2.5)*.85;ctx.drawImage(rays[starInk[i]],x-ray,y-ray,2*ray,2*ray)}
+        }
       }
       // Name the nearest stars first, then the ones that are brightest in our sky.
       const named=[];

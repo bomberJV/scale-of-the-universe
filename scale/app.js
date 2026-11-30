@@ -12,7 +12,7 @@ import { SurfaceCamera, globeFrame, REGIONAL_WIDTH } from "./surface-camera.js";
 import { sound } from "./sound.js";
 import { NOTES, STOP_NOTES, noteFor } from "./notes.js";
 import { air } from "./small.js";
-import { THEORY_STOPS } from "./theory.js";
+import { THEORY_STOPS, theoryCompanion, theoryFigure } from "./theory.js";
 import { waves, waveNote, waveRoom, waveAt } from "./waves.js";
 import { giants } from "./giants.js";
 // The shared zoom's words keep clear of this frame's edges; it has no header or rail over it.
@@ -264,12 +264,33 @@ function rule(W) {
 
 const widthText = $("#width"), powerText = document.createElement("sup"), here = $("#here"), hereNote = $("#here-note");
 $("#power").append("10", powerText, " metres");
+const companion = $("#theory-companion");
+let companionKey = null;
+function updateTheoryCompanion(width) {
+  const short = redSizes.short(w, h);
+  const key = theoryCompanion(width * short / w, short);
+  if (key === companionKey) {
+    companion.firstElementChild?.updateWidth(width);
+    return;
+  }
+  companionKey = key;
+  companion.replaceChildren();
+  companion.hidden = !key;
+  if (key) {
+    const more = document.createElement("button");
+    more.type = "button"; more.className = "more"; more.textContent = "About this diagram";
+    more.addEventListener("click", () => openNote(noteFor(key)));
+    companion.append(theoryFigure(key, width), more);
+  }
+}
 let lastWidth, lastRange, activeStop, railStop;
 function readout() {
   const resized = lastRange !== range;
   if (!resized && lw === lastWidth) return;
   lastWidth = lw; lastRange = range;
   const W = 10 ** lw;
+  updateTheoryCompanion(W);
+  noteModelFigure?.updateWidth(W);
   cityTools.hidden = W < 4 || W > 2e5;
   if (!flight && mapView.name && (W <= 1300 || W >= 4e5)) {
     mapPicker.value = "midtown";
@@ -415,17 +436,19 @@ addEventListener("pageshow", () => sound.restore());
 
 // The side panel with a note.
 const panel = $("#note");
-let opener = null, noteShown = 0;
+let opener = null, noteShown = 0, noteModelFigure = null;
 function openNote(note, label = "") {
   if (!note) return;
   const shown = ++noteShown, photo = $("#note-photo");
-  const illustrated = note.key === "chromosome" || note.kind.startsWith("Hypothesis") || note.kind === "Thought experiment";
+  const illustrated = note.key === "chromosome" || note.key === "reference radius" || note.kind.startsWith("Hypothesis") || note.kind === "Thought experiment";
   if (!illustrated && typeof labelPhoto !== "undefined") labelPhoto.fill(photo, note, label, () => shown === noteShown && !panel.hidden);
   else { photo.replaceChildren(); photo.hidden = true; }
   $("#note-kind").textContent = note.kind.toUpperCase();
   $("#note-title").textContent = note.title;
   const body = $("#note-body"); body.replaceChildren(...note.body.map(t => Object.assign(document.createElement("p"), { textContent: t })));
   if (note.key === "chromosome") body.firstElementChild.after(chromosomeFigure());
+  noteModelFigure = theoryFigure(note.key, 10 ** lw);
+  if (noteModelFigure) body.firstElementChild.after(noteModelFigure);
   const facts = $("#note-facts"); facts.replaceChildren(...note.facts.flatMap(([k, v]) => [Object.assign(document.createElement("dt"), { textContent: k }), Object.assign(document.createElement("dd"), { textContent: v })]));
   facts.hidden = !note.facts.length;
   const read = $("#note-read"), list = read.querySelector("ul");
@@ -437,8 +460,9 @@ function openNote(note, label = "") {
   if (note.key === "moon" || note.title === "The Moon") sound.howl();
 }
 function closeNote() {
+  noteModelFigure = null;
   panel.classList.remove("open"); setTimeout(() => { if (!panel.classList.contains("open")) panel.hidden = true; }, 220);
-  (opener && opener.focus ? opener : canvas).focus({ preventScroll: true });
+  (opener?.isConnected ? opener : canvas).focus({ preventScroll: true });
 }
 $("#note-close").addEventListener("click", closeNote);
 addEventListener("keydown", e => { if (e.key === "Escape" && !panel.hidden) closeNote(); });
@@ -511,6 +535,10 @@ $("#level").addEventListener("click", () => setTurned(false));
 function wakeFrame() { dirty = true; }
 Z.onFrame(wakeFrame);
 prepareBoroughMap(wakeFrame);
-if (typeof pageTheme !== "undefined") pageTheme.onChange(() => { dirty = true; });
+if (typeof pageTheme !== "undefined") pageTheme.onChange(() => {
+  companion.firstElementChild?.redraw();
+  noteModelFigure?.redraw();
+  dirty = true;
+});
 new ResizeObserver(resize).observe(canvas);
 requestAnimationFrame(frame);

@@ -175,6 +175,31 @@ test('both ends of the selected chromosome loop meet its molecular chain through
   }
 });
 
+test('the painted interphase territory and the division specimen coexist at different positions during the zoom', () => {
+  sizes.layout({chrome:0,press:true});
+  for(const [w,h] of [[920,610],[350,520]]) {
+    const ctx=any(), short=sizes.short(w,h);
+    function sample(span) {
+      ink.begin(); sizes.zoom(ctx,w,h,span*w/short,0,null,{explorer:true});
+      const state={interphase:[],division:[]};
+      for(let y=8;y<h-8;y+=8) for(let x=8;x<w-8;x+=8) {
+        const hit=sizes.pick(x,y) || '';
+        if(/interphase/i.test(hit)) state.interphase.push([x,y]);
+        if(/at cell division|division-stage chromosome/i.test(hit)) state.division.push([x,y]);
+      }
+      const mid=points=>points.reduce((a,p)=>a+p[0],0)/points.length;
+      return [mid(state.interphase),mid(state.division)];
+    }
+    const spans=[13.5e-6,12.7e-6,12e-6,11.4e-6];
+    const inward=spans.map(sample), outward=spans.toReversed().map(sample).reverse();
+    assert.deepEqual(inward,outward);
+    for(const [territory,reference] of inward) {
+      assert.ok(Number.isFinite(territory) && Number.isFinite(reference),'both specimen labels must open a note');
+      assert.ok(reference-territory>short*.23,'the division model overlapped the source inside the nucleus');
+    }
+  }
+});
+
 test('the bee sound source follows the visible model through zoom and rotation', () => {
   const bee = subject('bee', .06).bee, far = subject('bee', .3).bee;
   const reversed = subject('bee', .06, [-1, 0, 0, 0, 1, 0, 0, 0, -1]).bee;

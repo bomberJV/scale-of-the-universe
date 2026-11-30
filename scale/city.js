@@ -15,7 +15,9 @@ import { BOUNDARIES } from "./boundaries.js";
 import { BOROUGH_ROUTES, drawBoroughMap } from "./boroughs.js";
 import { PERCH, REFUGE, createPigeon, drawRefuge, drawPerch, drawPigeon } from "./pigeon.js";
 import { dogWalk, drawWalker, drawVolume } from "./dog-walker.js";
-import { MATERIALS, wallTones, landmarkMaterial, profileFor, makeBlock, writeBuildings, dressFront, drawCrown } from "./architecture.js";
+import { MATERIALS, wallTones, solidTones, landmarkMaterial, profileFor, makeBlock, writeBuildings, drawCrown, parcelView, roofEquipment } from "./architecture.js";
+import * as facadeArt from "./facades.js";
+import { drawBuildingField } from "./building-field.js";
 import { cityActivity } from "./city-activity.js";
 import { streetVehicles, crosswalk, signalPhase, drawRouteTraffic } from "./street-traffic.js";
 
@@ -151,6 +153,36 @@ function onIsland(u, v) {
   inside.set(key, odd); return odd;
 }
 
+// A parcel is surveyed once. The regional renderer and the detailed painter
+// both read this inventory, including every opening reserved for a landmark.
+function blockAt(i,j) {
+  const key = i*1000+j;
+  if (blockPlans.has(key)) return blockPlans.get(key);
+  const u=i*AVENUE+WALK,v=j*STREET+CURB,bw=AVENUE-2*WALK,bh=STREET-2*CURB;
+  let plan=null;
+  if (!(u+bw > PARK[0]-1 && u < PARK[2]+1 && v+bh > PARK[1]-1 && v < PARK[3]+1) && onIsland(u+bw/2,v+bh/2)) {
+    const skyline=underSkyline(u,v,bw,bh)?underSkyline:noLandmark;
+    const crossesShore=(a,b,width,depth)=>!onIsland(a,b) || !onIsland(a+width,b) ||
+      !onIsland(a+width,b+depth) || !onIsland(a,b+depth);
+    const collision=crossesShore(u,v,bw,bh)?(a,b,width,depth)=>crossesShore(a,b,width,depth)||skyline(a,b,width,depth):skyline;
+    plan=makeBlock(i,j,u+.7,v+.7,bw-1.4,bh-1.4,height,collision);
+  }
+  blockPlans.set(key,plan);
+  return plan;
+}
+
+const regionPlans=new Map();
+function buildingRegion(i0,j0) {
+  const key=i0*1000+j0;
+  if(regionPlans.has(key))return regionPlans.get(key);
+  const blocks=[];
+  for(let i=i0;i<i0+2;i++)for(let j=j0;j<j0+4;j++){
+    const plan=blockAt(i,j);if(plan)blocks.push(plan);
+  }
+  const region={key,blocks};
+  regionPlans.set(key,region);return region;
+}
+
 // Heights: taller towards Times Square and the blocks south of the park.
 function height(u, v, s) {
   const mid = Math.exp(-((u / 900) ** 2 + ((v - 400) / 1500) ** 2));
@@ -203,6 +235,7 @@ const FURNITURE_NAMES = { lamp: 'Street lamp', hydrant: 'Fire hydrant', tree: 'S
 // get every window drawn in perspective; farther ones get this tile laid on the wall in patches
 // (wallWindows), which is cheaper and looks the same.
 const TILES = {};
+if(typeof pageTheme!=='undefined')pageTheme.onChange(()=>{for(const key of Object.keys(TILES))delete TILES[key];});
 const windowLight = Array.from({ length: 12 }, (_, floor) =>
   Array.from({ length: 8 }, (_, bay) => hash(bay, floor, 7)));
 function tile(ctx, cell, style) {
@@ -250,7 +283,6 @@ function wallWindows(ctx, w, h, p, L, top, off, lift, a0, style) {
   const bays = Math.floor(L / 4) * 4 / L, floors = Math.floor(top / 3.6) * 3.6 / top;
   if (bays > 0 && floors > 3.6 / top) patch(0, bays, 3.6 / top, floors, 0);
 }
-const ROOF_PLANT = ['#596363','#606a69','#495453','#404b49','#78827d'];
 // Street furniture's faces: south, east, north, west (darker round the sides), then the top.
 const METAL = ['#2f3d37', '#35443d', '#2a3732', '#26322d', '#3a4a42'];
 const solid = (ink, k = 1) => [0, 1, 2, 3, 4].map(i => mixInk(ink, i === 4 ? '#ffffff' : '#000000', i === 4 ? .12 : [.1, 0, .25, .35][i] * k));
@@ -273,6 +305,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   const scr = p => [cx + p[0] * F / p[2], cy + p[1] * F / p[2]];
   // Orthogonal building axes in this camera. Distant parcels all share them.
   const gridU=V.map(row=>row[0]*UX-row[1]*UY), gridV=V.map(row=>row[0]*VX-row[1]*VY), gridZ=V.map(row=>-row[2]);
+  const visibleParcel = parcelView(at(0,0,0), NEAR, w, h, F, gridU, gridV, gridZ);
   const projectedX=new Float64Array(8), projectedY=new Float64Array(8);
   // Positive inside each edge of the camera's view. Keep a two-pixel margin for antialiasing.
   const windowPlanes = ([x, y, z]) => [z - NEAR,
@@ -384,7 +417,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     things.push({ kind: 'perch', u: (PERCH.left + PERCH.right) / 2, v: PERCH.v, z: PERCH.top * .58 });
     things.push({ kind: 'pigeon', ...pigeon });
   }
-  if (avenues > .01) {
+  if (avenues > .001 || below(W,35000,85000) > .001) {
     ctx.save(); ctx.beginPath(); for (const r of MANHATTAN) path(ring(r)); ctx.clip('evenodd');
     if (paving > .04) {
       ctx.globalAlpha = alpha * paving; ctx.fillStyle = '#111a17'; ctx.fillRect(0, 0, w, h);
@@ -463,38 +496,48 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
 
     // Cull the whole block, including the tallest ordinary roof, before queuing its lots.
     // Its roof still projects correctly when the visitor is looking straight down.
-    const tangentX = cx / F, tangentY = cy / F, horizon = Math.max(2.4 * W, 2000);
-    const marginX = 184 * Math.hypot(1,tangentX), marginY = 184 * Math.hypot(1,tangentY);
-    const localBuildings = blocks * below(W, 6500, 17000);
+    const horizon = Math.max(2.4 * W, 2000);
+    // At city scale the 3D stock dissolves into the mapped streets only after
+    // individual frontages approach a pixel. The closest buildings stay solid.
+    const localBuildings = below(W, 35000, 85000);
     if (localBuildings > .002) {
-      for (let i = i0; i < i1; i++) for (let j = j0; j < j1; j++) {
-        const u = i*AVENUE+WALK, v = j*STREET+CURB, bw = AVENUE-2*WALK, bh = STREET-2*CURB;
-        if (u+bw > PARK[0]-1 && u < PARK[2]+1 && v+bh > PARK[1]-1 && v < PARK[3]+1) continue;
-        const x = u+bw/2, y = v+bh/2, mid = at(x,y,126);
-        if (mid[2] + 184 < NEAR || Math.abs(mid[0])-mid[2]*tangentX > marginX || Math.abs(mid[1])-mid[2]*tangentY > marginY) continue;
-        const pixels = 36*F / Math.max(NEAR,at(x,y,40)[2]);
-        if (pixels < .65 || !onIsland(x,y)) continue;
-        const distance = Math.hypot(x-cu,y-cv), haze = 1-ease((distance / horizon - .80) / .24);
-        if (haze < .002) continue;
-        const key = i*1000+j;
-        let plan = blockPlans.get(key);
-        if (!plan) {
-          const skyline = underSkyline(u,v,bw,bh) ? underSkyline : noLandmark;
-          const crossesShore = (a,b,width,depth) => !onIsland(a,b) || !onIsland(a+width,b) ||
-            !onIsland(a+width,b+depth) || !onIsland(a,b+depth);
-          const collision = crossesShore(u,v,bw,bh)
-            ? (a,b,width,depth) => crossesShore(a,b,width,depth) || skyline(a,b,width,depth) : skyline;
-          plan = makeBlock(i,j,u+.7,v+.7,bw-1.4,bh-1.4,height,collision);
-          blockPlans.set(key,plan);
-        }
-        writeBuildings(plan,pixels,localBuildings*haze,things);
+      // Ground intersections alone miss roofs near the horizon or behind the
+      // camera's foot. Test the real extent of every block inside the haze.
+      const farEnd = horizon * 1.05, maxU = farEnd + AVENUE, maxV = farEnd + STREET;
+      const firstU=Math.max(-12,Math.floor((cu-maxU)/AVENUE)), lastU=Math.min(12,Math.ceil((cu+maxU)/AVENUE));
+      const firstV=Math.max(-150,Math.floor((cv-maxV)/STREET)), lastV=Math.min(150,Math.ceil((cv+maxV)/STREET));
+      const nearBlocks=[], regions=[];
+      for(let i=Math.floor(firstU/2)*2;i<lastU;i+=2)for(let j=Math.floor(firstV/4)*4;j<lastV;j+=4) {
+        const u=i*AVENUE,v=j*STREET,bw=2*AVENUE,bh=4*STREET;
+        if(!visibleParcel(u,v,bw,bh,253))continue;
+        const dx=clamp(cu,u,u+bw)-cu,dy=clamp(cv,v,v+bh)-cv;
+        if(Math.hypot(dx,dy)>horizon*1.04)continue;
+        const region=buildingRegion(i,j);
+        if(!region.blocks.length)continue;
+        const closest=at(u+(gridU[2]<0?bw:0),v+(gridV[2]<0?bh:0),gridZ[2]<0?253:0)[2];
+        // A chunk joins the mesh only once all of its windows and roof detail
+        // have dissolved. Individual lots keep their physical silhouette.
+        if(closest>NEAR && 3.6*F/closest < 5.5)regions.push(region);
+        else nearBlocks.push(...region.blocks);
+      }
+      if(regions.length) {
+        const frame={gridU,gridV,gridZ,origin:at(0,0,0),focal:F,near:NEAR,eye:[cu,cv],horizon};
+        if(!drawBuildingField(ctx,w,h,frame,regions,alpha*localBuildings))
+          for(const region of regions)nearBlocks.push(...region.blocks);
+      }
+      for(const plan of nearBlocks){
+        const x=plan.u+plan.bw/2,y=plan.v+plan.bh/2;
+        if(!visibleParcel(plan.u,plan.v,plan.bw,plan.bh,253))continue;
+        const distance=Math.hypot(x-cu,y-cv), haze=1-ease((distance/horizon-.8)/.24);
+        const pixels=36*F/Math.max(NEAR,at(x,y,40)[2]);
+        writeBuildings(plan,pixels,localBuildings*haze,things,visibleParcel);
       }
     }
-    if (blocks > .002) {
+    if (localBuildings > .002) {
       SKYLINE.forEach((t, i) => {
         const style = landmarkMaterial(t.name);
-        if (at(t.u+t.bw/2,t.v+t.bh/2,t.tip/2)[2] > -t.tip/2)
-          things.push({...t,kind:'tower',top:t.roof,s:.9,key:9e8+i,style,fromStyle:style,reveal:1,shape:1,shade:blocks,front:15});
+        if (visibleParcel(t.u,t.v,t.bw,t.bh,t.tip))
+          things.push({...t,kind:'tower',top:t.roof,s:.9,key:9e8+i,style,fromStyle:style,reveal:1,shape:1,shade:localBuildings,front:15});
       });
       // The Statue of Liberty on its island: pedestal, then the figure.
       const lib = LANDMARKS.find(l => l.name === 'Statue of Liberty'), [lu, lv] = uv(lib.e, lib.n);
@@ -556,8 +599,13 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   }
 
   // Everything that stands up, farthest first.
-  for (const t of things) { const c = at(t.u + (t.bw || 0) / 2, t.v + (t.bh || 0) / 2, t.z || 0); t.depth = Math.hypot(c[0], c[1], c[2]); }
-  things.sort((a, b) => b.depth - a.depth);
+  for (const t of things) {
+    const u = t.kind==='tower' ? clamp(cu,t.u,t.u+t.bw) : t.u+(t.bw||0)/2;
+    const v = t.kind==='tower' ? clamp(cv,t.v,t.v+t.bh) : t.v+(t.bh||0)/2;
+    const c = at(u,v,t.z||0);
+    t.order = c[2]; t.depth = Math.hypot(c[0],c[1],c[2]);
+  }
+  things.sort((a, b) => b.order - a.order);
   // Reuse this frame's camera and street actors, including sources behind the lens.
   // The mixer asks for positions at its own rate and only within earshot.
   if (W < 2000) found.listen = () => {
@@ -654,13 +702,13 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     const torch = at(t.u + 16, t.v + 12, 96); if (torch[2] > NEAR) { const [x, y] = scr(torch); ctx.globalAlpha = alpha * blocks; ctx.fillStyle = '#ffd56a'; ctx.beginPath(); ctx.arc(x, y, Math.max(1.5, 3 * F / torch[2]), 0, TAU); ctx.fill(); }
   }
   function tower(t) {
-    // When even the top or bottom is clipped, the remaining portion still belongs to
-    // this same building. A loose sphere rejects towers entirely outside the frustum.
+    // Lot culling already tested all six sides, including the rooftop furniture.
     const mid=at(t.u+t.bw/2,t.v+t.bh/2,t.top/2), radius=Math.hypot(t.bw,t.bh,t.tip || t.top)*.5;
-    if (mid[2]+radius<NEAR || Math.abs(mid[0])-cx/F*mid[2]>radius*Math.hypot(1,cx/F) || Math.abs(mid[1])-cy/F*mid[2]>radius*Math.hypot(1,cy/F)) return;
-    const scale=F/Math.max(NEAR,mid[2]), tones=wallTones(t,36*scale), profile=profileFor(t), material=MATERIALS[t.style], portion=t.shape;
+    const scale=F/Math.max(NEAR,mid[2]), profile=profileFor(t), material=MATERIALS[t.style], portion=t.shape;
+    const floorPx=3.6*F/Math.max(NEAR,mid[2]-radius), detail=ease((floorPx-5.5)/3.5);
+    const tones=floorPx < 5.5 ? solidTones(t,36*scale) : wallTones(t,36*scale);
     const top=t.top*(1-(1-profile[0][0])*portion), boundary=mark(t.name || 'Midtown office tower');
-    if(!t.name && mid[2]-radius>NEAR && 3.6*F/(mid[2]-radius)<3) {
+    if(!t.name && mid[2]-radius>NEAR && floorPx<5.5) {
       // All corners are in front of the camera, and even the closest floor is
       // below the window threshold. Project these exact solids directly.
       let left=t.u,front=t.v,width=t.bw,depth=t.bh,last=0;
@@ -674,7 +722,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     pick=boundary;
     const main=box(t.u,t.v,t.bw,t.bh,top,tones,t.shade);
     pick=null;
-    if (main) facade(t,main,top,material);
+    if (main && detail>.005) facade(t,main,top,material,detail);
     if (!portion) return;
     let last=top, site={u:t.u,v:t.v,w:t.bw,h:t.bh};
     for(let i=1;i<profile.length;i++) {
@@ -683,8 +731,8 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       site={u:t.u+left*t.bw*portion,v:t.v+front*t.bh*portion,w:t.bw*(1-(left+right)*portion),h:t.bh*(1-(front+back)*portion)};
       pick=boundary; const tier=box(site.u,site.v,site.w,site.h,z,tones,t.shade,last);pick=null;
       if(tier && z-last>4) {
-        const cp=at(site.u+site.w/2,site.v+site.h/2,(last+z)/2), clarity=ease((4*F/Math.max(NEAR,cp[2])-1.2)/3)*t.shade;
-        if(tier.front && clarity>.035) upperWindows(t,tier,site,last,z);
+        const cp=at(site.u+site.w/2,site.v+site.h/2,(last+z)/2), clarity=ease((4*F/Math.max(NEAR,cp[2])-1.2)/3)*t.shade*detail;
+        if(clarity>.035) upperWindows(t,tier,site,last,z);
         if(clarity>.025) {
           // Upper storeys continue around the setbacks; this band stays attached to its floor.
           ctx.globalAlpha=alpha*clarity*.6;ctx.fillStyle=material.frame;
@@ -706,7 +754,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     const x=site.u+site.w*.50,y=site.v+site.h*.55,roofPoint=at(x,y,t.top);
     if(roofPoint[2]<NEAR)return;
     const [rx,ry]=scr(roofPoint), roofScale=F/roofPoint[2];
-    const clear=ease((3.5*roofScale-.65)/2.5)*ease((3.6*F/Math.max(NEAR,mid[2]-radius)-3)/3)*t.shade*portion;
+    const clear=ease((3.5*roofScale-.65)/2.5)*detail*t.shade*portion;
     if(clear<.012 || rx<-site.w*roofScale || rx>w+site.w*roofScale || ry<-site.h*roofScale || ry>h+site.h*roofScale)return;
     // A bulkhead and the occasional water tank break the flat silhouette of a low roof.
     if((t.style===1 || t.style===4) && t.s<.62 && t.top<115) {
@@ -723,9 +771,26 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         ctx.strokeStyle='#4f5550';ctx.lineWidth=Math.max(.45,.16*roofScale);ctx.beginPath();
         for(const side of [-1,1])segment(at(x+side*r*.65,y,t.top),at(x+side*r*.65,y,t.top+1.4));ctx.stroke();
       }
-    } else if(site.w>7 && site.h>6) {
-      const width=Math.min(7.5,site.w*.3), depth=Math.min(5.8,site.h*.29);
-      box(x-width/2,y-depth/2,width,depth,t.top+Math.min(3.8,.09*t.top),ROOF_PLANT,clear,t.top);
+    }
+    const equipment=roofEquipment(t,site);
+    for(const unit of equipment) {
+      const {u,v,w:width,h:depth,z}=unit, top=t.top+z;
+      const r=box(u,v,width,depth,top,unit.tones,clear,t.top);
+      if(!r || cam[2]<=top || unit.type!=='fan' || roofScale*.94<1.5)continue;
+      ctx.globalAlpha=alpha*clear*ease((roofScale*.94-1.5)/3);ctx.fillStyle='#454e4e';
+      for(const offset of [.26,.72]){
+        const cy=v+depth*offset, cx=u+width/2, vent=[];
+        for(let n=0;n<8;n++)vent.push(at(cx+.84*Math.cos(n*TAU/8),cy+.84*Math.sin(n*TAU/8),top+.014));
+        ctx.beginPath();if(path(vent))ctx.fill();
+      }
+    }
+    if(roofScale>1.3 && cam[2]>t.top) {
+      // A coping runs along the actual parapet and stays on the roof as it recedes.
+      const outline=[[site.u+.26,site.v+.26],[site.u+site.w-.26,site.v+.26],
+        [site.u+site.w-.26,site.v+site.h-.26],[site.u+.26,site.v+site.h-.26]];
+      ctx.globalAlpha=alpha*clear*ease((roofScale-1.3)/2)*.7;ctx.strokeStyle=material.frame;
+      ctx.lineWidth=Math.min(2.6,Math.max(.45,roofScale*.19));ctx.beginPath();
+      outline.forEach(([u,v],i)=>{const n=outline[(i+1)%4];segment(at(u,v,t.top+.09),at(n[0],n[1],t.top+.09));});ctx.stroke();
     }
   }
   function distantBox(u,v,bw,bh,low,top,tones,shade,bounds) {
@@ -758,18 +823,40 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     for(let k=0;k<4;k++) {
       if(!tier.faces[k]) continue;
       const j=(k+1)%4, a=tier.base[k], b=tier.base[j], c=tier.roof[k];
-      if(3.6*F/Math.min(a[2],b[2],c[2],tier.roof[j][2])<3)continue;
-      const project=(s,z)=>scr([a[0]+(b[0]-a[0])*s+(c[0]-a[0])*z,a[1]+(b[1]-a[1])*s+(c[1]-a[1])*z,a[2]+(b[2]-a[2])*s+(c[2]-a[2])*z]);
+      const localFloor=3.6*F/Math.max(NEAR,Math.min(a[2],b[2],c[2],tier.roof[j][2]));
+      if(localFloor<3)continue;
+      const finish=ease((localFloor-6)/11)*t.shape;
+      const point=(s,z)=>[a[0]+(b[0]-a[0])*s+(c[0]-a[0])*z,a[1]+(b[1]-a[1])*s+(c[1]-a[1])*z,a[2]+(b[2]-a[2])*s+(c[2]-a[2])*z];
+      const length=k%2 ? site.h : site.w;
       const offset=Math.floor(hash(t.key,k,5)*8)*4;
       const lift=(Math.floor(bottom/3.6)+Math.floor(hash(k,t.key,6)*12))*3.6;
-      wallWindows(ctx,w,h,project,k%2 ? site.h : site.w,height,offset,lift,alpha*t.shade,t.style);
+      if(tier.front && finish<.995){
+        wallWindows(ctx,w,h,(s,z)=>scr(point(s,z)),length,height,offset,lift,alpha*t.shade*(1-finish),t.style);
+      }
+      // A high setback can cross the eye plane while several of its windows
+      // still occupy the screen. Clip its panes instead of removing the wall.
+      if(!tier.front && finish<.995) {
+      const material=MATERIALS[t.style], panes=[new Path2D(),new Path2D(),new Path2D(),new Path2D()];
+      for(let row=0;row<Math.floor(height/3.6);row++)for(let bay=0;bay<Math.floor(length/4);bay++) {
+        const lamp=windowLight[11-(row+Math.round(lift/3.6))%12][(bay+offset/4)%8];
+        if(lamp<.25)continue;
+        const x=(bay+(1-material.pane[0])/2)*4/length,y=(row+(1-material.pane[1])/2)*3.6/height;
+        const x1=x+4*material.pane[0]/length,y1=y+3.6*material.pane[1]/height;
+        const pane=clip([point(x,y),point(x1,y),point(x1,y1),point(x,y1)]);
+        const layer=panes[lamp<=.7?3:lamp>.96?2:lamp>.86?1:0];
+        for(let n=0;n<pane.length;n++){const [px,py]=scr(pane[n]);if(n)layer.lineTo(px,py);else layer.moveTo(px,py);}
+      }
+      ctx.globalAlpha=alpha*t.shade*(1-finish);
+      panes.forEach((layer,i)=>{ctx.fillStyle=i===3?material.dim:material.lamps[i];ctx.fill(layer);});
+      }
+      if(finish>.008) facadeArt.paintFacadeArt(ctx,[a,b,tier.roof[j],c],facadeArt.elevationArt(t,k,length,bottom,top),w,h,F,NEAR,alpha*t.shade*finish);
     }
   }
-  function facade(t,b,top,material) {
+  function facade(t,b,top,material,detail) {
     const {base,roof,faces}=b;
-    const storey=3.6*F/Math.max(NEAR,Math.min(...base.map(p=>p[2])));
+    const storey=3.6*F/Math.max(NEAR,Math.min(...base.map(p=>p[2]),...roof.map(p=>p[2])));
     if(storey<3)return;
-    const fade=ease((storey-3)/3)*t.shade, paths=[new Path2D(),new Path2D(),new Path2D()], dim=new Path2D(), signs=[];
+    const fade=ease((storey-3)/3)*t.shade*detail, paths=[new Path2D(),new Path2D(),new Path2D()], dim=new Path2D(), signs=[];
     for (let k = 0; k < 4; k++) {
       if (!faces[k]) continue;
       const j = (k + 1) % 4, A = base[k], S = base[j], T = roof[k], L = k % 2 ? t.bh : t.bw, nb = Math.max(1, Math.floor(L / 4)), nf = Math.floor(top / 3.6);
@@ -784,11 +871,10 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       };
       // How big a storey is at this wall's nearest corner decides how its windows are drawn.
       const close = 3.6 * F / Math.max(NEAR, Math.min(A[2], S[2], T[2], roof[j][2]));
-      if (close < 16 && inFront) {
-        if (close * nb * nf / 3 < 60) continue;
+      if (close < 16 && inFront && close * nb * nf / 3 >= 60) {
         const off = Math.floor(hash(t.key, k, 5) * 8) * 4, lift = Math.floor(hash(k, t.key, 6) * 12) * 3.6;
         wallWindows(ctx, w, h, p, L, top, off, lift, alpha * t.shade, t.style);
-      } else {
+      } else if (close < 17 || !t.shape || top < 4.3) {
         // Every window drawn, lit or not exactly as the tile has it on this wall, so a wall looks
         // the same whichever way it is drawn as the view turns.
         const off = Math.floor(hash(t.key, k, 5) * 8), lift = Math.floor(hash(k, t.key, 6) * 12);
@@ -815,23 +901,47 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
           }
         }
       }
-      dressFront(t,k,L,top,close,time,(s0,s1,z0,z1,ink,strength,oval)=>{
+      const surface=(s0,s1,z0,z1)=>[q(s0,z0/top),q(s1,z0/top),q(s1,z1/top),q(s0,z1/top)];
+      const offscreen=corners=>corners.every(c=>c[2]<NEAR) || corners.every(c=>F*c[0]<-cx*c[2]) || corners.every(c=>F*c[0]>cx*c[2]) ||
+        corners.every(c=>F*c[1]<-cy*c[2]) || corners.every(c=>F*c[1]>cy*c[2]);
+      const panel=(s0,s1,z0,z1,ink,strength,oval)=>{
         if(z0>=z1 || s0>=s1)return;
-        const corners=[q(s0,z0/top),q(s1,z0/top),q(s1,z1/top),q(s0,z1/top)];
-        if(corners.every(c=>c[2]<NEAR) || corners.every(c=>F*c[0]<-cx*c[2]) || corners.every(c=>F*c[0]>cx*c[2]) ||
-           corners.every(c=>F*c[1]<-cy*c[2]) || corners.every(c=>F*c[1]>cy*c[2]))return;
+        const corners=surface(s0,s1,z0,z1);
+        if(offscreen(corners))return;
         const inkPath=new Path2D();
         if (oval) {
           let points=Array.from({length:12},(_,i)=>q((s0+s1)/2+(s1-s0)/2*Math.cos(i*TAU/12),((z0+z1)/2+(z1-z0)/2*Math.sin(i*TAU/12))/top));
           if(!inFront)points=clip(points);
           points.map(scr).forEach(([x,y],i)=>i?inkPath.lineTo(x,y):inkPath.moveTo(x,y));
         } else win(inkPath,s0,s1,z0/top,z1/top);
-        signs.push([inkPath,ink,strength]);
-      });
+        signs.push({inkPath,ink,strength});
+      };
+      panel.art=(s0,s1,z0,z1,art,strength)=>{
+        const corners=surface(s0,s1,z0,z1);
+        if(!offscreen(corners))signs.push({corners,art,strength});
+      };
+      panel.canopy=(s0,s1,wallZ,noseZ,depth,lip,roofInk,edgeInk,strength)=>{
+        const dir=k%2?gridU:gridV, sign=k===0||k===3?-1:1;
+        const out=(s,z)=>q(s,z/top).map((v,i)=>v+dir[i]*depth*sign);
+        const a=q(s0,wallZ/top),b=q(s1,wallZ/top),c=out(s1,noseZ),d=out(s0,noseZ),e=out(s0,noseZ-lip),f=out(s1,noseZ-lip);
+        for(const [corners,ink] of [[[a,b,c,d],roofInk],[[d,c,f,e],edgeInk],[[a,d,e],edgeInk],[[b,c,f],edgeInk]]){
+          if(offscreen(corners))continue;
+          signs.push({corners,ink,strength});
+        }
+      };
+      facadeArt.dressFacade(t,k,L,top,close,time,panel);
     }
     ctx.globalAlpha=alpha*fade*.8;ctx.fillStyle=material.dim;ctx.fill(dim);
     paths.forEach((path,i)=>{ctx.globalAlpha=alpha*fade;ctx.fillStyle=material.lamps[i];ctx.fill(path);});
-    for(const [shape,ink,strength] of signs){ctx.globalAlpha=alpha*fade*strength;ctx.fillStyle=ink;ctx.fill(shape);}
+    for(const patch of signs) {
+      const opacity=alpha*fade*patch.strength;
+      if(patch.art) facadeArt.paintFacadeArt(ctx,patch.corners,patch.art,w,h,F,NEAR,opacity);
+      else {
+        ctx.globalAlpha=opacity;ctx.fillStyle=patch.ink;
+        if(patch.inkPath)ctx.fill(patch.inkPath);
+        else {ctx.beginPath();if(path(patch.corners))ctx.fill();}
+      }
+    }
   }
 
   // A vehicle: its boxes, then the bands painted on its sides, then its rear lights.
@@ -1064,6 +1174,26 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     for (let i = objects.length - 1; i >= 0; i--) { const o = objects[i]; if (x >= o[0] && x <= o[2] && y >= o[1] && y <= o[3]) return o[4]; }
     if (fall(x, y) <= 0) return null;
     const [e, n] = hit(x, y);
+    if(W>=1200 && W<=8e3 && fall(x,y)>.0001){
+      // A distant roof may be batched into the regional mesh. Intersect its
+      // actual lot on request, so its note remains reachable either side of
+      // that rendering transition without allocating a hit box for every roof.
+      const [groundU,groundV]=uv(e,n), rayU=groundU-cu, rayV=groundV-cv;
+      const roofT=Math.max(0,1-253/cam[2]), roofU=cu+rayU*roofT, roofV=cv+rayV*roofT;
+      const loU=Math.max(-12,Math.floor(Math.min(groundU,roofU)/AVENUE)), hiU=Math.min(11,Math.floor(Math.max(groundU,roofU)/AVENUE));
+      const loV=Math.max(-150,Math.floor(Math.min(groundV,roofV)/STREET)), hiV=Math.min(149,Math.floor(Math.max(groundV,roofV)/STREET));
+      let nearest=Infinity;
+      for(let i=loU;i<=hiU;i++)for(let j=loV;j<=hiV;j++) {
+        const block=blockPlans.get(i*1000+j);
+        if(!block)continue;
+        for(const t of block.plots){
+          const frac=1-t.top/cam[2];if(frac<=0 || frac>=nearest)continue;
+          const u=cu+rayU*frac,v=cv+rayV*frac,roof=profileFor(t).at(-1);
+          if(u>=t.u+t.bw*roof[1] && u<=t.u+t.bw*(1-roof[2]) && v>=t.v+t.bh*roof[3] && v<=t.v+t.bh*(1-roof[4]))nearest=frac;
+        }
+      }
+      if(Number.isFinite(nearest))return 'Midtown office tower';
+    }
     if (W > 8e3) { for (const c of COUNTIES) if (within(c.rings, e, n)) return c.name + ', ' + c.state; for (const st of STATES) if (within(st.rings, e, n)) return st.name; }
     return null;
   };

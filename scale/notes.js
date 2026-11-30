@@ -29,12 +29,16 @@ export const NOTES = {
     'The pale outlines trace the two extremes of the motion. The illustration slows the oscillation and uses a chosen loop radius. String theory has yet to yield a measured fundamental string length.'
   ], [['Max Planck Institute for Gravitational Physics · Strings', 'https://www.einstein-online.info/en/strings/'], ['Barton Zwiebach · A First Course in String Theory', 'https://assets.cambridge.org/97805218/31437/excerpt/9780521831437_excerpt.pdf']], [['Illustrated loop radius', '10⁻³⁴ m']]),
   'probe wavelength': N('Probe wavelength', 'Thought experiment', [
-    'The bright section is one full cycle of an imagined photon wave. Its wavelength λ spans a third of the frame. The energy a photon would need at this wavelength is E = hc/λ. Halve the wavelength and the energy doubles.',
+    'The small diagram fits three cycles of an imagined photon wave across the width of the zoom view. The bright cycle measures one wavelength λ. Its photon energy follows E = hc/λ. Halve the wavelength and the energy doubles.',
     'This comparison uses a full wavelength. The collider and cosmic-ray markers use a reduced wavelength, smaller by a factor of 2π.'
   ], [['NIST · CODATA fundamental constants', 'https://physics.nist.gov/cuu/pdf/JPCRD2022CODATA.pdf']]),
+  'reference radius': N('Reference radius', 'Distance ruler', [
+    'Each dotted sphere marks a fixed power of ten in metres. From its centre to its rim is one radius. Follow a rim as you zoom and the same distance covers more of the screen.',
+    'A solid green shell marks a measured or derived reference. Blue dashed shells mark lengths chosen for a hypothesis or calculated from its assumed parameters. The gold shell is the Planck length.'
+  ]),
   'smallest change ligo detects in its 4 km arms': N('LIGO’s smallest change', 'Measured', ['LIGO, the gravitational-wave observatory, measures its 4 km arms with laser light. A passing gravitational wave changes their length by about 10⁻¹⁹ m, around a ten-thousandth of the width of a proton, and LIGO detects that change. It is a measured length, not an object.'], [wiki('LIGO')]),
   'a neutrino\'s target at 1 gev': N('A neutrino’s target', 'Measured', ['Neutrinos pass through almost everything. How likely one is to hit is given as a cross-section, an area: at 1 GeV, about 0.7 × 10⁻³⁸ cm² for each proton or neutron, measured at accelerator neutrino beams. As a disc, that is about 5 × 10⁻²² m in radius. It says how rarely neutrinos interact, not how big anything is.'], [wiki('Neutrino')]),
-  'wavelength of the most energetic particle seen (a cosmic ray, 1991)': N('The most energetic particle seen', 'Measured', ['In 1991 the Fly’s Eye detector in Utah recorded a cosmic ray, probably a proton, arriving with about 3.2 × 10²⁰ electronvolts: the energy of a well-hit baseball in one particle. A particle’s energy sets its wavelength; for this one, ħc/E is about 6 × 10⁻²⁸ m, far shorter than anything a collider reaches.'], [wiki('Oh-My-God_particle')]),
+  'wavelength of the most energetic particle seen (a cosmic ray, 1991)': N('The 1991 Fly’s Eye cosmic ray', 'Derived from measured energy', ['The Fly’s Eye detector in Utah recorded a cosmic ray with an estimated energy of 3.2 × 10²⁰ electronvolts. That is about 51 joules in a single incoming particle.', 'At this energy, its reduced de Broglie wavelength ħ/p is approximately ħc/E. That gives the 6 × 10⁻²⁸ m radius drawn here. A full wavelength is 2π times longer.'], [['Fly’s Eye collaboration · Original measurement', 'https://articles.adsabs.harvard.edu/pdf/1995ApJ...441..144B']]),
   'where the forces may unite': N('Grand unification', 'Hypothesis', [
     'Grand unified theories propose one gauge interaction behind hypercharge, the weak force and the strong force. Its signature would be a common coupling when all three strengths are evaluated at the same very high energy.',
     'The chart extrapolates the measured couplings with the one-loop Standard Model equations. Each line gives an inverse coupling. They pass near one another at high energy and miss a common crossing. Additional particles could change those slopes. The vertical cursor follows the energy ħc divided by the current frame width.'
@@ -119,7 +123,7 @@ export const NOTES = {
   'cell nucleus': N('Cell nucleus', 'Measured size, drawn', ['Where the cell keeps its DNA: about 2 metres of it in a human cell, packed into a ball about 8 or 9 micrometres across. It is wrapped in two membranes, the nuclear envelope, crossed by a few thousand nuclear pores.'], [wiki('Cell_nucleus')]),
   'nucleolus': N('Nucleolus', 'Drawn', ['The dense region in the nucleus where ribosomes are assembled from RNA and protein before being sent out through the pores.'], [wiki('Nucleolus')]),
   'chromosome': N('Chromosome 2', 'Two cell-cycle states, illustrated', [
-    'The warm-colored territory in the cheek-cell nucleus represents one copy of human chromosome 2 during interphase. The next view shows chromosome 2 in a dividing cell for comparison.',
+    'Chromosome paint highlights one copy of human chromosome 2 in the cheek-cell nucleus. The amber patch marks the territory occupied by that DNA during interphase. Beside the intact nucleus, a separate specimen shows chromosome 2 from a dividing cell.',
     'Before division the cell copies its DNA. The two sister chromatids condense and remain joined at the centromere. One chromatid contains one continuous DNA molecule, about 242 million base pairs long in the human reference assembly.',
     'The camera follows the highlighted loop on the long arm of the copper-colored chromatid. Its DNA winds around histones. The fold and the particular base pair shown are illustrative.'
   ], [['Genome Reference Consortium, human chromosome lengths','https://www.ncbi.nlm.nih.gov/grc/human/data?asm=GRCh38.p14'], ['NHGRI, Chromatid','https://www.genome.gov/genetics-glossary/Chromatid'], ['Cremer and Cremer, Chromosome Territories','https://pubmed.ncbi.nlm.nih.gov/20300217/']]),
@@ -406,8 +410,10 @@ export const NOTES = {
 // Lines that belong to another note.
 const ALIASES = {
   'grand unification': 'where the forces may unite', 'collider energy scale': 'smallest length a collider has reached', 'zeus quark radius bound': 'quark size limit',
+  '1991 cosmic ray': 'wavelength of the most energetic particle seen (a cosmic ray, 1991)',
   'heavy n': 'seesaw neutrino', 'hypercharge': 'where the forces may unite', 'weak': 'where the forces may unite', 'strong': 'where the forces may unite',
   'chromosome 2': 'chromosome',
+  'interphase territory': 'chromosome', 'division-stage chromosome': 'chromosome',
   'cough droplet': 'droplet from a cough', 'dna': 'dna double helix', 'cheek cell nucleus': 'cell nucleus',
   'only lengths are known here, from particles\' energies': 'below every collider', 'electron cloud': 'nitrogen atom', 'nitrogen nucleus': 'nitrogen-14 nucleus', 'nucleus': 'nitrogen-14 nucleus', 'planck length': 'the planck length', 'no experiment reaches this far down · nothing is drawn': 'nothing measured', 'built from g, ħ and c · no tested theory describes shorter lengths': 'the planck length',
   'a quark is smaller than this': 'quark size limit',

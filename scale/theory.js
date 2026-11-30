@@ -4,15 +4,24 @@ const HBAR_C = 1.973269804e-16; // GeV m, CODATA 2022
 const TAU = 2 * Math.PI, COMPACT_RADIUS = 1e-24, LOOP_RADIUS = 1e-34;
 const SEESAW_LENGTH = HBAR_C / 1e14;
 export const THEORY_STOPS = [
-  { key: 'compact', title: 'Compact dimension', span: 6.4 * COMPACT_RADIUS, note: 'Hypothesis · A circular direction with an example radius of 10⁻²⁴ m' },
+  { key: 'compact', title: 'Compact dimension', span: 6.4 * COMPACT_RADIUS, note: 'Hypothesis · Example radius of a circular direction, 10⁻²⁴ m' },
   { key: 'seesaw', title: 'Seesaw neutrino', span: 4 * SEESAW_LENGTH, note: 'Hypothesis · A heavy partner could explain light neutrino masses' },
   { key: 'string', title: 'Closed string', span: 5.5 * LOOP_RADIUS, note: 'Hypothesis · A standing wave on a loop drawn at an example size' },
 ];
 
 const clamp = x => Math.max(0, Math.min(1, x));
-function rise(x) { x = clamp(x); return x * x * (3 - 2 * x); }
-function band(span, outer, full, inner, end) {
-  return rise(Math.log(outer / span) / Math.log(outer / full)) * rise(Math.log(span / end) / Math.log(inner / end));
+export const THEORY_RADII = [
+  { size: COMPACT_RADIUS, name: ['Compact dimension · chosen radius'], figure: 'R = 10⁻²⁴ m', kind: 't' },
+  { size: SEESAW_LENGTH, name: ['Seesaw neutrino · mass scale'], figure: 'ħ/Mc ≈ 2 × 10⁻³⁰ m', kind: 't' },
+  { size: LOOP_RADIUS, name: ['Closed string · chosen loop radius'], figure: 'R = 10⁻³⁴ m', kind: 't' },
+];
+export function theoryCompanion(span, side) {
+  if (span > 2e-20 || span < 8e-35) return null;
+  const mark = redSizes.referenceAt(span, THEORY_RADII, side);
+  if (mark === THEORY_RADII[1]) return 'seesaw neutrino';
+  if (mark?.size === redSizes.SIZES.gut) return 'where the forces may unite';
+  if (mark?.kind === 'r') return 'probe wavelength';
+  return null;
 }
 
 // The geometry has its own opening angle. A visitor's rotation is applied on top of it.
@@ -46,7 +55,7 @@ const teal = '#90d9ce', gold = '#f3ca85', violet = '#c9afe7';
 function compact(ctx, view, time, turn, alpha) {
   const radius = COMPACT_RADIUS * view.px;
   const at = projection(view, turn, radius, -.48, -.24, .16);
-  const extent = Math.min(35, Math.max(2, view.w * .57 / radius));
+  const extent = 1.9;
   const left = at(-extent, 0, 0), right = at(extent, 0, 0);
   const shade = ctx.createLinearGradient(left[0], left[1], right[0], right[1]);
   shade.addColorStop(0, '#43867900'); shade.addColorStop(.23, '#519d92'); shade.addColorStop(.77, '#519d92'); shade.addColorStop(1, '#43867900');
@@ -101,15 +110,15 @@ function inverseCoupling(force, logEnergy) {
   return force.start - force.beta * (logEnergy - LOG_Z) * Math.LN10 / TAU;
 }
 function unification(ctx, view, alpha) {
-  const width = Math.min(.76*view.w, 540), height = Math.min((view.w < 500 ? .30 : .36)*view.h, 180);
-  const left = view.cx-width/2, right = left+width, bottom = view.cy+height*.39, top = bottom-height;
+  const left = 34, right = view.w-22, top = 32, bottom = view.h-29;
+  const width = right-left, height = bottom-top;
   const x = log => left + (log-LOG_Z)/(18-LOG_Z)*width, y = inverse => bottom - inverse/64*height;
   ctx.globalAlpha = alpha;
   for (const k of [0, 20, 40, 60]) {
     stroke(ctx, [[left,y(k)],[right,y(k)]], '#38414c', .7);
     text(ctx, String(k), left-6, y(k)+3, '#a6b2bc', 'right');
   }
-  text(ctx, 'inverse coupling  1/α', left, top-5, '#d1dae1', 'left');
+  text(ctx, 'inverse coupling  1/α', left, top-15, '#d1dae1', 'left');
   for (const [v, name] of [[2,'10²'], [8,'10⁸'], [16,'10¹⁶ GeV']]) {
     const xx=x(v); stroke(ctx, [[xx,bottom],[xx,bottom+4]], '#70828e', 1);
     text(ctx, name, xx, bottom+15, '#b0bec7');
@@ -122,7 +131,7 @@ function unification(ctx, view, alpha) {
     dot(ctx, cursor, y(inverseCoupling(line, energy)), 3.1, line.color);
     const labelX = LOG_Z+.65;
     // A rising line should clear the entire width of the letters beside its starting point.
-    const labelEnd = labelX + line.name.length*6.7/width*(18-LOG_Z);
+    const labelEnd = labelX + ctx.measureText(line.name).width/width*(18-LOG_Z);
     const labelY = Math.min(y(inverseCoupling(line,labelX)), y(inverseCoupling(line,labelEnd)));
     text(ctx, line.name, x(labelX), labelY-5, line.color, 'left');
   }
@@ -145,10 +154,9 @@ function stringMode(ctx, view, time, turn, alpha) {
   }
 }
 
-// A photon with this wavelength is a comparison a visitor can follow in the gaps between
-// examples. Scale one full cycle to a third of the actual frame width; the strip below uses h.
+// The panel plots three periods on the same length interval as the main frame.
 function probeWave(ctx, view, alpha) {
-  const lambda = view.w/3, amplitude = Math.min(35, view.h*.065);
+  const lambda = view.w/3, amplitude = Math.min(35, view.h*.14);
   const points = Array.from({length: 121}, (_, i) => {
     const x = view.w*i/120;
     return [x, view.cy-amplitude*Math.sin(TAU*(x-view.cx)/lambda)];
@@ -158,47 +166,62 @@ function probeWave(ctx, view, alpha) {
   ctx.globalAlpha = alpha; stroke(ctx, points.slice(40,81), '#abdcd7', 2);
   const base=view.cy+amplitude+12, left=view.w/3, right=view.w*2/3;
   stroke(ctx, [[left,base-4],[left,base],[right,base],[right,base-4]], '#9abfbb', 1);
-  return 3*TAU*HBAR_C/view.W;
+  text(ctx, 'λ', view.cx, base+16, '#abdcd7');
 }
 
-const CAPTIONS = {
-  compact: ['Compact dimension · hypothesis', 'The gold path returns to its starting point.'],
-  seesaw: ['Seesaw neutrino · hypothesis', 'Two lepton–Higgs vertices share a proposed heavy neutrino.'],
-  gut: ['Grand unification · hypothesis', 'Each pair of Standard Model lines crosses at a different energy.'],
-  string: ['Closed string · hypothesis', 'Six gold nodes stay fixed while the loop vibrates.'],
-};
-export function drawTheory(ctx, view, time, names, turn) {
-  const s = view.S;
-  if (s > 7e-21) return 0;
-  const weights = {
-    compact: band(s, 4e-22, 3e-23, 2.3e-24, 5e-25),
-    seesaw: band(s, 5e-29, 1.8e-29, 3.4e-30, 8e-31),
-    gut: band(s, 1.4e-30, 2.4e-31, 2e-32, 4e-33),
-    string: band(s, 5e-33, 1.6e-33, 3e-34, 1.05e-34),
-  };
-  const peak = Math.max(...Object.values(weights));
-  // Leave the neutrino cross-section, cosmic-ray wavelength and Planck ruler visible.
-  const roomForProbe = band(s, 2e-21, 1.5e-22, 3e-34, 1.4e-34) * (1 - band(s, 1.4e-26, 4e-27, 8e-28, 3e-28));
-  const probe = (1-peak)*roomForProbe;
-  let captionWeight = probe, caption = null, title = 'Probe wavelength';
-  ctx.save(); ctx.font = '11px ui-monospace, Consolas, monospace'; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  if (probe > .012) {
-    const [mantissa, exponent] = probeWave(ctx, view, probe).toExponential(1).split('e');
-    const superscript = String(Number(exponent)).replace(/\d/g, d => '⁰¹²³⁴⁵⁶⁷⁸⁹'[d]);
-    caption = ['Probe wavelength · thought experiment', 'One cycle at this scale would carry ' + mantissa + ' × 10' + superscript + ' GeV.'];
-  }
-  if (weights.compact > .012) compact(ctx, view, time, turn, weights.compact);
-  if (weights.seesaw > .012) seesaw(ctx, view, weights.seesaw);
-  if (weights.gut > .012) unification(ctx, view, weights.gut);
-  if (weights.string > .012) stringMode(ctx, view, time, turn, weights.string);
-  for (const [key, weight] of Object.entries(weights)) if (weight > captionWeight) {
-    captionWeight = weight; caption = CAPTIONS[key]; title = caption[0].split(' · ')[0];
-  }
-  if (caption && captionWeight > .28) {
-    const alpha = rise((captionWeight-.28)/.72);
-    names.push({ at: [view.cx,view.cy], lines: [title], alpha, hitRadius: Math.min(view.w,view.h)*.27, pickOnly: true });
-    redInk.caption(ctx, view.w, view.h, caption, alpha);
-  }
+export function drawTheory(ctx, view, time, turn, mark, alpha) {
+  // Only a spatial model belongs inside its reference sphere. Its radius is always in
+  // metres, projected by the same pixels-per-metre scale as the rim and dimension line.
+  if (mark !== THEORY_RADII[0] && mark !== THEORY_RADII[2]) return;
+  const radius = mark.size * view.px;
+  ctx.save(); ctx.beginPath(); ctx.arc(view.cx, view.cy, radius, 0, TAU); ctx.clip();
+  if (mark === THEORY_RADII[0]) compact(ctx, view, time, turn, alpha*.8);
+  else stringMode(ctx, view, time, turn, alpha*.88);
   ctx.restore();
-  return peak;
+}
+
+export function theoryFigure(key, frameWidth) {
+  if (!['seesaw neutrino', 'where the forces may unite', 'probe wavelength'].includes(key)) return null;
+  const figure = document.createElement('figure'), canvas = document.createElement('canvas');
+  const caption = document.createElement('figcaption'), w = 292, h = 154;
+  const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
+  canvas.width = w*dpr; canvas.height = h*dpr;
+  figure.className = 'theory-figure';
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr,0,0,dpr,0,0); ctx.font = '14px ui-monospace, Consolas, monospace';
+  const view = { cx:w/2, cy:h/2, w, h, W:frameWidth };
+  let paint, updateCaption;
+  if (key === 'seesaw neutrino') {
+    view.h = h*1.65;
+    paint = () => seesaw(ctx, view, 1);
+    caption.textContent = 'A proposed heavy neutrino N connects the two lepton–Higgs interactions.';
+  } else if (key === 'where the forces may unite') {
+    paint = () => unification(ctx, view, 1);
+    caption.textContent = 'Inverse couplings in the one-loop Standard Model. The dots mark the energy ħc divided by your frame width.';
+  } else {
+    paint = () => probeWave(ctx, view, 1);
+    updateCaption = () => {
+      const [value, power] = (3*TAU*HBAR_C/view.W).toExponential(1).split('e');
+      const exponent = String(Number(power)).replace('-', '⁻').replace(/\d/g, d => '⁰¹²³⁴⁵⁶⁷⁸⁹'[d]);
+      const line = 'The highlighted cycle spans a third of your frame. Photon energy at this wavelength is ' + value + ' × 10' + exponent + ' GeV.';
+      if (caption.textContent !== line) { caption.textContent = line; canvas.setAttribute('aria-label', line); }
+    };
+    updateCaption();
+  }
+  // The site theme remaps both ink and paper when a visitor changes appearance.
+  // Painting the background here keeps it in the same palette as the plotted lines.
+  figure.redraw = () => {
+    ctx.globalAlpha = 1; ctx.fillStyle = '#10131b'; ctx.fillRect(0,0,w,h);
+    paint();
+  };
+  figure.updateWidth = width => {
+    if (!(width > 0 && Number.isFinite(width)) || width === view.W) return;
+    view.W = width;
+    if (updateCaption) updateCaption();
+    else if (key === 'where the forces may unite') figure.redraw();
+  };
+  figure.redraw();
+  canvas.setAttribute('role','img'); canvas.setAttribute('aria-label',caption.textContent);
+  figure.append(canvas,caption);
+  return figure;
 }

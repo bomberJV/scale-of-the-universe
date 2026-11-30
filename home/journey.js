@@ -352,9 +352,7 @@ const cosmicZoom = (() => {
   // flash" (the shader below). So it is a look, not a measurement. It is off for anyone who asks for less motion, and where
   // the stars are not drawn by a graphics card. While it is on, the frame is drawn again about
   // 25 times a second.
-  // The scale explorer holds its stars steady as the visitor scrolls.
-  const still=(typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches)
-    || (typeof document!=='undefined'&&document.documentElement?.hasAttribute('data-steady-stars')===true);
+  const still=typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
   // A frame drawn only for the twinkling is `quiet`: labels do not fade in or out on it, so
   // that drawing again does not change which names are shown. Where the page is drawing frames
   // anyway (scrolling, zooming), the twinkling asks for none of its own.

@@ -58,8 +58,19 @@ const milkyWay = (() => {
   // of the 43,000 chunky dots drawn before.
   const crowd=14;
   // A star's size in pixels: most near 0.3, one in five over 0.55, one in twenty-five over 1,
-  // many faint to few bright as among real stars.
-  const star=()=>.3+.9*random()**6;
+  // many faint to few bright as among real stars. The young stars along the middle of an arm
+  // run a little brighter.
+  const star=()=>.3+.9*random()**6,bright=()=>.3+random()**5;
+  // An arm's width, either way from its centre line [kpc], at a distance R from the centre. Arms
+  // widen outward. The young stars keep to the narrow line that star-forming regions trace:
+  // 336 pc at the Sun's radius and 36 pc more per kiloparsec (Reid et al. 2019's maser fits).
+  // The rest of an arm's stars spread as wide as arms are in visible light in galaxies like
+  // ours: on average 0.14 of the optical radius across, widening outward (Savchenko et al. 2020,
+  // r band, w = 0.24 R − 0.02 R25, w being the sum of the two half-widths of exp(−x²/w²) on
+  // either side). With the Milky Way's optical radius of 13.4 kpc (Goodwin et al. 1998) that is
+  // about 600 pc at the Sun's radius, nearly twice the young stars' width. Brandon, 2026-11-29:
+  // "maybe they can be broader (if you think that would be accurate)".
+  const young=R=>Math.max(.15,.336+.036*(R-8.15)),seen=R=>Math.max(young(R),(.239*R-.268)/(2*Math.SQRT2));
   // Making them takes a few tenths of a second, too long to hold up a page that is loading, so
   // it is done in steps: `make` stops after every few thousand points, a timer runs it a few
   // milliseconds at a time once the page is up, and whoever needs the stars first (stars()
@@ -72,17 +83,17 @@ const milkyWay = (() => {
   // A point by its distance from the centre [kpc], azimuth [deg] and height [kpc].
   const add=(R,azimuth,z,k,s)=>{const a=azimuth*rad;X[count]=sunToCentre-R*Math.cos(a)*kpc;Y[count]=R*Math.sin(a)*kpc;Z[count]=z*kpc;kind[count]=k;size[count++]=s};
   for(const arm of arms){
-    // Arms widen with radius: 336 pc at the Sun's radius, 36 pc more per kiloparsec.
     for(let i=1;i<arm.path.length;i++){
       const [R,azimuth]=arm.path[i],length=R*.5*rad,taper=Math.min(1,(R-barEnd+.6)/1.2,(edge-R)/2.5);
       // 150 × crowd points to the kiloparsec of arm. (150, not the first 104: the spiral has
       // fewer turns than the arm-by-arm fits had, and he chose the fuller one from a picture.)
       let n=length*taper*150*crowd;n=Math.floor(n)+(random()<n%1?1:0);
       for(let k=0;k<n;k++){
-        // Most points keep to the measured width of the arm. A fifth spread wider, as older stars
-        // do. One in a thousand is a bright knot, a star-forming region: as many as before.
-        const wide=random()<.2?2.6:1,width=Math.max(.15,.336+.036*(R-8.15))*wide,knot=wide===1&&random()<.014/crowd;
-        add(R+normal()*width,azimuth+random()*.5,normal()*(knot?.04:.09),knot?1:0,knot?1.2+.8*random():star());
+        // Nearly half are young and keep to the narrow line; the rest spread to the arm's width
+        // in visible light. Among the young, about one in four hundred is a bright knot, a
+        // star-forming region: as many knots as before.
+        const fresh=random()<.45,knot=fresh&&random()<.025/crowd;
+        add(R+normal()*(fresh?young(R):seen(R)),azimuth+random()*.5,normal()*(knot?.04:.09),knot?1:0,knot?1.2+.8*random():fresh?bright():star());
       }
       if(i%8===0)yield;
     }
@@ -148,14 +159,15 @@ const milkyWay = (() => {
     const tick=()=>{const until=performance.now()+6;while(!made&&performance.now()<until)step();if(!made)setTimeout(tick,24)};
     setTimeout(tick,400);
   }
-  // Each arm's centre line, cut into short runs, for the light along it.
+  // Each arm's centre line, cut into short runs, for the light along it: `width` is the young
+  // stars' line and `broad` the arm's width in visible light, both in light-years either way.
   const lanes=arms.flatMap(arm=>{
     const runs=[];
     for(let i=0;i+1<arm.path.length;i+=24){
       const run=arm.path.slice(i,i+25),R=run[Math.floor(run.length/2)][0];
       // An arm's light comes up from nothing at 3.1 kpc, inside the bar's reach. A run with none is left out.
       const strength=Math.min(1,(R-barEnd+.4)/1.4,(edge-R)/3.5);
-      if(strength>0)runs.push({of:arm.name,at:run.map(([r,a])=>place(r,a)),strength,width:Math.max(.15,.336+.036*(R-8.15))*kpc});
+      if(strength>0)runs.push({of:arm.name,at:run.map(([r,a])=>place(r,a)),strength,width:young(R)*kpc,broad:seen(R)*kpc});
     }
     return runs;
   });

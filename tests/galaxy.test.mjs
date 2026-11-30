@@ -189,8 +189,8 @@ test('the galaxy is drawn star by star: hundreds of thousands of small points', 
   assert.match(journey, /const few=Math\.min\(m\.few,plain\.shown\|\|m\.few\),larger=Math\.sqrt\(m\.count\/few\),from=performance\.now\(\);/);
   assert.match(journey, /for\(let i=0;i<few;i\+\+\)\{/);
   assert.match(journey, /\(m\.kind\[i\]===1\?m\.size\[i\]:Math\.min\(1\.9,m\.size\[i\]\*larger\)\)\*grain/);
-  // A cataloged star settles to the model's star size, not to the old dot's.
-  assert.match(journey, /Math\.min\(size,\.36\+\.07\*size\)/);
+  // A cataloged star settles to a pixel on a 3× screen, the model's star size, not to the old dot's.
+  assert.match(journey, /Math\.min\(size,1\/3\)/);
 });
 
 test('making the stars does not hold up the page', () => {
@@ -249,7 +249,48 @@ test('each device draws as many stars as it can, found by timing it', () => {
   // Without a graphics card the drawing is timed too, and draws fewer if it is slow.
   assert.match(journey, /if\(plain\.cost>14&&few>8000\)\{if\(\+\+plain\.slow>1\)\{plain\.shown=Math\.max\(8000,Math\.floor\(few\*12\/plain\.cost\)\);plain\.slow=0\}\}else plain\.slow=0;/);
   // Stars not made yet are not waited for.
-  assert.match(journey, /if\(!m\.ready\)wake\(\);\n\s+else if\(!discDots\.draw\(/);
+  assert.match(journey, /if\(!m\.ready\)wake\(\);\n\s+else if\(discDots\.draw\(/);
   // The readout for testing is only drawn when the address asks for it.
   assert.match(journey, /\/stars\/\.test\(location\.hash\)/);
+});
+
+test('the arms are as broad as arms are in visible light, with a narrow line of young stars', () => {
+  // Brandon, 2026-11-29: "maybe they can be broader (if you think that would be accurate)". The
+  // young stars keep to the masers' width (Reid et al. 2019); the rest spread to the width arms
+  // have in visible light in galaxies like ours (Savchenko et al. 2020, with the Milky Way's
+  // optical radius of 13.4 kpc), nearly twice as wide at the Sun's radius.
+  const at = (R) => m.lanes.reduce((best, lane) => { const r = polar(lane.at[12] || lane.at[0])[0]; return Math.abs(r - R) < Math.abs(polar(best.at[12] || best.at[0])[0] - R) ? lane : best; });
+  const sun = at(8.15), r = polar(sun.at[12] || sun.at[0])[0];
+  assert.ok(Math.abs(sun.width / kpc - (.336 + .036 * (r - 8.15))) < .01, `young line ${sun.width / kpc} kpc at ${r} kpc`);
+  assert.ok(Math.abs(sun.broad / kpc - (.239 * r - .268) / (2 * Math.SQRT2)) < .01, `broad ${sun.broad / kpc} kpc at ${r} kpc`);
+  assert.ok(sun.broad > 1.6 * sun.width && sun.broad < 2 * sun.width);
+  for (const lane of m.lanes) assert.ok(lane.broad >= lane.width, `${lane.of}: ${lane.broad} < ${lane.width}`);
+  // The light along them is bright and broad, the strongest along the young line.
+  assert.match(journey, /const broad=\[\[4\.6,/);
+  assert.match(journey, /g\.lineWidth=lane\.broad\*wide/);
+  assert.match(journey, /g\.globalAlpha=Math\.min\(1,haze\/hazeFull\)/);
+});
+
+test('the stars round the Sun stay until they are a pixel on a sharp screen, then blend in', () => {
+  // Brandon, 2026-11-29: "i want them to stay even longer until they are pixels on the highest
+  // quality screens then they can blend in". They keep their own look until the half-frame is
+  // 14,000 light-years and close down to a third of a CSS pixel by 50,000, about the whole disc.
+  assert.match(journey, /const settled=ease\(Math\.log\(edge\/14000\)\/Math\.log\(50000\/14000\)\);/);
+  assert.match(journey, /const dot=Math\.max\(\.75-\(\.75-1\/3\)\*settled,size\);/);
+});
+
+test('twinkling is a look, off for anyone who asks for less motion, and it moves no labels', () => {
+  // "maybe twinkling a little bit as well as the galaxies in the far background". Not physical:
+  // twinkling is Earth's air.
+  assert.match(journey, /matchMedia\('\(prefers-reduced-motion: reduce\)'\)\.matches/);
+  assert.match(journey, /const twinkle=still\?0:1;/);
+  assert.match(journey, /uniform float time;uniform float twinkle;/);
+  // Heavier and uneven, with an occasional flare: one star in 500 (as many whatever the number
+  // drawn) has a chance in 240 every 2.5 seconds.
+  assert.match(journey, /attribute float r;/);
+  assert.match(journey, /if\(k<0\.5&&r<0\.002\*larger\*larger&&hash\(vec2\(floor\(beat\),h3\*8192\.0\)\)<1\.0\/240\.0\)/);
+  assert.match(journey, /\['p',3\],\['c',4\],\['s',1\],\['k',1\],\['n',1\],\['r',1\]/);
+  // A frame drawn only to twinkle does not fade labels in or out.
+  assert.match(journey, /twinkling=setTimeout\(\(\)=>\{if\(frame===at\)\{twinkling=0;quiet=true;wake\(\)\}else twinkleLater\(\)\},40\)/);
+  assert.match(journey, /step=quiet\?0:clamp\(/);
 });

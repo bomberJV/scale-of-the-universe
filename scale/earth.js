@@ -67,7 +67,7 @@ export function prepareGlobe(refresh) {
   image.src = new URL('./earth-surface.webp', import.meta.url).href;
 }
 
-const disc = { image: null, pose: null, changed: -Infinity, turning: -Infinity, timer: 0 };
+const disc = { image: null, pose: null, radius: 0, moving: -Infinity, timer: 0 };
 const lightMaps = new Map();
 function lighting(n) {
   if (lightMaps.has(n)) return lightMaps.get(n);
@@ -93,16 +93,14 @@ function lighting(n) {
 function surfaceDisc(A, radius) {
   const now = performance.now();
   const changed = !disc.pose || A.some((row, i) => row.some((v, j) => Math.abs(v - disc.pose[i][j]) > .00085));
-  if (changed) {
-    if (now - disc.changed < 150) {
-      disc.turning = now;
-      clearTimeout(disc.timer); disc.timer = setTimeout(refreshGlobe, 170);
-    }
-    disc.changed = now;
+  if (changed || Math.abs(radius - disc.radius) > .7) {
+    disc.moving = now;
+    clearTimeout(disc.timer); disc.timer = setTimeout(refreshGlobe, 170);
   }
+  disc.radius = radius;
   // Reuse the hemisphere throughout a zoom. While turning, sample fewer pixels
   // and refine once the camera rests. The map uses Canvas 2D on every device.
-  const n = radius < 24 ? 72 : radius < 68 ? 160 : now - disc.turning < 150 ? 208 : radius < 145 ? 344 : 512;
+  const n = radius < 24 ? 72 : radius < 68 ? 160 : now - disc.moving < 150 ? 208 : radius < 145 ? 344 : 512;
   if (!changed && disc.image && disc.image.width === n) return disc.image;
   disc.pose = A.map(row => row.slice());
   disc.image ??= document.createElement('canvas');

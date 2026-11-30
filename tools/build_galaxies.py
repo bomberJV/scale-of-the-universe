@@ -137,10 +137,16 @@ def colour_of_type(t):
     return 128
 
 
-def colour_of_gr(gr):
+def colour_of_gr(gr, z):
+    """A byte from blue to red for an SDSS g - r colour as observed at redshift z. Redshift makes
+    every galaxy look redder (the 4000 A break moves into g), so the colour is placed between the
+    blue cloud and the red sequence as they appear at that redshift, roughly 0.45 + z and
+    0.78 + 1.7 z for the main galaxy sample: the blue cloud comes out like an Sc (75), the red
+    sequence like an elliptical (250)."""
     if gr is None or not -1 < gr < 3:
         return 128
-    return max(0, min(255, round((gr - 0.3) / 0.7 * 255)))
+    blue, red = 0.45 + z, 0.78 + 1.7 * z
+    return max(0, min(255, round(75 + (gr - blue) / (red - blue) * 175)))
 
 
 def cmb(direction, cz):
@@ -311,7 +317,7 @@ def sdss():
         p = place(d, z * C)
         if p:
             measured += r is not None and gr is not None
-            out.append(p + (brightness(r, "r", cmb(d, z * C)), colour_of_gr(gr)))
+            out.append(p + (brightness(r, "r", cmb(d, z * C)), colour_of_gr(gr, z)))
     say(f"  {measured:,} with an r magnitude and a g - r colour")
     say(f"  {len(out):,} galaxies kept (one in {SDSS_KEEP})")
     if not 20000 < len(out) < 140000:

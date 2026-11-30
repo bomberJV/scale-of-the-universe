@@ -12,6 +12,7 @@
 // the traffic and people, which are only the right size.
 import { tag } from "./earth.js";
 import { BOUNDARIES } from "./boundaries.js";
+import { PERCH, createPigeon, drawPerch, drawPigeon } from "./pigeon.js";
 
 const RAD = Math.PI / 180, TAU = Math.PI * 2;
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
@@ -30,6 +31,7 @@ const PARK = [-280 + WALK, 1120 + CURB, 560 - WALK, 5200 - CURB];
 const en = (u, v) => [u * UX + v * VX, u * UY + v * VY];
 const uv = (e, n) => [e * UX + n * UY, e * VX + n * VY];
 export const TARGET = [0, -9.5, 1.3];
+const pigeonAt = createPigeon();
 const LAT0 = 40.758, LON0 = -73.9855, LONM = 111320 * Math.cos(LAT0 * RAD);
 const fromLonLat = (lat, lon) => [(lon - LON0) * LONM, (lat - LAT0) * 111200];
 
@@ -196,11 +198,13 @@ const FURNITURE_NAMES = { lamp: 'Street lamp', hydrant: 'Fire hydrant', tree: 'S
 // get every window drawn in perspective; farther ones get this tile laid on the wall in patches
 // (wallWindows), which is cheaper and looks the same.
 const TILES = {};
+const windowLight = Array.from({ length: 12 }, (_, floor) =>
+  Array.from({ length: 8 }, (_, bay) => hash(bay, floor, 7)));
 function tile(ctx, cell) {
   if (TILES[cell]) return TILES[cell];
   const c = document.createElement('canvas'); c.width = 8 * cell; c.height = 12 * cell; const g = c.getContext('2d');
   for (let i = 0; i < 8; i++) for (let j = 0; j < 12; j++) {
-    const r = hash(i, j, 7);
+    const r = windowLight[j][i];
     if (r > .7) g.fillStyle = r > .96 ? '#a8cfe0' : r > .86 ? '#f7e2ae' : '#f2c77a'; else if (r > .25) g.fillStyle = '#20342acc'; else continue;
     g.fillRect((i + .2) * cell, (j + .25) * cell, .6 * cell, .5 * cell);
   }
@@ -263,6 +267,9 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   const view = (e, n, z) => { const x = e - Te, y = Tn - n, q = Tz - z; return [V[0][0] * x + V[0][1] * y + V[0][2] * q, V[1][0] * x + V[1][1] * y + V[1][2] * q, V[2][0] * x + V[2][1] * y + V[2][2] * q + d]; };
   const at = (u, v, z = 0) => { const [e, n] = en(u, v); return view(e, n, z); };
   const scr = p => [cx + p[0] * F / p[2], cy + p[1] * F / p[2]];
+  // Positive inside each edge of the camera's view. Keep a two-pixel margin for antialiasing.
+  const windowPlanes = ([x, y, z]) => [z - NEAR,
+    (cx + 2) * z + F * x, (cx + 2) * z - F * x, (cy + 2) * z + F * y, (cy + 2) * z - F * y];
   // The camera, east, north and up, and where it stands on the grid.
   const ahead = [V[2][0], -V[2][1], -V[2][2]], cam = [Te - ahead[0] * d, Tn - ahead[1] * d, Tz - ahead[2] * d], [cu, cv] = uv(cam[0], cam[1]);
   // Sutherland–Hodgman against the plane just in front of the camera; returns the kept points.
@@ -294,7 +301,13 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     const p = scr(a), q = scr(b); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]);
   }
   const labels = [];
-  const label = (p, text, a) => { if (a > .02 && p[2] > NEAR) { const [x, y] = scr(p); if (x > -40 && x < w + 40 && y > -40 && y < h + 40) labels.push([x, y, text, a]); } };
+  const label = (p, text, a, first = false) => {
+    if (a <= .02 || p[2] <= NEAR) return;
+    const [x, y] = scr(p);
+    if (x < -40 || x > w + 40 || y < -40 || y > h + 40) return;
+    const entry = [x, y, text, a];
+    if (first) labels.unshift(entry); else labels.push(entry);
+  };
 
   ctx.save(); ctx.globalAlpha = alpha;
   // Where the screen sees ground and where it sees sky: the sign of each ray's fall.
@@ -354,6 +367,11 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   const traffic = below(W, 1800, 3600);
   const ship = below(W, 9e3, 1.8e4) * (1 - below(W, 28, 70));        // not at street level: she comes in as the camera rises
   const things = [];
+  const pigeon = pigeonAt(time, W);
+  if (near > .001) {
+    things.push({ kind: 'perch', u: (PERCH.left + PERCH.right) / 2, v: PERCH.v, z: PERCH.top * .58 });
+    things.push({ kind: 'pigeon', ...pigeon });
+  }
   if (avenues > .01) {
     ctx.save(); ctx.beginPath(); for (const r of MANHATTAN) path(ring(r)); ctx.clip('evenodd');
     if (paving > .04) {
@@ -453,7 +471,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   }
 
   // Everything that stands up, farthest first.
-  for (const t of things) { const c = at(t.u + (t.bw || 0) / 2, t.v + (t.bh || 0) / 2, 0); t.depth = Math.hypot(c[0], c[1], c[2]); }
+  for (const t of things) { const c = at(t.u + (t.bw || 0) / 2, t.v + (t.bh || 0) / 2, t.z || 0); t.depth = Math.hypot(c[0], c[1], c[2]); }
   things.sort((a, b) => b.depth - a.depth);
   // Reuse this frame's camera and street actors, including sources behind the lens.
   // The mixer asks for positions at its own rate and only within earshot.
@@ -484,6 +502,24 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     return scene;
   };
   for (const t of things) {
+    if (t.kind === 'perch') {
+      ctx.globalAlpha = alpha * near;
+      drawPerch(ctx, at, scr, path, NEAR, F, w, h);
+      continue;
+    }
+    if (t.kind === 'pigeon') {
+      ctx.globalAlpha = alpha * near;
+      const box = drawPigeon(ctx, t, at, scr, NEAR, F, w, h);
+      if (box) {
+        objects.push([...box, 'Rock pigeon']);
+        const [x0, y0, x1, y1] = box, span = x1 - x0;
+        if (!quiet && span > 26 && span < w * .5) redInk.take(x0 - 3, y0 - 4, span + 6, y1 - y0 + 12);
+        const anchor = at(t.u, t.v, t.z + .105);
+        const name = w < 480 ? 'Rock pigeon' : 'Rock pigeon · about 32 cm, wings 60 cm across';
+        label(anchor, name, ease((.32 * F / anchor[2] - 13) / 29), true);
+      }
+      continue;
+    }
     if (t.kind === 'tower') tower(t); else if (t.kind === 'solid') { pick = mark(t.name); box(t.u, t.v, t.bw, t.bh, t.top, t.inks, t.shade, t.z0); pick = null; } else if (t.kind === 'statue') statue(t); else if (t.kind === 'car') car(t); else if (t.kind === 'dog') dog(t); else if (t.kind === 'furniture') furniture(t); else person(t);
   }
 
@@ -546,7 +582,8 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       const win = (path, s0, s1, z0, z1) => {
         let pts = [q(s0, z0), q(s1, z0), q(s1, z1), q(s0, z1)];
         if (!inFront) { if (pts.every(c => c[2] <= NEAR)) return; pts = clip(pts); if (pts.length < 3) return; }
-        pts.forEach((c, i) => { const [x, y] = scr(c); i ? path.lineTo(x, y) : path.moveTo(x, y); }); path.closePath();
+        // These panes are filled. Canvas closes each subpath when filling the batch.
+        pts.forEach((c, i) => { const [x, y] = scr(c); i ? path.lineTo(x, y) : path.moveTo(x, y); });
       };
       // How big a storey is at this wall's nearest corner decides how its windows are drawn.
       const close = 3.6 * F / Math.max(NEAR, Math.min(A[2], S[2], T[2], roof[j][2]));
@@ -557,11 +594,28 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       } else {
         // Every window drawn, lit or not exactly as the tile has it on this wall, so a wall looks
         // the same whichever way it is drawn as the view turns.
-        const off = Math.floor(hash(t.key, k, 5) * 8) * 4, lift = Math.floor(hash(k, t.key, 6) * 12) * 3.6;
-        for (let f = 1; f < nf; f++) for (let n = 0; n < Math.floor(L / 4); n++) {
-          const i = (n + off / 4) % 8, j = ((-(f + 1) - Math.round(lift / 3.6)) % 12 + 12) % 12, r = hash(i, j, 7);
-          const s0 = (n * 4 + .8) / L, s1 = (n * 4 + 3.2) / L, z0 = (f * 3.6 + .9) / top, z1 = (f * 3.6 + 2.7) / top;
-          if (r > .7) win(paths[r > .96 ? 2 : r > .86 ? 1 : 0], s0, s1, z0, z1); else if (r > .25) win(dim, s0, s1, z0, z1);
+        const off = Math.floor(hash(t.key, k, 5) * 8), lift = Math.floor(hash(k, t.key, 6) * 12);
+        const origin = windowPlanes(A), across = windowPlanes(S), up = windowPlanes(T);
+        const planes = origin.map((base, i) => [base, across[i] - base, up[i] - base]);
+        for (let f = 1; f < nf; f++) {
+          const z0 = (f * 3.6 + .9) / top, z1 = (f * 3.6 + 2.7) / top;
+          let low = 0, high = 1;
+          // A floor can cross the near plane. Bound its visible bays in wall coordinates
+          // before projecting any panes, even when a corner is behind the camera.
+          for (const [base, ds, dz] of planes) {
+            const bound = base + dz * (dz > 0 ? z1 : z0);
+            if (ds > 0) low = Math.max(low, -bound / ds);
+            else if (ds < 0) high = Math.min(high, -bound / ds);
+            else if (bound < 0) high = -1;
+            if (low >= high) break;
+          }
+          if (low >= high) continue;
+          const lights = windowLight[11 - (f + lift) % 12];
+          const end = Math.min(Math.floor(L / 4), Math.ceil(high * L / 4));
+          for (let n = Math.floor(low * L / 4); n < end; n++) {
+            const r = lights[(n + off) % 8], s0 = (n * 4 + .8) / L, s1 = (n * 4 + 3.2) / L;
+            if (r > .7) win(paths[r > .96 ? 2 : r > .86 ? 1 : 0], s0, s1, z0, z1); else if (r > .25) win(dim, s0, s1, z0, z1);
+          }
         }
       }
       if (screens) {

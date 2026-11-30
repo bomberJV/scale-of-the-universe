@@ -136,6 +136,21 @@ async function run() {
       });
       assert.ok(widths.some(w => w > 90 && w < 125), 'a wheel notch should move through intermediate widths');
       assert.equal(widths.at(-1), 130, 'six wheel lines have the same travel as 96 pixels');
+      await page.locator('#view').hover();
+      await page.mouse.wheel(0, 120);
+      await page.mouse.wheel(0, 120);
+      await page.waitForFunction(() => parseFloat(document.querySelector('#width').textContent) >= 160);
+      const retreat = await page.evaluate(async () => {
+        const canvas = document.querySelector('#view');
+        const width = () => parseFloat(document.querySelector('#width').textContent);
+        const values = [width()];
+        canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, cancelable: true }));
+        const until = performance.now() + 950;
+        do { await new Promise(requestAnimationFrame); values.push(width()); } while (performance.now() < until);
+        return values;
+      });
+      assert.ok(retreat.every((v, i) => !i || v <= retreat[i - 1]), 'reversing the mouse wheel stops outward travel');
+      assert.ok(retreat.at(-1) < retreat[0] * .72, 'the inward notch is fully delivered');
     }
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ browser: browser.version(), mobile, curb, roofs, stars, recordings: samples.size }));

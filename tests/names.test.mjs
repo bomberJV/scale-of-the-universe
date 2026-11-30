@@ -86,13 +86,12 @@ function subject(key, width, turn = null) {
   return data;
 }
 
-test('birds enter continuously from street scale without a film cue', () => {
-  for (const bird of ['pigeon', 'sparrow']) {
-    assert.equal(subject(bird, 24).fill, 0);
-    const early = subject(bird, 20).fill, nearer = subject(bird, 12).fill;
-    assert.ok(early > 0 && early < .3);
-    assert.ok(nearer > .6 && nearer > early);
-  }
+test('the sparrow enters from street scale and the close-up leaves the pigeon to the street camera', () => {
+  assert.equal(subject('sparrow', 24).fill, 0);
+  const early = subject('sparrow', 20).fill, nearer = subject('sparrow', 12).fill;
+  assert.ok(early > 0 && early < .3);
+  assert.ok(nearer > .6 && nearer > early);
+  for (const width of [20, 4, 1.4, .6]) assert.equal(subject('pigeon', width).fill, 0);
 });
 
 test('the projected pore rim persists as individual subunits resolve', () => {

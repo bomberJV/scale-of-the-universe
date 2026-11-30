@@ -4,6 +4,7 @@
 // pull back from the Earth to the Milky Way (cosmicZoom), then the galaxies beyond (far.js).
 import { globe, below, prepareGlobe } from "./earth.js";
 import { city as street } from "./city.js";
+import { WheelZoom, wheelTravel } from "./wheel-zoom.js";
 import { sound } from "./sound.js";
 import { NOTES, STOP_NOTES, noteFor } from "./notes.js";
 import { air } from "./small.js";
@@ -88,6 +89,7 @@ function limit(W) {
 }
 let w = 0, h = 0, range = null, lw = Math.log10(90), playing = false, dirty = true, last = 0, clock = 0, seenPuppy = null;
 let flight = null, gestureTarget = null, gestureRate = 18;
+const wheelZoom = new WheelZoom();
 let listenToStreet = null;
 const field = { view: V, bee: null, stars: [] };
 function hearSource(id, x, y, depth, level) {
@@ -206,19 +208,20 @@ function draw() {
     }
     // The street stays behind the small things, going out of focus the way it would behind a
     // macro lens, until it fades between a hair's width and a virus's.
-    const locked = below(W, 3e3, 3e4), Vc = blend(R, cityPose(), locked);
-    if (W >= 2) {
+    const locked = below(W, 3e3, 3e4), Vc = blend(R, cityPose(), locked), streetFocus = .65;
+    if (W >= streetFocus) {
       cityFound = street(ctx, w, h, W, clock, 1, Vc, locked, barking());
       seenPuppy = cityFound.puppy; listenToStreet = cityFound.listen;
     }
     else {
       const keep = 1 - below(W, 5e-6, 2e-3);
       if (keep > .01) {
-        const soft = clamp(Math.log10(2 / W) * 4.5, 0, 14), s = clamp(1 / (1 + soft / 4), .3, 1), ow = Math.max(1, Math.round(w * s)), oh = Math.max(1, Math.round(h * s));
+        const soft = clamp(Math.log10(streetFocus / W) * 4.5, 0, 14), s = clamp(1 / (1 + soft / 4), .3, 1), ow = Math.max(1, Math.round(w * s)), oh = Math.max(1, Math.round(h * s));
         back ??= document.createElement("canvas"); if (back.width !== ow || back.height !== oh) { back.width = ow; back.height = oh; }
         const b = back.getContext("2d"); b.setTransform(s, 0, 0, s, 0, 0); b.globalAlpha = 1; b.fillStyle = "#0c1512"; b.fillRect(0, 0, w, h);
         const background = street(b, w, h, W, clock, 1, Vc, locked, barking(), soft > 2);
-        seenPuppy = soft > 2 ? null : background.puppy; listenToStreet = background.listen;
+        cityFound = soft <= 2 ? background : null;
+        seenPuppy = cityFound && cityFound.puppy; listenToStreet = background.listen;
         ctx.save(); ctx.globalAlpha = keep; if (soft > .5) ctx.filter = `blur(${(soft * s).toFixed(1)}px)`; ctx.drawImage(back, 0, 0, w, h); ctx.restore();
         // A veil, so what is in focus stands out.
         ctx.save(); ctx.globalAlpha = keep * clamp(soft / 14, 0, .45); ctx.fillStyle = "#0a120f"; ctx.fillRect(0, 0, w, h); ctx.restore();
@@ -296,32 +299,38 @@ let lastBark = -10;
 const barking = () => Math.max(0, 1 - (now() - lastBark) / .5);
 
 function set(l) { lw = clamp(l, range.min, range.max); dirty = true; }
+function stopGesture() { gestureTarget = null; wheelZoom.clear(); }
 function travel(l) {
   if (!range) return;
   const to = clamp(l, range.min, range.max), distance = Math.abs(to - lw);
-  gestureTarget = null; flight = null; setPlaying(false);
+  stopGesture(); flight = null; setPlaying(false);
   if (reduced || distance < .002) { set(to); return; }
   flight = { from: lw, to, elapsed: 0, duration: Math.min(3.5, .28 + .5 * Math.sqrt(distance)) };
 }
-function nudge(delta, rate) {
+function nudge(delta, rate, stepped = false, at = 0) {
   if (!range || !delta || !Number.isFinite(delta)) return;
   // Reversing direction catches the camera immediately, even during a long stop-to-stop trip.
   const pending = gestureTarget !== null && (gestureTarget - lw) * delta > 0;
   const to = clamp((pending ? gestureTarget : lw) + delta, range.min, range.max);
   flight = null; setPlaying(false);
-  if (reduced) { gestureTarget = null; set(to); }
-  else { gestureTarget = to; gestureRate = rate; }
+  if (reduced) { stopGesture(); set(to); return; }
+  if (stepped) wheelZoom.retarget(lw, to, at, pending);
+  else wheelZoom.clear();
+  gestureTarget = to; gestureRate = rate;
 }
 function setPlaying(on) {
   if (playing === on) return;
   playing = on; play.setAttribute("aria-pressed", String(on)); play.querySelector("span").textContent = on ? "Pause" : "Zoom out";
-  if (on) { flight = null; gestureTarget = null; if (lw > range.max - .05) set(range.min); }
+  if (on) { flight = null; stopGesture(); if (lw > range.max - .05) set(range.min); }
 }
 
 function frame(now) {
   const elapsed = last ? clamp((now - last) / 1000, 0, .15) : 0, dt = Math.min(.05, elapsed); last = now;
   if (!reduced) clock += dt;
-  if (gestureTarget !== null) {
+  if (wheelZoom.target !== null) {
+    set(wheelZoom.sample(now));
+    if (wheelZoom.target === null) gestureTarget = null;
+  } else if (gestureTarget !== null) {
     const d = gestureTarget - lw;
     if (Math.abs(d) < .0003) { set(gestureTarget); gestureTarget = null; }
     else set(lw + d * -Math.expm1(-gestureRate * elapsed));
@@ -397,13 +406,12 @@ $("#note-close").addEventListener("click", closeNote);
 addEventListener("keydown", e => { if (e.key === "Escape" && !panel.hidden) closeNote(); });
 $("#here-more").addEventListener("click", () => { const key = STOP_NOTES[$("#here").textContent]; if (key) openNote({ key, ...NOTES[key] }); });
 
-slider.addEventListener("input", () => { flight = null; gestureTarget = null; setPlaying(false); set(range.min + slider.value / 1000 * (range.max - range.min)); });
+slider.addEventListener("input", () => { flight = null; stopGesture(); setPlaying(false); set(range.min + slider.value / 1000 * (range.max - range.min)); });
 play.addEventListener("click", () => setPlaying(!playing));
 canvas.addEventListener("wheel", e => {
   e.preventDefault();
-  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? h : 1;
-  const pixels = clamp(e.deltaY * unit, -200, 200);
-  nudge(pixels * (e.ctrlKey ? .0044 : .0016), e.ctrlKey ? 28 : 18);
+  const at = performance.now(), stepped = wheelZoom.isStepped(e, at);
+  nudge(wheelTravel(e, h, stepped), e.ctrlKey ? 28 : 18, stepped, at);
 }, { passive: false });
 canvas.addEventListener("keydown", e => {
   const turn = { a: [-24, 0], d: [24, 0], w: [0, -24], s: [0, 24] }[e.key];

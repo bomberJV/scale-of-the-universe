@@ -437,9 +437,15 @@ const redSizes = (() => {
       }
     }
     H.dim(q([-.55, -.22, 0]), q([.48, -.22, 0]), [0, -1, 0], -.3 * L, Math.round(L * 100) + ' cm', { focus: f });
-    H.name(q([.1, .5, 0]), name, { focus: f, leader: true });
+    // The explorer also picks the bird by this point and diameter. Use its body centre and
+    // real wingspan there so tapping the nearby pigeon cannot select empty air around a sparrow.
+    const street = H.pl.view.explorer;
+    H.name(q(street ? [0, .06, 0] : [.1, .5, 0]), name, { focus: f, leader: true, size: street ? K.span : undefined });
   }
-  function pigeon(B, t, view) { const a = view.explorer ? presence(PIGEON.span, view.S, [1, 2.4]) : between(view.S, 7, 4, .78, .58); if (a > .01) flier(B, t, PIGEON, a, B.focus, 'Rock pigeon · about 32 cm, wings 60 cm across'); }
+  function pigeon(B, t, view) {
+    // The explorer draws its pigeon in the street camera, perched on the barrier.
+    if (view.explorer) return;
+    const a = between(view.S, 7, 4, .78, .58); if (a > .01) flier(B, t, PIGEON, a, B.focus, 'Rock pigeon · about 32 cm, wings 60 cm across'); }
   function sparrow(B, t, view) { const a = view.explorer ? presence(SPARROW.span, view.S, [1, 2.4]) : between(view.S, 3, 1.8, .36, .27); if (a > .01) flier(B, t, SPARROW, a, B.focus, 'House sparrow · about 16 cm long'); }
   // How the things in the air move (Brandon, 2026-11-21: "how things come in and where they are
   // placed like the birds flying in and the mosquito it feels kinda clunky"). None crosses the
@@ -1230,8 +1236,8 @@ const redSizes = (() => {
   const THINGS = [
     { key: 'street', span: null, travel: 10, hold: 44, unit: 1, c: [0, HAND.aim, 0], d: [0, 0, 0], rot: I3, build: street, street: true },
     { key: 'pigeon', title: 'Rock pigeon', note: 'About 32 cm long, wings 60 cm across', span: 1.1, travel: 14, hold: 8, unit: 1, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: pigeon, aside: true, fly: FLY.pigeon },
-    { key: 'sparrow', title: 'House sparrow', note: 'About 16 cm long', span: .5, travel: 12, hold: 8, unit: 1, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: sparrow, aside: true, fly: FLY.sparrow },
-    { key: 'leaf', title: 'Oak leaf', note: 'About 12 cm long', span: .3, travel: 12, hold: 8, unit: 1, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: leaf, aside: true, fly: FLY.leaf },
+    { key: 'sparrow', title: 'House sparrow', note: 'About 16 cm long', span: .5, travel: 12, hold: 8, unit: 1, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: sparrow, aside: true, fly: FLY.sparrow, streetOffset: [.12, -.035, .008] },
+    { key: 'leaf', title: 'Oak leaf', note: 'About 12 cm long', span: .3, travel: 12, hold: 8, unit: 1, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: leaf, aside: true, fly: FLY.leaf, streetOffset: [.058, -.028, -.015] },
     { key: 'bee', title: 'Honey bee', note: 'A worker, 12 to 15 millimetres', span: 3.4e-2, travel: 14, unit: 1e-3, c: [0, 0, 0], d: [.004, HAND.aim + .012, .04], rot: BEE_ROT, build: bee, aside: true, fly: FLY.bee },
     // A stop with nothing of its own to build: the grain is drawn with the droplet's air.
     { key: 'sand', title: 'Grain of sand', note: 'About half a millimetre', span: 3e-3, travel: 12, unit: 1e-6, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null, aside: true },
@@ -1456,7 +1462,10 @@ const redSizes = (() => {
     // clock; it is named while it is inside the frame.
     const seen = [], HUB = THINGS[index.droplet].pos;
     for (const [i, t] of THINGS.entries()) if (t.fly) {
-      const f = t.fly(time), arrived = o.explorer ? narrowing(W, 24, 8) : ease((view.at - STREET.arrive) / 10); t.pos = add(HUB, f.at); t.rot = f.rot; t.shows = f.show * arrived;
+      const f = t.fly(time), arrived = o.explorer ? narrowing(W, 24, 8) : ease((view.at - STREET.arrive) / 10);
+      // Give the little fliers their own patch of air beside the barrier where the pigeon rests.
+      const home = o.explorer && t.streetOffset ? add(HUB, t.streetOffset) : HUB;
+      t.pos = add(home, f.at); t.rot = f.rot; t.shows = f.show * arrived;
       f.show *= arrived;
       const q = view.screen(apply(view.R, sub(t.pos, C)));
       seen[i] = f.show * (1 - ease((Math.max(Math.abs(q[0] - w / 2) / (w / 2), Math.abs(q[1] - h / 2) / (h / 2)) - .7) / .3)) * (1 - ease((-Math.log(S / t.span) - .5) / .4)) * (1 - ease((Math.log(S / t.span) - 2.6) / .7));

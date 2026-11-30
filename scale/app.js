@@ -3,7 +3,10 @@
 // drawn by small.js), New York and the globe (earth.js), the homepage's
 // pull back from the Earth to the Milky Way (cosmicZoom), then the galaxies beyond (far.js).
 import { globe, below, prepareGlobe } from "./earth.js";
-import { city as street } from "./city.js";
+import { city as street, cityViews } from "./city.js";
+import { cityActivity } from "./city-activity.js";
+import { prepareBoroughMap } from "./boroughs.js";
+import { chromosomeFigure } from "./chromosome-figure.js";
 import { WheelZoom, wheelTravel } from "./wheel-zoom.js";
 import { sound } from "./sound.js";
 import { NOTES, STOP_NOTES, noteFor } from "./notes.js";
@@ -25,6 +28,25 @@ const canvas = $("#view"), ctx = canvas.getContext("2d"), slider = $("#scale"), 
 const strip = $("#waves") || canvas.insertAdjacentElement("afterend", Object.assign(document.createElement("canvas"), { id: "waves" })), sctx = strip.getContext("2d");
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const mapPicker = $("#city-location"), cityTools = $("#city-tools"), cityTime = $("#city-time");
+const localTime = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+function updateCityTime() {
+  const date = new Date(), activity = cityActivity(date);
+  const level = activity.boroughs[mapView.name || "Manhattan"];
+  const traffic = level < .43 ? "light traffic" : level < .76 ? "moderate traffic" : "heavy traffic";
+  cityTime.textContent = localTime.format(date);
+  $("#city-pattern").textContent = "Typically " + traffic;
+  dirty = true;
+}
+let mapView = cityViews.midtown, mapCentre = [...mapView.centre];
+// The regional map and the close street view share a continuous camera move into the crossing.
+const mapWeight = W => (1 - below(W, 1300, 14000)) * below(W, 1.2e5, 4e5);
+function chooseMap(view) {
+  mapView = view;
+  updateCityTime();
+  if (reduced) mapCentre = [...view.centre];
+  lastWidth = null; dirty = true;
+}
 // The visitor's turn of the scene: a rotation in the frame's own axes (x right, y down, z away),
 // applied about the middle of the frame (about the Milky Way, past it).
 let R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], V = R, turnedView = false;
@@ -91,7 +113,7 @@ let w = 0, h = 0, range = null, lw = Math.log10(90), playing = false, dirty = tr
 let flight = null, gestureTarget = null, gestureRate = 18;
 const wheelZoom = new WheelZoom();
 let listenToStreet = null;
-const field = { view: V, bee: null, stars: [] };
+const field = { view: V, bee: null, stars: [], particles: [] };
 function hearSource(id, x, y, depth, level) {
   if (x < 0 || x > w || y < 0 || y > h || level < .025) return;
   field.stars.push({ id, pan: 2 * x / w - 1, depth: clamp(depth, 0, 1), level: clamp(level, 0, 1) });
@@ -100,7 +122,7 @@ function hearSource(id, x, y, depth, level) {
 // Where the frame stops on the way: a name, the frame's width in metres, and what is in it.
 // The small ones are the shared zoom's own stops (smallest first); their widths are set for the
 // frame's shape in measure().
-const SMALL = redSizes.STOPS.filter(s => s.title).reverse();
+const SMALL = redSizes.explorerStops.filter(s => s.title).reverse();
 const STOPS = [
   ...SMALL.map(s => [s.title, null, s.note]), ["Cars", 22, "A yellow cab, a sedan, an SUV and a pickup, 4.6 to 5.9 m"],
   ["Trucks and buses", 55, "A van, box, garbage and tractor-trailer trucks, and buses, 6 to 18.5 m"], ["Times Square", 90, "Broadway at Seventh Avenue"], ["Titanic", 520, "269 m long, set down on Seventh Avenue for scale"], ["Midtown’s towers", 3200, "The Empire State Building, 443 m, and its tall neighbours"],
@@ -116,7 +138,10 @@ STOPS.forEach(s => {
   const li = document.createElement("li"), b = document.createElement("button");
   b.type = "button"; b.dataset.stop = s.name.toLowerCase().replace(/[^a-z]+/g, "-"); b.textContent = s.name;
   s.button = b;
-  b.addEventListener("click", () => travel(s.logWidth));
+  b.addEventListener("click", () => {
+    if (mapView !== cityViews.midtown) { mapPicker.value = "midtown"; chooseMap(cityViews.midtown); }
+    travel(s.logWidth);
+  });
   li.append(b); list.prepend(li);
 });
 
@@ -188,7 +213,7 @@ function draw() {
   if (lw > 4.5) prepareGlobe(wakeFrame);
   texts = []; redInk.begin(); redInk.take(0, 0, 220, 86);       // names keep off the frame-width readout
   limit(W); V = blend(R, cityPose(), city(W));
-  field.view = V; field.bee = null; field.stars.length = 0;
+  field.view = V; field.bee = null; field.stars.length = field.particles.length = 0;
   const source = sound.active ? hearSource : null;
   // The surveys' galaxies are fetched once the frame is out past the Earth, before they are needed.
   if (lw > range.globe) far.load(() => { dirty = true; });
@@ -210,7 +235,8 @@ function draw() {
     // macro lens, until it fades between a hair's width and a virus's.
     const locked = below(W, 3e3, 3e4), Vc = blend(R, cityPose(), locked), streetFocus = .65;
     if (W >= streetFocus) {
-      cityFound = street(ctx, w, h, W, clock, 1, Vc, locked, barking());
+      const weight = mapWeight(W), centre = cityViews.midtown.centre.map((v, i) => v + (mapCentre[i] - v) * weight);
+      cityFound = street(ctx, w, h, W, clock, 1, Vc, locked, barking(), false, centre);
       seenPuppy = cityFound.puppy; listenToStreet = cityFound.listen;
     }
     else {
@@ -227,7 +253,7 @@ function draw() {
         ctx.save(); ctx.globalAlpha = keep * clamp(soft / 14, 0, .45); ctx.fillStyle = "#0a120f"; ctx.fillRect(0, 0, w, h); ctx.restore();
       }
     }
-    if (W < 24) { ctx.save(); field.bee = air(ctx, w, h, W, clock, V); ctx.restore(); }
+    if (W < 24) { ctx.save(); field.bee = air(ctx, w, h, W, clock, V, sound.active ? field.particles : null); ctx.restore(); }
   } else if (lw <= range.galaxy) {
     studioScenes.field(ctx, w, h, "#10121c"); Z.beyond(0);
     Z.draw(ctx, w, h, 0, qFor(lw), null, 0, 1, 0, null, turnedView ? V : null, 1, source);
@@ -270,18 +296,29 @@ function readout() {
   if (!resized && lw === lastWidth) return;
   lastWidth = lw; lastRange = range;
   const W = 10 ** lw;
+  cityTools.hidden = W < 4 || W > 2e5;
+  if (!flight && mapView.name && (W <= 1300 || W >= 4e5)) {
+    mapPicker.value = "midtown";
+    chooseMap(cityViews.midtown);
+  }
   const width = human(W), power = lw.toFixed(1).replace("-", "−");
   if (widthText.textContent !== width) { widthText.textContent = width; slider.setAttribute("aria-valuetext", width + " across"); }
   if (powerText.textContent !== power) powerText.textContent = power;
   slider.value = Math.round((lw - range.min) / (range.max - range.min) * 1000);
   let best = STOPS[0];
   for (const stop of STOPS) if (Math.abs(stop.logWidth - lw) < Math.abs(best.logWidth - lw)) best = stop;
+  const returning = mapView.name && W < 14000 && W > 1300;
+  const borough = mapView.name && (mapWeight(W) > .6 || returning) ? mapView : null;
+  if (borough) best = STOPS.find(s => s.name === "New York");
   if (best !== activeStop) {
     activeStop?.button.removeAttribute("aria-current");
     best.button.setAttribute("aria-current", "true");
-    here.textContent = best.name; hereNote.textContent = best.note;
     activeStop = best;
   }
+  const caption = borough || best;
+  if (here.textContent !== caption.name) here.textContent = caption.name;
+  const note = returning ? "The camera follows the route back toward the Times Square crossing." : caption.note;
+  if (hereNote.textContent !== note) hereNote.textContent = note;
   if (!flight && (best !== railStop || resized)) {
     railStop = best;
     const b = best.button;
@@ -324,9 +361,18 @@ function setPlaying(on) {
   if (on) { flight = null; stopGesture(); if (lw > range.max - .05) set(range.min); }
 }
 
+let lastCityDraw = 0;
 function frame(now) {
   const elapsed = last ? clamp((now - last) / 1000, 0, .15) : 0, dt = Math.min(.05, elapsed); last = now;
   if (!reduced) clock += dt;
+  if (mapCentre.some((v, i) => v !== mapView.centre[i])) {
+    const k = -Math.expm1(-5 * elapsed);
+    mapCentre = mapCentre.map((v, i) => {
+      const target = mapView.centre[i];
+      return Math.abs(target - v) < 8 ? target : v + (target - v) * k;
+    });
+    dirty = true;
+  }
   if (wheelZoom.target !== null) {
     set(wheelZoom.sample(now));
     if (wheelZoom.target === null) gestureTarget = null;
@@ -341,11 +387,12 @@ function frame(now) {
     else set(flight.from + (flight.to - flight.from) * t * t * (3 - 2 * t));
   } else if (playing) { set(lw + .42 * dt); if (lw >= range.max) setPlaying(false); }
   // The street and the air move continuously. The galaxy requests frames as its stars load and twinkle.
-  const moving = !reduced && !document.hidden && lw < 3;
+  const moving = !reduced && !document.hidden && (lw < 3 || (lw < 5.14 && now - lastCityDraw >= 80));
   if (w && range && (dirty || moving)) {
     // draw() can request the next frame, including on the first jump to the Milky Way.
     dirty = false;
     draw();
+    lastCityDraw = now;
     readout();
     if (settling) dirty = true;
   } else if (w && range && wavesMove && !reduced && !document.hidden) drawWaves();
@@ -388,6 +435,7 @@ function openNote(note, label = "") {
   $("#note-kind").textContent = note.kind.toUpperCase();
   $("#note-title").textContent = note.title;
   const body = $("#note-body"); body.replaceChildren(...note.body.map(t => Object.assign(document.createElement("p"), { textContent: t })));
+  if (note.key === "chromosome") body.firstElementChild.after(chromosomeFigure());
   const facts = $("#note-facts"); facts.replaceChildren(...note.facts.flatMap(([k, v]) => [Object.assign(document.createElement("dt"), { textContent: k }), Object.assign(document.createElement("dd"), { textContent: v })]));
   facts.hidden = !note.facts.length;
   const read = $("#note-read"), list = read.querySelector("ul");
@@ -404,7 +452,13 @@ function closeNote() {
 }
 $("#note-close").addEventListener("click", closeNote);
 addEventListener("keydown", e => { if (e.key === "Escape" && !panel.hidden) closeNote(); });
-$("#here-more").addEventListener("click", () => { const key = STOP_NOTES[$("#here").textContent]; if (key) openNote({ key, ...NOTES[key] }); });
+$("#here-more").addEventListener("click", () => { const name = here.textContent, key = STOP_NOTES[name] || name.toLowerCase(); if (NOTES[key]) openNote({ key, ...NOTES[key] }); });
+mapPicker.addEventListener("change", () => {
+  const view = cityViews[mapPicker.value];
+  chooseMap(view); travel(Math.log10(view.width));
+});
+updateCityTime();
+setInterval(updateCityTime, 30000);
 
 slider.addEventListener("input", () => { flight = null; stopGesture(); setPlaying(false); set(range.min + slider.value / 1000 * (range.max - range.min)); });
 play.addEventListener("click", () => setPlaying(!playing));
@@ -464,6 +518,7 @@ $("#level").addEventListener("click", () => setTurned(false));
 
 function wakeFrame() { dirty = true; }
 Z.onFrame(wakeFrame);
+prepareBoroughMap(wakeFrame);
 if (typeof pageTheme !== "undefined") pageTheme.onChange(() => { dirty = true; });
 new ResizeObserver(resize).observe(canvas);
 requestAnimationFrame(frame);

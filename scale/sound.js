@@ -34,11 +34,6 @@ function connectScore() {
     source.connect(filter).connect(amp).connect(out); source.start(0, Math.random() * 2);
   }
 
-  const small = layer(-36, -33.3);
-  tone(small, 165, .019); tone(small, 247.5, .009, 'sine', .07);
-  air(layer(-33.3, -19.6), 2000, .8, .018);
-  const particles = layer(-19.6, -12.6);
-  tone(particles, 58, .033, 'triangle', 2, .22); air(particles, 275, 1.2, .055);
   const fluid = layer(-11.8, -3.4);
   air(fluid, 430, 1.4, .07); tone(fluid, 108, .014, 'sine', .57, .48);
 }

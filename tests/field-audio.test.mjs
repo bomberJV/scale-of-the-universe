@@ -20,6 +20,18 @@ test('a bee, a wet droplet and an atom each bring up their own foreground', () =
   assert.ok(Object.values(fieldLevels(2)).every(level => level === 0));
 });
 
+test('the subatomic score crossfades through nucleus, quark field, unmeasured interval and Planck scales', () => {
+  for (let width = -35; width < -10; width += .04) {
+    const { planck, unknown, quarks, nucleus, fizz } = fieldLevels(width);
+    assert.ok(Math.max(planck, unknown, quarks, nucleus, fizz) > .30, 'silent transition at ' + width);
+  }
+  const nucleus = fieldLevels(-13.65), proton = fieldLevels(-14.35), quark = fieldLevels(-17.40);
+  assert.equal(nucleus.nucleus, 1); assert.equal(nucleus.quarks, 0);
+  assert.ok(proton.nucleus > .2 && proton.quarks > .2);
+  assert.equal(quark.quarks, 1); assert.equal(quark.nucleus, 0);
+  assert.deepEqual([fieldLevels(-26).unknown, fieldLevels(-26).planck, fieldLevels(-34.4).planck], [1, 0, 1]);
+});
+
 test('turning the globe moves a fixed source across the stereo field and behind the listener', () => {
   const point = [.6, 0, -.8];
   const front = projectedSource(point);

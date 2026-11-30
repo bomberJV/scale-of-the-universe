@@ -203,7 +203,7 @@ const redSizes = (() => {
     };
     // A radius: from the centre c out to the edge point e.
     B.radius = (c, e, text, f = focus) => { if (f > .02) { const p = pl.s(c), q = pl.s(e); dims.push({ a: p, b: q, A: p, B: q, text, alpha: alpha * f, radius: true, size: SIZE }); } };
-    B.name = (c, text, o = {}) => { const f = o.focus ?? focus; if (f > .02) names.push({ at: pl.s(c), lines: linesOf(text), alpha: alpha * f, leader: o.leader, size: o.size ?? SIZE }); };
+    B.name = (c, text, o = {}) => { const f = o.focus ?? focus; if (f > .02) names.push({ at: pl.s(c), lines: linesOf(text), alpha: alpha * f, leader: o.leader, size: o.size ?? SIZE, priority: o.priority, hitRadius: o.hitRadius, pickOnly: o.pickOnly, caption: o.caption ?? 1 }); };
     return B;
   }
   // A shaded ellipse.
@@ -715,11 +715,11 @@ const redSizes = (() => {
     C.p(CELL_EDGE.map(([x, y]) => [x, y, 1]), '#7a4a6a', { alpha: .18, edge: '#ffd8ea', edgeAlpha: .4, edgeWidth: .8, plain: true, bias: 1 });
     // The nucleus, the membrane over it, the nucleolus seen through it.
     const nuc = between(S, 5e-4, 1.6e-4, 1.8e-6, 9e-7);
-    C.e(NUC.c, NUC.r, '#5d4c9c', { alpha: nuc * .95 });
+    C.e(NUC.c, NUC.r, '#5d4c9c', { alpha: nuc * (view.explorer ? .58 : .95) });
     C.e(NUCLEOLUS.c, NUCLEOLUS.r, '#8a6fd6', { alpha: nuc * .45, bias: 2.4 });
     C.e(NUC.c, [5.2, 5.2, 2.9], '#7a4a6a', { alpha: nuc * .14, bias: .8 });
     // Organelles: mitochondria with their folds, vesicles, the rough ER round the nucleus, the Golgi.
-    const org = between(S, 2.2e-4, 8e-5, 2.6e-6, 1.3e-6), O = C.as(C.alpha * org);
+    const org = between(S, 2.2e-4, 8e-5, 2.6e-6, 1.3e-6)*(view.explorer ? 1-.9*narrowing(S,12e-6,3.8e-6) : 1), O = C.as(C.alpha * org);
     if (org > .01) {
       for (const m of MITO) {
         O.k(m.a, .28, m.b, .28, '#c4644a');
@@ -748,7 +748,13 @@ const redSizes = (() => {
         const d = [Math.cos(ang + t * .02), Math.sin(ang + t * .02), 0], a = add([x, y, 1.5], times(d, -.8)), b = add([x, y, 1.5], times(d, .8));
         for (let f = 0; f < 4; f++) { const pts = []; for (let s = 0; s <= 24; s++) { const u = s / 24; pts.push(add(add(a, times(d, -u * 5)), [-d[1] * ((f - 1.5) * .25 + Math.sin(u * 14 - t * 5 + f) * .35 * u), d[0] * ((f - 1.5) * .25 + Math.sin(u * 14 - t * 5 + f) * .35 * u), .1 * f])); } G.l(pts, .025, '#b5ee62', { alpha: .7, min: .5 }); }
         G.k(a, .45, b, .45, '#7fae4a');
-        if (n < 2) for (let p = 0; p < 3; p++) phage(G, add(add([x, y, 1.95], times(d, -.5 + p * .5)), [0, 0, 0]), (p - 1) * .35, d);
+        if (n < 2) for (let p = 0; p < 3; p++) {
+          const foot = add([x,y,1.95],times(d,-.5+p*.5));
+          phage(G,foot,(p-1)*.35,d);
+          if (view.explorer) G.name(add(foot,[0,0,.15]), 'Bacteriophage T4', {
+            focus: ease((G.px*.23-2)/7), size: 230e-9, hitRadius: G.px*.12, pickOnly: p!==1, leader: true
+          });
+        }
         if (!n) { G.dim(a, b, [0, -1, 0], -(y - 1.1), '2 µm', { focus: nucF, short: true, size: 3.6e-6 }); G.name(add(b, [.5, .8, 0]), 'E. coli · about 2 µm long', { size: 3.6e-6, focus: nucF, leader: true }); }
       }
       G.name(STREP[6], 'Streptococcus · about 1 µm each, in chains', { size: 4e-6, focus: nucF, leader: true });
@@ -776,6 +782,7 @@ const redSizes = (() => {
   const VIRUSES = [['flu', [-680, -170, 150]], ['covid', [300, -200, 170]], ['flu', [560, 330, 260]], ['rhino', [150, 260, 70]], ['rhino', [188, 236, 78]], ['rhino', [170, 292, 92]], ['covid', [-420, -330, 210]]];
   const RIBOSOMES = (() => { const r = seeded(29), out = []; while (out.length < 34) { const p = [(r() - .5) * 1700, (r() - .5) * 1300, 30 + r() * 200]; if (Math.hypot(p[0], p[1]) > 120 && Math.hypot(...sub(p, ADENO)) > 110 && VIRUSES.every(([, c]) => Math.hypot(...sub(p, c)) > 90)) out.push(p); } return out; })();
   const FLU_SPIKES = fib(64), COVID_SPIKES = fib(28);
+  const nearbyComparisons = [['flu',[-126,-114,75]],['covid',[155,110,86]],['rhino',[92,-110,52]]];
   // Subtle variations in the drawn membrane help the eye track the same patch while zooming.
   const membraneGrain = (() => {
     const random = seeded(314);
@@ -787,10 +794,13 @@ const redSizes = (() => {
     });
   })();
   function envelope(B, t, view) {
-    const S = view.S, a = between(S, 1.8e-5, 3.2e-6, 260e-9, 78e-9), vir = between(S, 4.8e-6, 1.2e-6, 110e-9, 55e-9); if (a < .01 && vir < .01) return;
+    const S = view.S;
+    const a = view.explorer ? between(S,42e-6,3.2e-6,390e-9,123e-9) : between(S,1.8e-5,3.2e-6,260e-9,78e-9);
+    const vir = between(S,4.8e-6,1.2e-6,view.explorer?340e-9:110e-9,view.explorer?155e-9:55e-9);
+    if (a < .006 && vir < .006) return;
     const here = B.pl.middle(), R = Math.min(.62 * Math.hypot(view.W, view.W * view.h / view.w) / 1e-9, 1600), sheet = '#7f6aa8', pore = '#b9a6e0';
     if (a > .01) {
-      const E = B.as(B.alpha * a), backing = narrowing(S, 8e-6, 2.7e-6);
+      const E = B.as(B.alpha * a), backing = view.explorer ? narrowing(S, 3e-6, .65e-6)*.76 : narrowing(S, 8e-6, 2.7e-6);
       E.disc([here[0], here[1], 0], [1, 0, 0], [0, 1, 0], R, ctx => { const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1); g.addColorStop(0, sheet + 'e0'); g.addColorStop(.75, sheet + 'c0'); g.addColorStop(1, sheet + '00'); ctx.globalAlpha = E.alpha * backing; ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 1, 0, TAU); ctx.fill(); }, E.pl.s([0, 0, -30])[2]);
       const detail = ease((B.px * 120 - 9) / 36);
       const relief = ease((E.px * 20 - 1.5) / 9) * backing;
@@ -798,7 +808,8 @@ const redSizes = (() => {
         const near = 1 - ease((Math.hypot(g.x - here[0], g.y - here[1]) / R - .67) / .37);
         if (near > .01) E.l(g.stroke, 1.8, g.bright ? '#ccbbe0' : '#443958', { min: .48, alpha: relief * near * .21 });
       }
-      for (const [x, y] of PORES) {
+      if (view.explorer) drawSurfacePores(E, view, detail, pore);
+      else for (const [x, y] of PORES) {
         const far = Math.hypot(x - here[0], y - here[1]) / R;
         if (far >= .95) continue;
         const P = E.as(E.alpha * (1 - ease((far - .64) / .31)));
@@ -829,7 +840,7 @@ const redSizes = (() => {
       // A microtubule over the envelope, 25 nm across, and a kinesin walking along it with a
       // vesicle: two heads stepping 8 nm at a time on a stalk about 80 nm long (Vale 2003).
       // Where they are is drawn.
-      const MT = 230, kin = ((t * 16) % 560) - 300, step = (t * 2) % 2, lead = step < 1 ? 1 : 0, Y = -150;
+      const MT = 230, kin = ((t * 16) % 560) - 300, step = (t * 2) % 2, lead = step < 1 ? 1 : 0, Y = view.explorer ? -340 : -150;
       E.k([-1600, Y, MT], 12.5, [1600, Y, MT], 12.5, '#7fc8b4', { alpha: .9 });
       const subunits = ease((E.px * 8 - 1.5) / 3.5);
       for (let x = -1600; x < 1600; x += 8) if (Math.abs(x - kin) < 400 && subunits > .01) E.f([x, Y, MT + 12.5], (ctx, s) => { ctx.globalAlpha = E.alpha * subunits * .35; ctx.fillStyle = '#c9f0e4'; ctx.fillRect(s[0] - .5, s[1] - .5, 1, 1); });
@@ -841,25 +852,34 @@ const redSizes = (() => {
     if (vir < .01) return;
     const V = B.as(B.alpha * vir), spin = t * .05;
     // The adenovirus over the pore: its shell, with a fibre and knob at each corner.
-    const ac = ADENO, corners = icosa(V, ac, 45, '#6fbf8a', mul(rotZ(.3 + spin), rotX(.55)));
+    const ac = view.explorer ? [-132,82,78] : ADENO, corners = icosa(V, ac, 45, '#6fbf8a', mul(rotZ(.3 + spin), rotX(.55)));
     for (const v of corners) { const d = unit(sub(v, ac)), end = add(v, times(d, 28)); V.k(v, 1.3, end, 1.1, '#b8f0c8'); V.e(end, [4.5, 4.5, 4.5], '#b8f0c8'); }
     V.dim([ac[0] - 45, ac[1], ac[2]], [ac[0] + 45, ac[1], ac[2]], [0, 1, 0], ac[1] + 110, '90 nm');
-    V.name([ac[0] - 20, ac[1] + 30, ac[2] + 30], 'Adenovirus · about 90 nm, docking at a pore', { size: 1.6e-7, leader: true });
+    if (view.explorer) V.name(ac, 'Adenovirus', { focus: ease((B.px*90-1)/4), caption: ease((B.px*90-11)/10), size: 90e-9, hitRadius: 55*B.px, leader: true, priority: true });
+    else V.name([ac[0] - 20, ac[1] + 30, ac[2] + 30], 'Adenovirus · about 90 nm, docking at a pore', { size: 1.6e-7, leader: true });
     // Of several alike (two influenza viruses, three rhinoviruses, the ribosomes), the one named is
     // the one nearest the middle of the frame: naming the first in the list left the one in view
     // without a name whenever the first was outside the frame.
     const off = p => { const q = V.pl.s(p); return Math.max(Math.abs(q[0] - view.w / 2) / view.w, Math.abs(q[1] - view.h / 2) / view.h); };   // as a share of the frame, so one inside it wins
     const nearest = {};
     for (const [n, [kind, c0]] of VIRUSES.entries()) if (nearest[kind] === undefined || off(c0) < off(VIRUSES[nearest[kind]][1])) nearest[kind] = n;
-    for (const [n, [kind, c0]] of VIRUSES.entries()) {
+    for (const [n, [kind, c0]] of (view.explorer ? nearbyComparisons : VIRUSES).entries()) {
       const c = add(c0, [Math.sin(t * .4 + n) * 4, Math.cos(t * .3 + n) * 4, 0]), q = mul(rotZ(n + spin), rotX(n * .7));
       if (kind === 'flu') { V.e(c, [50, 50, 50], '#5f8fbf'); FLU_SPIKES.forEach((d0, k) => { const d = apply(q, d0); V.k(add(c, times(d, 48)), 2.4, add(c, times(d, 62)), 2.8, k % 6 ? '#9fd0ff' : '#ffd36a'); }); }
       else if (kind === 'covid') { V.e(c, [45, 45, 45], '#b85a4a'); COVID_SPIKES.forEach(d0 => { const d = apply(q, d0); V.k(add(c, times(d, 43)), 1.7, add(c, times(d, 55)), 1.7, '#ff8f7a'); V.e(add(c, times(d, 59)), [5, 5, 5], '#ff8f7a'); }); }
       else icosa(V, c, 15, '#ffd36a', q);
-      if (nearest[kind] === n) V.name(add(c, [0, kind === 'rhino' ? 6 : 20, 0]), { flu: 'Influenza virus · about 100 nm', covid: 'SARS-CoV-2 · about 100 nm', rhino: 'Rhinovirus · about 30 nm' }[kind], { leader: true, size: kind === 'rhino' ? 5.4e-8 : 1.8e-7 });
+      if (view.explorer) {
+        const diameter = kind === 'rhino' ? 30 : 100;
+        V.name(c, {flu:'Influenza virus',covid:'SARS-CoV-2',rhino:'Rhinovirus'}[kind], { focus: ease((B.px*diameter-1)/4), caption: ease((B.px*diameter-11)/10), leader: true, size: diameter*1e-9, hitRadius: B.px*diameter*.58, priority: true });
+      } else if (nearest[kind] === n) V.name(add(c, [0, kind === 'rhino' ? 6 : 20, 0]), { flu: 'Influenza virus · about 100 nm', covid: 'SARS-CoV-2 · about 100 nm', rhino: 'Rhinovirus · about 30 nm' }[kind], { leader: true, size: kind === 'rhino' ? 5.4e-8 : 1.8e-7 });
     }
-    const ribosome = RIBOSOMES.reduce((a, p) => off(p) < off(a) ? p : a);
-    for (const p of RIBOSOMES) { V.e(p, [12.5, 12.5, 12.5], '#f2d27a'); V.e(add(p, [5, 4, 5]), [8, 8, 8], '#c9a240', { bias: 2 }); if (p === ribosome) V.name(p, 'Ribosome · about 25 nm', { leader: true, size: 4.5e-8 }); }
+    const ribosomes = view.explorer ? RIBOSOMES.filter((_,i)=>i%5===0) : RIBOSOMES;
+    const ribosome = ribosomes.reduce((a, p) => off(p) < off(a) ? p : a);
+    for (const p of ribosomes) {
+      V.e(p,[12.5,12.5,12.5],view.explorer?'#bb9fa6':'#f2d27a');
+      V.e(add(p,[5,4,5]),[8,8,8],view.explorer?'#897d92':'#c9a240',{bias:2});
+      if (view.explorer || p===ribosome) V.name(p, 'Ribosome · about 25 nm', {focus: view.explorer ? ease((B.px*25-3)/10) : B.focus, leader: true, size: 4.5e-8, hitRadius: B.px*13, pickOnly: p!==ribosome});
+    }
   }
 
   // ── the frames things are drawn in ───────────────────────────────────────────────────────
@@ -868,6 +888,65 @@ const redSizes = (() => {
   const T_ENV = (() => { const u = NUC.c[0] - 1, v = NUC.c[1] - .6; return [u, v, NUC.c[2] + NUC.r[2] * Math.sqrt(1 - ((u - NUC.c[0]) / NUC.r[0]) ** 2 - ((v - NUC.c[1]) / NUC.r[1]) ** 2)]; })();
   const ENV_N = unit([(T_ENV[0] - NUC.c[0]) / NUC.r[0] ** 2, (T_ENV[1] - NUC.c[1]) / NUC.r[1] ** 2, (T_ENV[2] - NUC.c[2]) / NUC.r[2] ** 2]);
   const ENV_ROT = mul(mul(CELL_ROT, frameOf([0, 1, 0], ENV_N)), rotZ(.18)), CHAIN_ROT = mul(ENV_ROT, rotZ(-.3));
+  // Put the pores directly on the same ellipsoid used for the whole nucleus. Tangent
+  // coordinates at the selected pore map the close-up onto its original surface patch.
+  const surfacePores = (() => {
+    const toCell = mul(T3(CELL_ROT), ENV_ROT), toEnvelope = T3(toCell);
+    const relative = sub(T_ENV, NUC.c);
+    function locate(point, selected) {
+      const c = times(apply(toEnvelope, sub(point, relative)), 1000);
+      const normal = unit(apply(toEnvelope, point.map((v,j) => v / NUC.r[j]**2)));
+      const axis = Math.abs(normal[1]) < .9 ? [0,1,0] : [1,0,0];
+      const x = unit(cross(axis,normal)), y = cross(normal,x);
+      return { c, normal, x, y, selected };
+    }
+    const patch = PORES.filter(([x,y])=>Math.hypot(x,y)<1850).map(([x,y])=>{
+      const ray = add(relative,apply(toCell,[x*.001,y*.001,0]));
+      const p = times(ray,1 / Math.hypot(...ray.map((a,i)=>a/NUC.r[i])));
+      return locate(p, x===0 && y===0);
+    });
+    const tangentPatch = patch.slice();
+    for (const d of fib(1050)) {
+      const p = locate(d.map((v,i)=>v*NUC.r[i]),false);
+      if (!tangentPatch.some(q=>Math.hypot(...sub(q.c,p.c))<208)) patch.push(p);
+    }
+    return patch;
+  })();
+  function drawSurfacePores(E, view, detail, poreInk) {
+    const radius = E.px*60, eye = E.eye(), zoom = narrowing(view.S, 3e-6, 750e-9);
+    if (radius < .32) return;
+    for (const {c,normal,x,y,selected} of surfacePores) {
+      const facing = dot(normal,eye);
+      if (facing<=0) continue;
+      const at = E.pl.s(c), pad = radius*1.5;
+      if (at[0]<-pad || at[0]>view.w+pad || at[1]<-pad || at[1]>view.h+pad) continue;
+      const opacity = E.alpha*ease(radius/.9)*ease(facing/.35)*
+        (selected ? 1 : (.16+.46*zoom));
+      if (opacity<.008) continue;
+      const D = E.as(opacity);
+      D.disc(c,x,y,60,ctx=>{
+        ctx.globalAlpha=opacity*.82; ctx.fillStyle='#302744';
+        ctx.beginPath();ctx.arc(0,0,.74,0,TAU);ctx.fill();
+        ctx.globalAlpha=opacity*(.92-.38*detail);
+        ctx.strokeStyle=poreInk;ctx.lineWidth=.24;ctx.stroke();
+      });
+      if (detail<.01) continue;
+      // Eight repeating subunits, cytoplasmic ring and nuclear basket. The original
+      // aperture remains visible as this detail resolves.
+      const rim = [];
+      for (let i=0;i<8;i++) {
+        const a=TAU*i/8+.2, spoke=add(times(x,Math.cos(a)),times(y,Math.sin(a)));
+        const outer=add(c,add(times(spoke,47),times(normal,8)));
+        rim.push(outer);
+        D.e(outer,[13,13,9],poreInk,{alpha:detail});
+        if (selected) {
+          D.l([outer,add(c,add(times(spoke,58),times(normal,39)))],3,'#d1b6d6',{alpha:detail*.7,min:.45});
+          D.l([add(c,times(spoke,45)),add(c,add(times(spoke,19),times(normal,-55)))],2,'#9f91b3',{alpha:detail*.58,min:.45});
+        }
+      }
+      D.l([...rim,rim[0]],4.6,'#ad96bc',{alpha:detail*.76,min:.45});
+    }
+  }
   // The view the zoom settles into inside the droplet: a three-quarter look onto the cell, from a
   // little above. What lies under the envelope is placed along that line of sight, so that going
   // down into it the frame stays over the same place.
@@ -911,8 +990,70 @@ const redSizes = (() => {
     return { nucleosomes, path, middle, cores: [n1, n2].map(n => n.c) };
   })();
   const BASE_INKS = ['#ffcf6a', '#7fe3c2', '#ff9d8a', '#b8a6ff'];
+  // A schematic interphase territory. Neighbouring stretches of the same chain fill
+  // irregular domains. The last stretch meets the first point of the molecular DNA model.
+  const TERRITORY_CENTRE = [-560, 240, -460];
+  const territory = (() => {
+    const domains = [[-570,-270,-55],[-690,240,-15],[-380,440,-110],[5,390,-30],
+      [240,95,20],[-110,-80,110],[-360,-210,-40],[-100,-370,30],[260,-315,-60],[430,-190,25]];
+    const knots = [];
+    for (const [i, offset] of domains.entries()) {
+      const centre = add(TERRITORY_CENTRE, offset);
+      const tilt = mul(rotZ(i*1.7),rotX(.4+i*.73));
+      for (let j = 0; j < 37; j++) {
+        const angle = i+j*.43, radius = 125 + 46*Math.sin(1.7*angle+i);
+        const lobe = [Math.cos(angle)*radius + 46*Math.cos(3.5*angle), Math.sin(angle)*radius*.78+
+          33*Math.sin(3*angle+.4), 89*Math.sin(angle*.67+i) + 37*Math.cos(2.7*angle)];
+        knots.push(add(centre,apply(tilt,lobe)));
+      }
+    }
+    knots.push([140,-180,-240],[164,-104,-127],[102,-70,-91],[45,-25,-56],CHAIN.path[0].p);
+    const pieces = [];
+    for (let i = 0; i < knots.length-1; i++) {
+      const a=knots[Math.max(0,i-1)], b=knots[i], c=knots[i+1], d=knots[Math.min(i+2,knots.length-1)];
+      const pts=[];
+      for (let j=0;j<=8;j++) {
+        const t=j/8, u=t*t, v=u*t;
+        pts.push(b.map((x,k) => .5*(2*x+(-a[k]+c[k])*t+(2*a[k]-5*x+4*c[k]-d[k])*u+(-a[k]+3*x-3*c[k]+d[k])*v)));
+      }
+      pieces.push(pts);
+    }
+    const backbone = CHAIN.path.filter((_,i) => i%15===0 || i===CHAIN.path.length-1).map(s=>s.p);
+    return { domains: domains.map(p=>add(p,TERRITORY_CENTRE)), pieces, backbone };
+  })();
+
+  function chromosomeTerritory(B, view) {
+    const S = view.S, strength = between(S, 36e-6, 12e-6, 155e-9, 58e-9);
+    if (strength < .006) return;
+    const fade = B.as(B.alpha*strength);
+    const context = 1 - narrowing(S, 2.9e-6, .68e-6)*.8;
+    const labelStrength = between(S,28e-6,13e-6,1.8e-6,.8e-6);
+    for (const c of territory.domains) {
+      fade.e(c, [248,207,148], '#cb8e68', { alpha: .23*context });
+      fade.name(c,'Chromosome',{ focus: labelStrength, hitRadius: 180*B.px, pickOnly: true });
+    }
+    for (const [i, pts] of territory.pieces.entries()) {
+      const tail = i >= territory.pieces.length-6, highlighted = i >= territory.pieces.length-34, s = B.pl.s(pts[4]);
+      const margin = 330*B.px;
+      if (s[0]<-margin || s[0]>view.w+margin || s[1]<-margin || s[1]>view.h+margin) continue;
+      const colour = highlighted ? '#ffe2a9' : ['#e7a26e','#da8165','#db8d6f','#f0c086'][Math.floor(i/17)%4];
+      const opacity = highlighted ? .98 : (.48+.28*hash(i,73))*context;
+      fade.l(pts, tail ? 8 : 31, colour, { alpha: opacity*.40, min: 1.1 });
+      fade.l(pts, tail ? 3 : highlighted ? 12 : 7, colour, { alpha: opacity, min: highlighted ? 1.1 : .6 });
+    }
+    // Carry the highlighted fibre through the exact path that later resolves into
+    // DNA wrapped around histones. Sampling only changes its detail, never its position.
+    const coarse = 1-narrowing(S, 300e-9, 110e-9);
+    if (coarse > .01) {
+      fade.l(territory.backbone, 3.6, '#ffcc94', { alpha: coarse*.82, min: .75 });
+    }
+    fade.name(add(TERRITORY_CENTRE,[-180,130,0]), 'Chromosome · folded territory', {
+      focus: labelStrength, size: 1.8e-6, leader: true, priority: true
+    });
+  }
   const strandAt = (s, k) => { const u = s.s / 3.4 * TAU + k * 2.4; return add(s.p, add(times(s.a, Math.cos(u) * .95), times(s.b, Math.sin(u) * .95))); };
   function chromatin(B, t, view) {
+    if (view.explorer) chromosomeTerritory(B, view);
     const S = view.S, a = narrowing(S, 330e-9, 140e-9); if (a < .01) return;
     const cores = a * presence(SIZES.nucleosome, S, [12, 30]), strands = a * presence(SIZES.dna, S, [1, 3]), detail = ease((B.px - 6) / 6);
     // At the DNA itself, the rest steps back; at the base pair, its own atoms take over.
@@ -920,7 +1061,17 @@ const redSizes = (() => {
     const pairness = narrowing(S, 5e-9, 2.6e-9), Sn = S / 1e-9;
     const rest = (1 - .86 * narrowing(S, 24e-9, 11e-9)) * (1 - narrowing(S, 4e-9, 2.2e-9)), atoms = narrowing(S, 5e-9, 3e-9);
     const alphaOf = s => s.mine ? 1 : rest * (1 - ease((Math.hypot(...s.p) - 2.4 * Sn) / (1.6 * Sn)));
-    for (const n of CHAIN.nucleosomes) B.e(n.c, [3.3, 3.3, 2.9], '#7d9cc4', { alpha: cores * rest });
+    for (const n of CHAIN.nucleosomes) {
+      B.e(n.c, [3.3, 3.3, 2.9], view.explorer ? '#b3896a' : '#7d9cc4', { alpha: cores * rest });
+      if (view.explorer && cores*rest>.04 && B.px>1) {
+        const subunit = ease((B.px-1)/4);
+        for (let j=0;j<8;j++) {
+          const a=(j%4)*TAU/4+(j<4?0:.59);
+          B.e(add(n.c,[1.65*Math.cos(a),1.65*Math.sin(a),j<4?-.85:.85]),[1.55,1.5,1.35],
+            ['#d1a888','#c89472','#dbc199','#b6806e'][j%4], {alpha: cores*rest*subunit});
+        }
+      }
+    }
     const { path } = CHAIN, w = view.w, h = view.h, on = s => { const q = B.pl.s(s.p); return q[0] > -60 && q[0] < w + 60 && q[1] > -60 && q[1] < h + 60; };
     if (detail < 1) for (let i = 3; i < path.length; i += 3) if (on(path[i])) B.as(B.alpha * strands * (1 - detail) * alphaOf(path[i])).k(path[i - 3].p, 1, path[i].p, 1, '#9fc2e6');
     // Until a nanometre is 40 px, the strands go as short lines four base pairs long and each
@@ -1125,6 +1276,11 @@ const redSizes = (() => {
       const c = PROTON[0], r = .84, k = into * gone, qs = quarks(t).map(q => add(c, q));
       B.f(c, (ctx, s) => glow(ctx, s[0], s[1], r * 1.3 * B.px * s[3], '#ffb09ab0', B.alpha * k * .5), 2);
       const sq = qs.map(B.pl.s), R = r * B.px;
+      if (view.particles) sq.forEach(([x, y, z], id) => {
+        const pan = 2 * x / view.w - 1, vert = 2 * y / view.h - 1;
+        const level = B.alpha * k * (1 - ease((Math.max(Math.abs(pan), Math.abs(vert)) - .85) / .3));
+        if (level > .02) view.particles.push({ id, pan: clamp(pan, -1, 1), depth: clamp(.4 - z / view.W), level });
+      });
       B.f(c, ctx => {
         ctx.globalAlpha = B.alpha * k * .8; ctx.strokeStyle = '#ffe3a8'; ctx.lineWidth = Math.max(1, Math.min(R * .02, 6));
         // The field between them as lattice QCD computes it for three quarks: one Y-shaped tube
@@ -1288,6 +1444,15 @@ const redSizes = (() => {
     for (const t of THINGS) t.centre = add(t.pos, times(apply(t.rot, t.c), t.unit));
   })();
   const STOPS = THINGS.filter(t => t.stop !== false).map(({ key, span, travel, hold, title, note }) => ({ key, span, travel, hold: hold ?? HOLD, title, note }));
+  // The exploratory stops use the existing cell and molecular coordinate frames.
+  // Red's timed homepage keeps its original stops and timing.
+  const chromosomeStop = { key: 'chromosome', title: 'Chromosome', span: 3.15e-6,
+    note: 'A folded chromosome in interphase. Open its note to see the X shape during division.',
+    centre: add(THINGS[index.nucleosome].pos, apply(CHAIN_ROT, times(TERRITORY_CENTRE, 1e-9))) };
+  const chromatinStop = { key: 'chromatin', title: 'Chromatin', span: 145e-9,
+    note: 'Follow the same DNA as it wraps around histones', centre: THINGS[index.nucleosome].pos };
+  const insertChromosomes = list => list.flatMap(s => s.key === 'nucleus' ? [s,chromosomeStop] : s.key === 'pore' ? [s,chromatinStop] : [s]);
+  const explorerStops = insertChromosomes(STOPS.map(s => s.key === 'pore' ? {...s, note: 'A channel through two membranes, with virus sizes for comparison'} : s));
   // Red's film in marks from the start of the zoom (red/story.js keeps the same schedule): each
   // stop's travel, eased in log width, to its span, then its hold, narrowing by 15%. `centre`
   // is the middle of each stop's hold, where whatever passes by crosses the middle of the frame.
@@ -1327,6 +1492,7 @@ const redSizes = (() => {
   // goes past them. `end`: the path stops at that thing after the last one before it (red's
   // homepage ends on the electron).
   const PATH = THINGS.filter(t => !t.aside), ENDS = new Map();
+  const explorerPath = insertChromosomes(PATH);
   const pathTo = end => { if (!end) return PATH; if (!ENDS.has(end)) ENDS.set(end, THINGS.slice(0, index[end]).filter(t => !t.aside).concat(THINGS[index[end]])); return ENDS.get(end); };
   function centreAt(S, PATH = pathTo()) {
     if (S >= PATH[0].span) return PATH[0].centre;
@@ -1452,11 +1618,12 @@ const redSizes = (() => {
   function zoom(ctx, w, h, W, time, turn, o = {}) {
     const S = W * short(w, h) / w, S0 = first(w, h); THINGS[0].span = S0;
     { const t = performance.now(); fadeStep = Math.min(.5, Math.max(0, (t - fadeAt) / 200)); fadeAt = t; }
-    let C = o.centre || centreAt(S, pathTo(o.end));
+    let C = o.centre || centreAt(S, o.explorer && !o.end ? explorerPath : pathTo(o.end));
     const closing = o.centre ? 0 : narrowing(S, THINGS[index.proton].span * HOLD_RATE, THINGS[index.quark].span);
     if (closing > 0) C = add(times(C, 1 - closing), times(quarkAt(time), closing));
     const base = baseView(S), hx = .5 * w / short(w, h), hy = .5 * h / short(w, h);
     const view = { R: mul(flat(turn), base), px: w / W, cx: w / 2, cy: h / 2, C, w, h, W, S, D: EYE, hx, hy, at: o.at ?? marksAt(S), end: o.end, explorer: o.explorer, bee: null };
+    view.particles = o.particles;
     view.screen = q => { const f = view.D / Math.max(view.D * .1, view.D - q[2]); return [view.cx + q[0] * view.px * f, view.cy - q[1] * view.px * f, q[2], f]; };
     // What is in the air sits round the point the zoom closes on (the droplet), moving by the
     // clock; it is named while it is inside the frame.
@@ -1504,17 +1671,36 @@ const redSizes = (() => {
     // went unnamed (Brandon, 2026-11-25: "things like the nuclear pore and the virus are
     // unlabled").
     all = names.map(n => n.lines[0]);
-    for (const d of dims) d.alpha *= dimShows(d, w, h);
-    for (const n of names) n.alpha *= nameShows(n, w, h);
+    const territoryFocus = o.explorer ? between(S,8e-6,4.5e-6,2.25e-6,1.15e-6) : 0;
+    for (const d of dims) d.alpha *= dimShows(d, w, h) * (1-territoryFocus);
+    for (const n of names) {
+      const [x,y] = n.at, onScreen = x >= 0 && x <= w && y >= 0 && y <= h;
+      n.bodyVisible = n.hitRadius && n.alpha>.12 && x+n.hitRadius>=0 && x-n.hitRadius<=w && y+n.hitRadius>=0 && y-n.hitRadius<=h;
+      if (!(n.priority && onScreen)) n.alpha *= nameShows(n, w, h);
+    }
     // Every named thing in the frame can be pressed, whether or not its name is among the few written.
-    picks = o.only ? [] : names.filter(n => n.alpha > .15 && redInk.opens(n.lines[0])).map(n => ({ x: n.at[0], y: n.at[1], r: clamp((n.size || S * .15) * view.px * .5, 16, 64), text: n.lines[0] }));
+    picks = [];
+    for (const n of names) {
+      // Preserve inspectable bodies as captions recede. At the territory stop the
+      // highlighted chromosome is the subject; the nearby pore has its own close-up.
+      const nearby = n.lines[0].startsWith('Chromosome') ? 1 : 1-territoryFocus;
+      const caption = (n.caption ?? 1)*nearby;
+      if (!o.only && (n.bodyVisible || n.alpha>.15) && redInk.opens(n.lines[0])) {
+        const r = n.hitRadius ? Math.max(12,n.hitRadius) : clamp((n.size || S*.15)*view.px*.5,16,64);
+        picks.push({x:n.at[0],y:n.at[1],r,text:n.lines[0],marker:n.pickOnly ? 0 : caption});
+      }
+      n.alpha *= caption;
+    }
     for (const d of o.only ? dims : fewest(dims, w < 600 ? 2 : 3, S, d => d.text)) { sized(d); dimension(ctx, d, w, h); }
     const written = new Set();
-    for (const n of o.only ? names : fewest(names, w < 600 ? 3 : PRESS ? 5 : 4, S, n => n.lines[0])) { sized(n); if (label(ctx, n, w, h)) written.add(n.lines[0]); }
+    const priority = names.filter(n=>n.priority && n.alpha>.035);
+    const candidates = names.filter(n=>!n.pickOnly && !n.priority);
+    const captions = o.only ? names.filter(n=>!n.pickOnly) : priority.concat(fewest(candidates, w < 600 ? 3 : PRESS ? 5 : 4, S, n => n.lines[0]));
+    for (const n of captions) { sized(n); if (label(ctx, n, w, h)) written.add(n.lines[0]); }
     redInk.scale(1);
     // A named thing whose name is not written is marked with the dot a name's leader starts from: pressing it opens its note.
     // (With a dark edge, so it shows on a thing of its own colour.)
-    if (PRESS) { ctx.save(); for (const p of picks) if (!written.has(p.text)) { ctx.globalAlpha = .75; ctx.fillStyle = redInk.PLATE; ctx.beginPath(); ctx.arc(p.x, p.y, 4.5, 0, TAU); ctx.fill(); redInk.dot(ctx, p.x, p.y, .9); } ctx.restore(); }
+    if (PRESS) { ctx.save(); for (const p of picks) if (p.marker>.04 && !written.has(p.text)) { ctx.globalAlpha = .75*p.marker; ctx.fillStyle = redInk.PLATE; ctx.beginPath(); ctx.arc(p.x, p.y, 4.5, 0, TAU); ctx.fill(); redInk.dot(ctx, p.x, p.y, .9*p.marker); } ctx.restore(); }
     // The grid's square, in the corner.
     if (grid && grid.show > .05 && !o.only) redInk.note(ctx, 'Grid ' + lengthName(grid.step), w - redInk.margin(w), redInk.room.top + 10, grid.show * .8, 'right', redInk.DIM);
     return view.bee;
@@ -1534,5 +1720,5 @@ const redSizes = (() => {
     zoom(ctx, w, h, W, 2.2, null, { centre: P.centre, only: ['pair', 'nucleosome'], measured: ['pair'] });
   }
 
-  return { zoom, still, layout, short, first, pick, named, STOPS, SIZES, THINGS, centreAt };
+  return { zoom, still, layout, short, first, pick, named, STOPS, explorerStops, SIZES, THINGS, centreAt };
 })();

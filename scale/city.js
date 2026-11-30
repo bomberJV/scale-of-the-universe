@@ -12,7 +12,11 @@
 // the traffic and people, which are only the right size.
 import { tag } from "./earth.js";
 import { BOUNDARIES } from "./boundaries.js";
+import { BOROUGH_ROUTES, drawBoroughMap } from "./boroughs.js";
 import { PERCH, createPigeon, drawPerch, drawPigeon } from "./pigeon.js";
+import { MATERIALS, wallTones, landmarkMaterial, profileFor, makeBlock, writeBuildings, dressFront, drawCrown } from "./architecture.js";
+import { cityActivity } from "./city-activity.js";
+import { streetVehicles, crosswalk, signalPhase, drawRouteTraffic } from "./street-traffic.js";
 
 const RAD = Math.PI / 180, TAU = Math.PI * 2;
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
@@ -34,6 +38,19 @@ export const TARGET = [0, -9.5, 1.3];
 const pigeonAt = createPigeon();
 const LAT0 = 40.758, LON0 = -73.9855, LONM = 111320 * Math.cos(LAT0 * RAD);
 const fromLonLat = (lat, lon) => [(lon - LON0) * LONM, (lat - LAT0) * 111200];
+// Centers of the named 2020 NYC Planning neighborhood / park polygons. The Greenbelt
+// spans several areas, so use its Nature Center at Rockland and Brielle avenues.
+const DISTRICT_LABELS = [
+  ['Flushing Meadows–Corona Park', 40.74052,-73.84085], ['Staten Island Greenbelt', 40.58839,-74.13908],
+  ['Jamaica', 40.70383,-73.79555], ['St. George',40.64238,-74.08560], ['Astoria',40.76418,-73.92317],
+  ['Great Kills Park',40.54569,-74.12840], ['Freshkills Park',40.56807,-74.19776]
+].map(([name,lat,lon]) => ({name, point:fromLonLat(lat,lon)}));
+const crossing = en(TARGET[0], TARGET[1]);
+export const cityViews = {
+  midtown: { centre: crossing, width: 90 },
+  queens: { centre: fromLonLat(40.728, -73.848), width: 27000, name: 'Queens', note: 'Flushing Meadows between LaGuardia and Jamaica Bay' },
+  staten: { centre: fromLonLat(40.579, -74.148), width: 24000, name: 'Staten Island', note: 'From the North Shore through the Greenbelt to the South Shore' },
+};
 
 // States and counties from the Census Bureau's 2023 outlines (boundaries.js), as metres east and
 // north of Times Square.
@@ -111,6 +128,7 @@ const SHIP = (() => {
   return { v0, v1: v0 + L, L, B, parts, masts: [[36, 22.6, 62], [228, 22.6, 60]], inks: c => [mixInk(c, '#000000', .12), mixInk(c, '#ffffff', .07), mixInk(c, '#000000', .22), mixInk(c, '#000000', .3), c === BLACK || c === RED ? DECK : mixInk(c, '#ffffff', .12)] };
 })();
 const underSkyline = (u, v, bw, bh) => SKYLINE.some(t => u < t.u + t.bw + 4 && u + bw > t.u - 4 && v < t.v + t.bh + 4 && v + bh > t.v - 4);
+const blockPlans = new Map(), noLandmark = () => false;
 
 // The boroughs in metres east and north of Times Square.
 const BOROUGHS = newYork.boroughs.map(b => ({
@@ -142,23 +160,6 @@ function height(u, v, s) {
 const VEHICLES = redVehicles.KINDS;
 const INKS = { glass: '#1c2a33', dark: '#1d2422', light: '#f4e7a1', stripe: '#2f63b0' };
 const CAR_INKS = ['#d4d9d6', '#7d8a85', '#2a3431', '#a8443a', '#3d5f8f', '#c9ccc8', '#1f2a2f'];
-// Traffic: the avenue has a red light, so its vehicles wait south of the crossing and the ones
-// that got through drive away north; the cross street moves. One of each larger kind waits in the
-// queue. [u, v, kind, ink, moving]
-const QUEUE = (() => {
-  const out = [], special = { '7,0': 'cab', '7,1': 'bus', '7,3': 'artic', '-7,0': 'sedan', '-7,1': 'box', '3.5,0': 'van', '3.5,1': 'semi', '-3.5,0': 'suv', '-3.5,1': 'pickup', '-3.5,2': 'garbage' };
-  for (const lane of [-7, -3.5, 3.5, 7]) {
-    let v = -12.5;
-    for (let k = 0; k < 9; k++) {
-      const h = hash(lane, k), kind = special[lane + ',' + k] || (h < .32 ? 'cab' : h < .55 ? 'suv' : 'sedan'), len = VEHICLES[kind].size[0];
-      out.push([lane, v - len / 2, kind, CAR_INKS[Math.floor(hash(k, lane, 3) * CAR_INKS.length)], 0]);
-      v -= len + 1.6 + hash(k, lane, 5) * 2.5;
-    }
-  }
-  for (let k = 0; k < 10; k++) out.push([[-7, -3.5, 3.5, 7][k % 4], 30 + k * 37 + hash(k, 2) * 20, ['cab', 'sedan', 'suv', 'cab', 'van'][k % 5], CAR_INKS[k % CAR_INKS.length], 7 + hash(k, 8) * 3]);
-  return out;
-})();
-const ACROSS = Array.from({ length: 8 }, (_, k) => [k % 2 ? 2.5 : -2.5, hash(k, 13) * 560 - 280, ['cab', 'sedan', 'cab', 'suv', 'pickup', 'cab', 'van', 'sedan'][k], CAR_INKS[(k * 3) % CAR_INKS.length], 6 + hash(k, 17) * 3]);
 // People on the pavements and two crosswalks: [u, v, speed along, along u?, coat].
 const COATS = ['#3b5a78', '#8a3b3b', '#2c2c34', '#6b6f3a', '#9a7b54', '#4a6b5a', '#c9b48a', '#5a4a72'];
 const PEOPLE = (() => {
@@ -173,6 +174,11 @@ const PEOPLE = (() => {
 })();
 // One person on the south crosswalk, in front of the camera, walking slowly east.
 const WALKER = [-.6, -7.2];
+function walkLine(start, speed, time, limit) {
+  const cycle = 4 * limit;
+  const phase = ((start + limit + speed * time) % cycle + cycle) % cycle;
+  return limit - Math.abs(phase - 2 * limit);
+}
 
 // What stands on the street, as red's homepage builds it from NYC's data for a real street
 // (/home/red/street.js `things`): here placed by hand round the crossing, at the same sizes.
@@ -200,15 +206,17 @@ const FURNITURE_NAMES = { lamp: 'Street lamp', hydrant: 'Fire hydrant', tree: 'S
 const TILES = {};
 const windowLight = Array.from({ length: 12 }, (_, floor) =>
   Array.from({ length: 8 }, (_, bay) => hash(bay, floor, 7)));
-function tile(ctx, cell) {
-  if (TILES[cell]) return TILES[cell];
+function tile(ctx, cell, style) {
+  const key = cell * MATERIALS.length + style;
+  if (TILES[key]) return TILES[key];
+  const material = MATERIALS[style], [wide,tall] = material.pane;
   const c = document.createElement('canvas'); c.width = 8 * cell; c.height = 12 * cell; const g = c.getContext('2d');
   for (let i = 0; i < 8; i++) for (let j = 0; j < 12; j++) {
     const r = windowLight[j][i];
-    if (r > .7) g.fillStyle = r > .96 ? '#a8cfe0' : r > .86 ? '#f7e2ae' : '#f2c77a'; else if (r > .25) g.fillStyle = '#20342acc'; else continue;
-    g.fillRect((i + .2) * cell, (j + .25) * cell, .6 * cell, .5 * cell);
+    if (r > .7) g.fillStyle = material.lamps[r > .96 ? 2 : r > .86 ? 1 : 0]; else if (r > .25) g.fillStyle = material.dim+'cc'; else continue;
+    g.fillRect((i + (1-wide)/2)*cell,(j + (1-tall)/2)*cell,wide*cell,tall*cell);
   }
-  return TILES[cell] = ctx.createPattern(c, 'repeat');
+  return TILES[key] = ctx.createPattern(c, 'repeat');
 }
 // Lays the window tile on one wall. `p(s, z)` gives the screen point at a fraction s along the wall
 // and z up it. A flat tile cannot follow perspective over a whole wall, so the wall is split into
@@ -216,7 +224,7 @@ function tile(ctx, cell) {
 // tile's own coordinates through ctx.transform (no pattern transforms, which phones handle
 // unevenly). Where storeys shrink below a few pixels the windows fade into the wall's glow
 // rather than flicker.
-function wallWindows(ctx, w, h, p, L, top, off, lift, a0) {
+function wallWindows(ctx, w, h, p, L, top, off, lift, a0, style) {
   const patch = (s0, s1, q0, q1, n) => {
     const A = p(s0, q0), B = p(s1, q0), D = p(s0, q1), C = p(s1, q1);
     const xs = [A[0], B[0], C[0], D[0]], ys = [A[1], B[1], C[1], D[1]];
@@ -236,23 +244,20 @@ function wallWindows(ctx, w, h, p, L, top, off, lift, a0) {
     if (Math.abs(ux * vy - uy * vx) < 1e-7) return;
     const tx0 = (s0 * L + off) * kx, ty0 = -(q0 * top + lift) * ky;
     ctx.save(); ctx.transform(ux, uy, vx, vy, A[0] - tx0 * ux - ty0 * vx, A[1] - tx0 * uy - ty0 * vy);
-    ctx.globalAlpha = a; ctx.fillStyle = tile(ctx, cell); ctx.fillRect(tx0, ty0 - dZ * ky, dS * kx, dZ * ky);
+    ctx.globalAlpha = a; ctx.fillStyle = tile(ctx, cell, style); ctx.fillRect(tx0, ty0 - dZ * ky, dS * kx, dZ * ky);
     ctx.restore();
   };
   // Whole bays and whole storeys only, as the drawn windows have them.
   const bays = Math.floor(L / 4) * 4 / L, floors = Math.floor(top / 3.6) * 3.6 / top;
   if (bays > 0 && floors > 3.6 / top) patch(0, bays, 3.6 / top, floors, 0);
 }
-const LIT = ['#f2c77a', '#f7e2ae', '#a8cfe0'];
-// A wall too far away for its windows to show takes on their glow instead.
-const WALLS = ['#17261e', '#1d2f25', '#142019', '#111c16'], GLOW = '#38422e';
-const SCREENS = ['#ff4f7b', '#3fd0ff', '#ffd24a', '#a46bff', '#ff8a3d', '#5dfc9b', '#ffffff'];
+const ROOF_PLANT = ['#596363','#606a69','#495453','#404b49','#78827d'];
 // Street furniture's faces: south, east, north, west (darker round the sides), then the top.
 const METAL = ['#2f3d37', '#35443d', '#2a3732', '#26322d', '#3a4a42'];
 const solid = (ink, k = 1) => [0, 1, 2, 3, 4].map(i => mixInk(ink, i === 4 ? '#ffffff' : '#000000', i === 4 ? .12 : [.1, 0, .25, .35][i] * k));
 
 /** The city, W metres across the frame at the point the camera looks at. */
-export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false) {
+export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false, centre = crossing) {
   const found = { puppy: null };
   if (alpha < .01) return found;
   // Every drawn object, with its box on screen, so a press on it can name it.
@@ -262,11 +267,14 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   // On a tall screen the lens is set by the height as well, so the view up and down is never much
   // wider than across; the camera stands back to keep W metres across the width.
   const cx = w / 2, cy = h / 2, fov = (30 + 32 * lock) * RAD, F = Math.max(w, h * .8) / 2 / Math.tan(fov / 2), d = W / 2 * F / (w / 2), NEAR = Math.max(.05, d * .03);
-  const [Te, Tn] = en(TARGET[0], TARGET[1]), Tz = TARGET[2];
+  const [Te, Tn] = centre, Tz = TARGET[2];
   // A point east, north and up, in the camera's axes (right, down, ahead).
   const view = (e, n, z) => { const x = e - Te, y = Tn - n, q = Tz - z; return [V[0][0] * x + V[0][1] * y + V[0][2] * q, V[1][0] * x + V[1][1] * y + V[1][2] * q, V[2][0] * x + V[2][1] * y + V[2][2] * q + d]; };
   const at = (u, v, z = 0) => { const [e, n] = en(u, v); return view(e, n, z); };
   const scr = p => [cx + p[0] * F / p[2], cy + p[1] * F / p[2]];
+  // Orthogonal building axes in this camera. Distant parcels all share them.
+  const gridU=V.map(row=>row[0]*UX-row[1]*UY), gridV=V.map(row=>row[0]*VX-row[1]*VY), gridZ=V.map(row=>-row[2]);
+  const projectedX=new Float64Array(8), projectedY=new Float64Array(8);
   // Positive inside each edge of the camera's view. Keep a two-pixel margin for antialiasing.
   const windowPlanes = ([x, y, z]) => [z - NEAR,
     (cx + 2) * z + F * x, (cx + 2) * z - F * x, (cy + 2) * z + F * y, (cy + 2) * z - F * y];
@@ -282,7 +290,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     }
     return out;
   }
-  function path(points) {
+  function path(points, close = true) {
     // Sutherland–Hodgman against the plane just in front of the camera.
     const out = [];
     for (let i = 0; i < points.length; i++) {
@@ -292,7 +300,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     }
     if (out.length < 3) return false;
     for (let i = 0; i < out.length; i++) { const [x, y] = scr(out[i]); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
-    ctx.closePath(); return true;
+    if (close) ctx.closePath(); return true;
   }
   function segment(a, b) {
     if (a[2] <= NEAR && b[2] <= NEAR) return;
@@ -349,6 +357,11 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   ctx.beginPath(); for (const b of BOROUGHS) for (const r of b.rings) path(ring(r));
   ctx.globalAlpha = alpha * outline; ctx.fillStyle = '#1b3125'; ctx.fill('evenodd');
   ctx.globalAlpha = alpha * outline * .7; ctx.strokeStyle = '#5f8f6c'; ctx.lineWidth = 1; ctx.stroke(); ctx.globalAlpha = alpha;
+  const mapInk = (1 - below(W, 1800, 6500)) * below(W, 100000, 240000);
+  if (mapInk > .005) {
+    drawBoroughMap(ctx, view, scr, NEAR, F, w, h, alpha * mapInk);
+    drawRouteTraffic(ctx, BOROUGH_ROUTES, view, scr, NEAR, F, w, h, W, time, alpha * mapInk);
+  }
 
   // The ground the camera can see, on the grid, with room for tall buildings standing just outside it.
   const hit = (X, Y) => {
@@ -364,8 +377,8 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
 
   const avenues = below(W, 2.2e4, 4.5e4), streets = below(W, 7e3, 1.4e4), blocks = below(W, 1.2e4, 2.6e4), paving = below(W, 2400, 5200), detail = below(W, 500, 1100), near = below(W, 150, 350);
   // Vehicles stay until they are a pixel or two long.
-  const traffic = below(W, 1800, 3600);
-  const ship = below(W, 9e3, 1.8e4) * (1 - below(W, 28, 70));        // not at street level: she comes in as the camera rises
+  const traffic = below(W, 2300, 8500), activity = cityActivity();
+  const ship = below(W, 9e3, 1.8e4) * (1 - below(W, 130, 310));      // the whole crossing is open at street level
   const things = [];
   const pigeon = pigeonAt(time, W);
   if (near > .001) {
@@ -378,8 +391,29 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       ctx.globalAlpha = alpha * paving; ctx.fillStyle = '#111a17'; ctx.fillRect(0, 0, w, h);
       // Pavements and the plots, block by block.
       ctx.beginPath();
-      for (let i = i0; i < i1; i++) for (let j = j0; j < j1; j++) { const u = i * AVENUE + WALK - 6, v = j * STREET + CURB - 4, m = at(u + AVENUE / 2, v + STREET / 2); if (m[2] > NEAR && 60 * F / m[2] < 2) continue; path([at(u, v), at(u + AVENUE - 2 * WALK + 12, v), at(u + AVENUE - 2 * WALK + 12, v + STREET - 2 * CURB + 8), at(u, v + STREET - 2 * CURB + 8)]); }
-      ctx.fillStyle = '#1e2a25'; ctx.fill();
+      const bw = AVENUE - 2 * ROAD, bh = STREET - 2 * CROSS;
+      const origin = at(0,0), along = at(bw,0), up = at(0,bh);
+      const du = along.map((n,k) => n-origin[k]), dv = up.map((n,k) => n-origin[k]);
+      const frustum = p => [p[2], (cx+1)*p[2]+F*p[0], (cx+1)*p[2]-F*p[0], (cy+1)*p[2]+F*p[1], (cy+1)*p[2]-F*p[1]];
+      const U = frustum(du), V = frustum(dv);
+      const pad = U.map((n,k) => Math.max(0,n) + Math.max(0,V[k])); pad[0] -= NEAR;
+      const raised = [];
+      for (let i = i0; i < i1; i++) for (let j = j0; j < j1; j++) {
+        const u = i * AVENUE + ROAD, v = j * STREET + CROSS, a = at(u,v);
+        if (frustum(a).some((n,k) => n + pad[k] < 0)) continue;
+        const b = a.map((n,k) => n+du[k]), d0 = a.map((n,k) => n+dv[k]);
+        path([a,b,b.map((n,k) => n+dv[k]),d0], false);
+        if (W < 360 && Math.abs(v - cv) < 310 && Math.min(Math.abs(u-cu),Math.abs(u+bw-cu)) < 110) raised.push([u,v]);
+      }
+      ctx.fillStyle = '#393e3e'; ctx.fill();
+      if (raised.length) {
+        ctx.beginPath(); ctx.lineWidth = .7; ctx.strokeStyle = '#202c30'; ctx.globalAlpha = alpha * below(W, 160, 360) * .8;
+        for (const [u,v] of raised) for (const edge of [u,u+bw]) {
+          const inner = edge === u ? edge+5 : edge-5;
+          for (let y = v+2; y < v+bh; y += 3.8) segment(at(edge,y), at(inner,y));
+        }
+        ctx.stroke();
+      }
     }
     ctx.globalAlpha = alpha * avenues * (1 - paving * .85); ctx.strokeStyle = '#3d5a47'; ctx.lineWidth = 1; ctx.beginPath();
     for (let i = i0; i <= i1; i++) segment(at(i * AVENUE, vmin), at(i * AVENUE, vmax));
@@ -394,78 +428,115 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       ctx.fill();
     }
     if (detail > .01) {
-      // Lane lines, the double yellow, stop lines and crosswalks at the crossing.
-      ctx.globalAlpha = alpha * detail * .6; ctx.fillStyle = '#c9d6cc'; ctx.beginPath();
-      for (const lane of [-5.3, -1.8, 1.8, 5.3]) for (let v = Math.max(vmin, -400); v < Math.min(vmax, 400); v += 12) { if (Math.abs(v) < 12) continue; path([at(lane - .08, v), at(lane + .08, v), at(lane + .08, v + 3), at(lane - .08, v + 3)]); }
-      for (const side of [-1, 1]) for (let k = -8; k < 8; k++) path([at(k * 1.1 + .1, side * 7 - 1.5), at(k * 1.1 + .65, side * 7 - 1.5), at(k * 1.1 + .65, side * 7 + 1.5), at(k * 1.1 + .1, side * 7 + 1.5)]);
-      for (const side of [-1, 1]) for (let k = -4; k < 4; k++) path([at(side * 12 - 1.6, k * 1.1 + .1), at(side * 12 + 1.6, k * 1.1 + .1), at(side * 12 + 1.6, k * 1.1 + .65), at(side * 12 - 1.6, k * 1.1 + .65)]);
-      path([at(-ROAD, -10.5), at(0, -10.5), at(0, -10.1), at(-ROAD, -10.1)]); path([at(0, -10.5), at(ROAD, -10.5), at(ROAD, -10.1), at(0, -10.1)]);
+      // Repeat the crossing and its approach markings on each visible Midtown block.
+      // All dashes are measured from their intersection, even while the camera moves.
+      const stripe = (u0,v0,u1,v1) => path([at(u0,v0),at(u1,v0),at(u1,v1),at(u0,v1)],false);
+      ctx.globalAlpha = alpha * detail * .65; ctx.fillStyle = '#d7d9ce'; ctx.beginPath();
+      for (let i=Math.max(-4,i0); i<=Math.min(4,i1); i++) for (let j=Math.max(-17,j0); j<=Math.min(17,j1); j++) {
+        const u=i*AVENUE, v=j*STREET, p=at(u,v);
+        // The north and east dashes extend into the next block.
+        if (p[2]<-AVENUE || (p[2]>NEAR && .65*F/p[2]<.38)) continue;
+        if (Math.abs(p[0])>(cx/F)*Math.max(0,p[2])+AVENUE || Math.abs(p[1])>(cy/F)*Math.max(0,p[2])+AVENUE) continue;
+        if (!onIsland(u,v) || (u>PARK[0] && u<PARK[2] && v>PARK[1] && v<PARK[3])) continue;
+        for (const side of [-1,1]) {
+          for (let k=-8;k<8;k++) stripe(u+k*1.1+.1,v+side*7-1.5,u+k*1.1+.65,v+side*7+1.5);
+          for (let k=-4;k<4;k++) stripe(u+side*12-1.5,v+k*1.1+.1,u+side*12+1.5,v+k*1.1+.65);
+        }
+        const avenueStop=v+(i%2===0?10.5:-10.5), streetStop=u+(j%2===0?15:-15);
+        stripe(u-ROAD,avenueStop,u+ROAD,avenueStop+.32);
+        stripe(streetStop,v-CROSS,streetStop+.32,v+CROSS);
+        if (p[2] > NEAR && .18*F/p[2] < .19) continue;
+        for (const divider of [-4.8,0,4.8]) for (let dv=15;dv<STREET-12;dv+=10)
+          stripe(u+divider-.09,v+dv,u+divider+.09,v+dv+3);
+        for (let du=20;du<AVENUE-16;du+=12) stripe(u+du,v-.08,u+du+3,v+.08);
+      }
       ctx.fill();
-      ctx.fillStyle = '#d8b13a'; ctx.beginPath();
-      for (let v = Math.max(vmin, -600); v < Math.min(vmax, 600); v += 6) { if (Math.abs(v) < 9) continue; path([at(-.25, v), at(-.12, v), at(-.12, v + 6), at(-.25, v + 6)]); path([at(.12, v), at(.25, v), at(.25, v + 6), at(.12, v + 6)]); }
-      ctx.fill();
+      // Outline the pedestrian island nose on the approach to the rail.
+      ctx.globalAlpha=alpha*detail*.78; ctx.strokeStyle='#dfbd71';
+      ctx.beginPath(); segment(at(-1.2,-10.5),at(0,-17.2)); segment(at(0,-17.2),at(1.2,-10.5));
+      ctx.lineWidth=1;ctx.stroke();
     }
     ctx.restore();
 
-    // Buildings, block by block: one mass for a far block, its plots once they are a few pixels wide.
-    const tilt = Math.hypot(V[0][2], V[1][2]);
-    if (blocks > .04 && tilt > .02) {
+    // Cull the whole block, including the tallest ordinary roof, before queuing its lots.
+    // Its roof still projects correctly when the visitor is looking straight down.
+    const tangentX = cx / F, tangentY = cy / F, horizon = Math.max(2.4 * W, 2000);
+    const marginX = 184 * Math.hypot(1,tangentX), marginY = 184 * Math.hypot(1,tangentY);
+    const localBuildings = blocks * below(W, 6500, 17000);
+    if (localBuildings > .002) {
       for (let i = i0; i < i1; i++) for (let j = j0; j < j1; j++) {
-        const u = i * AVENUE + WALK, v = j * STREET + CURB, bw = AVENUE - 2 * WALK, bh = STREET - 2 * CURB;
-        if (u + bw > PARK[0] - 1 && u < PARK[2] + 1 && v + bh > PARK[1] - 1 && v < PARK[3] + 1) continue;
-        if (!onIsland(u + bw / 2, v + bh / 2)) continue;
-        const skip = (a0, b0, a1, b1) => underSkyline(a0, b0, a1 - a0, b1 - b0);
-        const mid = at(u + bw / 2, v + bh / 2, 40); if (mid[2] < -300) continue;
-        const plotPx = 36 * F / Math.max(NEAR, mid[2]);
-        // Too far to be more than a speck: the ground's colour stands in for it.
-        if (plotPx < 2) continue;
-        // Far: one mass per block at a middling height. Nearer: four masses. Near: every plot.
-        // The same plots decide every level of detail: a block's mass, or a quarter's, is as tall as
-        // the average of the buildings it stands for, so nothing jumps as the level changes.
-        const plotTop = (a, b) => height(u + (a + .5) * bw / 7, v + (b + .5) * bh / 2, hash(i * 7 + a, j * 2 + b));
-        const mean = (a0, a1, b0, b1) => { let sum = 0, n = 0; for (let a = a0; a <= a1; a++) for (let b = b0; b <= b1; b++) { sum += plotTop(a, b); n++; } return sum / n; };
-        const sky = underSkyline(u, v, bw, bh);
-        if (plotPx < 7 && !sky) things.push({ kind: 'tower', u: u + 4, v: v + 4, bw: bw - 8, bh: bh - 8, top: mean(0, 6, 0, 1), s: .5, key: i * 1000 + j });
-        else if (plotPx < 26 && !sky) for (let a = 0; a < 2; a++) for (let b = 0; b < 2; b++) things.push({ kind: 'tower', u: u + a * bw / 2 + 2, v: v + b * bh / 2 + 1.5, bw: bw / 2 - 4, bh: bh / 2 - 3, top: mean(a ? 3 : 0, a ? 6 : 3, b, b), s: .5, key: (i * 1000 + j) * 20 + 15 + a * 2 + b });
-        else for (let a = 0; a < 7; a++) for (let b = 0; b < 2; b++) if (!sky || !skip(u + a * bw / 7, v + b * bh / 2, u + (a + 1) * bw / 7, v + (b + 1) * bh / 2)) things.push({ kind: 'tower', u: u + a * bw / 7 + .8, v: v + b * bh / 2 + .8, bw: bw / 7 - 1.6, bh: bh / 2 - 1.6, top: plotTop(a, b), s: hash(i * 7 + a, j * 2 + b), key: (i * 1000 + j) * 20 + a * 2 + b });
+        const u = i*AVENUE+WALK, v = j*STREET+CURB, bw = AVENUE-2*WALK, bh = STREET-2*CURB;
+        if (u+bw > PARK[0]-1 && u < PARK[2]+1 && v+bh > PARK[1]-1 && v < PARK[3]+1) continue;
+        const x = u+bw/2, y = v+bh/2, mid = at(x,y,126);
+        if (mid[2] + 184 < NEAR || Math.abs(mid[0])-mid[2]*tangentX > marginX || Math.abs(mid[1])-mid[2]*tangentY > marginY) continue;
+        const pixels = 36*F / Math.max(NEAR,at(x,y,40)[2]);
+        if (pixels < .65 || !onIsland(x,y)) continue;
+        const distance = Math.hypot(x-cu,y-cv), haze = 1-ease((distance / horizon - .80) / .24);
+        if (haze < .002) continue;
+        const key = i*1000+j;
+        let plan = blockPlans.get(key);
+        if (!plan) {
+          const skyline = underSkyline(u,v,bw,bh) ? underSkyline : noLandmark;
+          const crossesShore = (a,b,width,depth) => !onIsland(a,b) || !onIsland(a+width,b) ||
+            !onIsland(a+width,b+depth) || !onIsland(a,b+depth);
+          const collision = crossesShore(u,v,bw,bh)
+            ? (a,b,width,depth) => crossesShore(a,b,width,depth) || skyline(a,b,width,depth) : skyline;
+          plan = makeBlock(i,j,u+.7,v+.7,bw-1.4,bh-1.4,height,collision);
+          blockPlans.set(key,plan);
+        }
+        writeBuildings(plan,pixels,localBuildings*haze,things);
       }
     }
-    if (blocks > .04 && tilt > .02) {
-      SKYLINE.forEach((t, i) => { if (at(t.u + t.bw / 2, t.v + t.bh / 2, 0)[2] > -500) things.push({ kind: 'tower', u: t.u, v: t.v, bw: t.bw, bh: t.bh, top: t.roof, tip: t.tip, s: .9, key: 9e8 + i, name: t.name }); });
+    if (blocks > .002) {
+      SKYLINE.forEach((t, i) => {
+        const style = landmarkMaterial(t.name);
+        if (at(t.u+t.bw/2,t.v+t.bh/2,t.tip/2)[2] > -t.tip/2)
+          things.push({...t,kind:'tower',top:t.roof,s:.9,key:9e8+i,style,fromStyle:style,reveal:1,shape:1,shade:blocks,front:15});
+      });
       // The Statue of Liberty on its island: pedestal, then the figure.
       const lib = LANDMARKS.find(l => l.name === 'Statue of Liberty'), [lu, lv] = uv(lib.e, lib.n);
       things.push({ kind: 'statue', u: lu - 14, v: lv - 14, bw: 28, bh: 28, name: 'Statue of Liberty' });
     }
     // The Titanic: each block of her stands like a building, nearest last.
     if (ship > .01) for (const [a, b, hw, z0, top, ink] of SHIP.parts) things.push({ kind: 'solid', u: -hw, v: SHIP.v0 + a, bw: 2 * hw, bh: b - a, z0, top, inks: SHIP.inks(ink), shade: ship, name: 'Titanic' });
-    if (traffic > .01) {
+    const hullCover = (u, v) => ship * ease((v - SHIP.v0 + 4) / 8) *
+      ease((SHIP.v1 + 4 - v) / 8) * ease((SHIP.B + 2 - Math.abs(u)) / 4);
+    if (traffic > .006) {
       const named = new Set();
-      for (const [id, [lane, start, type, ink, speed]] of QUEUE.entries()) {
-        const first = !speed && !named.has(type) && named.add(type);
-        const v = speed ? 14 + (start + speed * time) % 600 : start;
-        if (v > SHIP.v0 - 6 && v < SHIP.v1 + 4) continue;
-        things.push({ kind: 'car', id, u: lane, v, type, ink, along: 'v', dir: 1, speed, stopped: !speed, label: first ? VEHICLES[type].name : null });
-      }
-      for (const [i, [lane, start, type, ink, speed]] of ACROSS.entries()) {
-        const u = ((start - speed * time + 280) % 560 + 560) % 560 - 280;
-        things.push({ kind: 'car', id: QUEUE.length + i, u, v: lane, type, ink, along: 'u', dir: lane > 0 ? -1 : 1, speed: -speed, stopped: false });
-      }
+      streetVehicles(time, activity.vehicles, {umin,umax,vmin,vmax}, car => {
+        const {u, v} = car;
+        if (v > PARK[1] && u > PARK[0] && u < PARK[2]) return;
+        // Street blocks (fixed keys) bound the island lookup cache while actors move.
+        if (!onIsland(Math.round(u/40)*40, Math.round(v/40)*40)) return;
+        car.opacity *= 1 - hullCover(u,v);
+        if (car.opacity < .002) return;
+        const type = redVehicles.pick(car.model);
+        const ink = CAR_INKS[Math.floor(car.paint * CAR_INKS.length)];
+        const first = Math.abs(u) < 65 && Math.abs(v) < 60 && car.opacity > .6 && !named.has(type);
+        if (first) named.add(type);
+        things.push({ ...car, kind:'car', type, ink, label:first ? VEHICLES[type].name : null });
+      });
     }
     if (detail > .01) {
       for (const [id, [u, v, speed, across, coat]] of PEOPLE.entries()) {
-        let pu = u, pv = v;
-        if (across && Math.abs(v) > 6) pu = ((u + speed * time + 260) % 520 + 520) % 520 - 260;
-        else if (across) pu = ((u + speed * time + ROAD) % (2 * ROAD) + 2 * ROAD) % (2 * ROAD) - ROAD;
-        else pv = ((v + speed * time + 150) % 300 + 300) % 300 - 150;
-        // Keep the corridor the camera moves in clear: nobody stands in the avenue south of the crossing.
+        const opacity = ease((activity.pedestrians - hash(id, 71)) / .09);
+        if (opacity <= .001) continue;
+        let pu = u, pv = v, walking = true;
+        if (id >= 120) {
+          const step = crosswalk(time + speed * 2);
+          pu = step.u; walking = step.walking;
+        } else if (across) pu = walkLine(u, speed, time, 260);
+        else pv = walkLine(v, speed, time, 150);
         if (Math.abs(pu) < ROAD && pv < -9) continue;
-        if (Math.abs(pu) < SHIP.B + 1 && pv > SHIP.v0 - 2 && pv < SHIP.v1 + 2) continue;      // nor inside the ship
-        things.push({ kind: 'person', id, u: pu, v: pv, coat, phase: hash(u, v) * TAU, walking: true });
+        const visible = opacity * (1 - hullCover(pu, pv));
+        if (visible > .001) things.push({kind:'person',id,u:pu,v:pv,coat,phase:hash(u,v)*TAU,walking,opacity:visible});
       }
-      // The person on the south crosswalk walks a puppy, who trots on the side they are heading to.
-      const swing = (time * .07) % 2, way = swing < 1 ? -1 : 1, wu = WALKER[0] - 2.5 + Math.abs(swing - 1) * 5;
-      things.push({ kind: 'dog', u: wu + way * .75, v: WALKER[1] + .3, way, hand: [wu + way * .22, WALKER[1] + .05] });
-      things.push({ kind: 'person', id: PEOPLE.length, u: wu, v: WALKER[1], coat: '#3b5a78', phase: 0, walking: true, label: 'Average American man · 175 cm', tall: 1.754 / 1.7 });
+      // The dog walker crosses on red and waits at the curb for the next walk phase.
+      const step = crosswalk(time), wu = step.u + WALKER[0];
+      const turn = Math.PI * ease((signalPhase(time)-56)/4), way = step.dir * Math.cos(turn), side = Math.sin(turn);
+      things.push({ kind:'dog', u:wu + way * .75, v:WALKER[1] + .3 + side*.35, way, side,
+        walking:step.walking || side>.001, hand:[wu + way * .22,WALKER[1] + .05] });
+      things.push({ kind:'person', id:PEOPLE.length, u:wu, v:WALKER[1], coat:'#3b5a78', phase:0, walking:step.walking, label:'Average American man · 175 cm', tall:1.754/1.7 });
     }
     if (near > .01) for (const [what, u, v, k] of FURNITURE) things.push({ kind: 'furniture', what, u, v, k });
   }
@@ -477,20 +548,20 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   // The mixer asks for positions at its own rate and only within earshot.
   if (W < 2000) found.listen = () => {
     const vehicles = [], people = [], crowds = [];
-    const scene = { avenue: at(0, 5, 1.5), vehicles, people, crowds,
+    const scene = { avenue: at(0, 5, 1.5), vehicles, people, crowds, activity,
       siren: at(115 * Math.sin(time * .083), -2 * STREET, 1.2) };
     // Nearest first. A disappearing actor keeps its identity if it comes back into range.
     for (let i = things.length - 1; i >= 0; i--) {
       const t = things[i];
-      if (t.kind === 'car') {
+      if (t.kind === 'car' && t.depth < 420 && vehicles.length < 32) {
         const p = at(t.u, t.v, .8);
         let radial = 0;
         if (t.speed) {
           const next = at(t.u + (t.along === 'u' ? t.speed : 0), t.v + (t.along === 'v' ? t.speed : 0), .8);
           radial = p.reduce((dot, x, j) => dot + x * (next[j] - x), 0) / Math.max(1, Math.hypot(...p));
         }
-        vehicles.push({ id: t.id, p, radial, type: t.type, moving: !t.stopped });
-      } else if (t.kind === 'person' && people.length < 4) {
+        vehicles.push({ id: t.id, p, radial, type: t.type, moving: !t.stopped, presence:t.opacity });
+      } else if (t.kind === 'person' && t.walking && people.length < 4) {
         people.push({ id: t.id, p: at(t.u, t.v, .1) });
       } else if (t.kind === 'dog') {
         scene.dog = at(t.u, t.v, .3);
@@ -559,20 +630,122 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     const torch = at(t.u + 16, t.v + 12, 96); if (torch[2] > NEAR) { const [x, y] = scr(torch); ctx.globalAlpha = alpha * blocks; ctx.fillStyle = '#ffd56a'; ctx.beginPath(); ctx.arc(x, y, Math.max(1.5, 3 * F / torch[2]), 0, TAU); ctx.fill(); }
   }
   function tower(t) {
-    pick = mark(t.name || 'Midtown office tower');
-    const top = t.top ?? height(t.u, t.v, t.s), mid = at(t.u + t.bw / 2, t.v + t.bh / 2, 0);
-    // Windows: one storey is about 3.6 m, one bay about 4 m, drawn once a storey is 3 pixels high.
-    // A building beside or above the camera is cut by box() at the near plane, not dropped here.
-    const storey0 = 3.6 * F / Math.max(NEAR, mid[2]), lit = (1 - ease((storey0 - 1) / 2.5)) * ease(storey0 / .6) * (.4 + .4 * hash(t.key, 2));
-    const b = box(t.u, t.v, t.bw, t.bh, top, [...WALLS.map(c => lit > .02 ? mixInk(c, GLOW, lit) : c), t.s > .6 ? '#2b4433' : '#243a2c'], blocks);
-    if (!b) { pick = null; return; }
-    pick = null;
-    const { base, roof, faces } = b;
-    if (t.tip) { ctx.globalAlpha = alpha * blocks; ctx.strokeStyle = '#cfe0d4'; ctx.lineWidth = Math.max(1, 3 * F / Math.max(NEAR, base[0][2])); ctx.beginPath(); segment(at(t.u + t.bw / 2, t.v + t.bh / 2, t.top), at(t.u + t.bw / 2, t.v + t.bh / 2, t.tip)); ctx.stroke(); }
-    const storey = 3.6 * F / Math.max(NEAR, Math.min(...base.map(p => p[2])));
-    if (storey < 3) return;
-    const fade = ease((storey - 3) / 3) * blocks, paths = [new Path2D(), new Path2D(), new Path2D()], dim = new Path2D();
-    const screens = Math.abs(t.u + t.bw / 2) < 330 && t.v + t.bh / 2 > -150 && t.v + t.bh / 2 < 130;
+    // When even the top or bottom is clipped, the remaining portion still belongs to
+    // this same building. A loose sphere rejects towers entirely outside the frustum.
+    const mid=at(t.u+t.bw/2,t.v+t.bh/2,t.top/2), radius=Math.hypot(t.bw,t.bh,t.tip || t.top)*.5;
+    if (mid[2]+radius<NEAR || Math.abs(mid[0])-cx/F*mid[2]>radius*Math.hypot(1,cx/F) || Math.abs(mid[1])-cy/F*mid[2]>radius*Math.hypot(1,cy/F)) return;
+    const scale=F/Math.max(NEAR,mid[2]), tones=wallTones(t,36*scale), profile=profileFor(t), material=MATERIALS[t.style], portion=t.shape;
+    const top=t.top*(1-(1-profile[0][0])*portion), boundary=mark(t.name || 'Midtown office tower');
+    if(!t.name && mid[2]-radius>NEAR && 3.6*F/(mid[2]-radius)<3) {
+      // All corners are in front of the camera, and even the closest floor is
+      // below the window threshold. Project these exact solids directly.
+      let left=t.u,front=t.v,width=t.bw,depth=t.bh,last=0;
+      for(let i=0;i<(portion ? profile.length : 1);i++) {
+        const tier=profile[i], height=t.top*(1-(1-tier[0])*portion);
+        if(i) {left=t.u+tier[1]*t.bw*portion;front=t.v+tier[3]*t.bh*portion;width=t.bw*(1-(tier[1]+tier[2])*portion);depth=t.bh*(1-(tier[3]+tier[4])*portion);}
+        distantBox(left,front,width,depth,last,height,tones,t.shade,i===0 ? boundary : null);last=height;
+      }
+      return;
+    }
+    pick=boundary;
+    const main=box(t.u,t.v,t.bw,t.bh,top,tones,t.shade);
+    pick=null;
+    if (main) facade(t,main,top,material);
+    if (!portion) return;
+    let last=top, site={u:t.u,v:t.v,w:t.bw,h:t.bh};
+    for(let i=1;i<profile.length;i++) {
+      const [height,left,right,front,back]=profile[i];
+      const z=t.top*(1-(1-height)*portion);
+      site={u:t.u+left*t.bw*portion,v:t.v+front*t.bh*portion,w:t.bw*(1-(left+right)*portion),h:t.bh*(1-(front+back)*portion)};
+      pick=boundary; const tier=box(site.u,site.v,site.w,site.h,z,tones,t.shade,last);pick=null;
+      if(tier && z-last>4) {
+        const cp=at(site.u+site.w/2,site.v+site.h/2,(last+z)/2), clarity=ease((4*F/Math.max(NEAR,cp[2])-1.2)/3)*t.shade;
+        if(tier.front && clarity>.035) upperWindows(t,tier,site,last,z);
+        if(clarity>.025) {
+          // Upper storeys continue around the setbacks; this band stays attached to its floor.
+          ctx.globalAlpha=alpha*clarity*.6;ctx.fillStyle=material.frame;
+          for(let k=0;k<4;k++) if(tier.faces[k]) {
+            const j=(k+1)%4, a=tier.base[k], b=tier.base[j], qa=tier.roof[k], qb=tier.roof[j];
+            const along=(p,q,f)=>p.map((n,o)=>n+(q[o]-n)*f);
+            ctx.beginPath();if(path([along(a,qa,.72),along(b,qb,.72),along(b,qb,.78),along(a,qa,.78)]))ctx.fill();
+          }
+        }
+      }
+      last=z;
+    }
+    const antenna=drawCrown(ctx,t,at,path,alpha*t.shade);
+    if(t.tip>antenna) {
+      ctx.globalAlpha=alpha*t.shade;ctx.strokeStyle='#c6d2cb';ctx.lineWidth=Math.max(.4,2.2*F/Math.max(NEAR,mid[2]));
+      ctx.beginPath();segment(at(t.u+t.bw/2,t.v+t.bh/2,antenna),at(t.u+t.bw/2,t.v+t.bh/2,t.tip));ctx.stroke();
+    }
+    if(t.name)return;
+    const x=site.u+site.w*.50,y=site.v+site.h*.55,roofPoint=at(x,y,t.top);
+    if(roofPoint[2]<NEAR)return;
+    const [rx,ry]=scr(roofPoint), roofScale=F/roofPoint[2];
+    const clear=ease((3.5*roofScale-.65)/2.5)*ease((3.6*F/Math.max(NEAR,mid[2]-radius)-3)/3)*t.shade*portion;
+    if(clear<.012 || rx<-site.w*roofScale || rx>w+site.w*roofScale || ry<-site.h*roofScale || ry>h+site.h*roofScale)return;
+    // A bulkhead and the occasional water tank break the flat silhouette of a low roof.
+    if((t.style===1 || t.style===4) && t.s<.62 && t.top<115) {
+      const r=Math.min(2.45,site.w*.14,site.h*.14), tank=at(x,y,t.top+4), hat=at(x,y,t.top+6.35);
+      if(tank[2]>NEAR && hat[2]>NEAR) {
+        const ring=(z,rad)=>Array.from({length:8},(_,i)=>at(x+rad*Math.cos(i*TAU/8),y+rad*Math.sin(i*TAU/8),z));
+        const low=ring(t.top+1.4,r), high=ring(t.top+4.85,r);
+        ctx.globalAlpha=alpha*clear;
+        for(let i=0;i<8;i++) {const j=(i+1)%8, vx=Math.cos((i+.5)*TAU/8), vy=Math.sin((i+.5)*TAU/8);
+          if(vx*(cu-x)+vy*(cv-y)<0)continue;
+          ctx.fillStyle=i%3===0?'#78614a':'#695644';ctx.beginPath();if(path([low[i],low[j],high[j],high[i]]))ctx.fill();
+          ctx.fillStyle='#444c48';ctx.beginPath();if(path([high[i],high[j],hat]))ctx.fill();
+        }
+        ctx.strokeStyle='#4f5550';ctx.lineWidth=Math.max(.45,.16*roofScale);ctx.beginPath();
+        for(const side of [-1,1])segment(at(x+side*r*.65,y,t.top),at(x+side*r*.65,y,t.top+1.4));ctx.stroke();
+      }
+    } else if(site.w>7 && site.h>6) {
+      const width=Math.min(7.5,site.w*.3), depth=Math.min(5.8,site.h*.29);
+      box(x-width/2,y-depth/2,width,depth,t.top+Math.min(3.8,.09*t.top),ROOF_PLANT,clear,t.top);
+    }
+  }
+  function distantBox(u,v,bw,bh,low,top,tones,shade,bounds) {
+    const origin=at(u,v,low), height=top-low;
+    let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
+    for(let i=0;i<8;i++) {
+      const k=i&3, x=k===1 || k===2 ? bw : 0, y=k>=2 ? bh : 0, z=i>=4 ? height : 0;
+      const mag=F/(origin[2]+gridU[2]*x+gridV[2]*y+gridZ[2]*z);
+      const px=cx+(origin[0]+gridU[0]*x+gridV[0]*y+gridZ[0]*z)*mag, py=cy+(origin[1]+gridU[1]*x+gridV[1]*y+gridZ[1]*z)*mag;
+      projectedX[i]=px;projectedY[i]=py;
+      minX=Math.min(minX,px);maxX=Math.max(maxX,px);minY=Math.min(minY,py);maxY=Math.max(maxY,py);
+    }
+    if(maxX<0 || maxY<0 || minX>w || minY>h)return;
+    const rise=Math.max(Math.abs(projectedX[4]-projectedX[0]),Math.abs(projectedY[4]-projectedY[0]),
+      Math.abs(projectedX[6]-projectedX[2]),Math.abs(projectedY[6]-projectedY[2]));
+    if(rise>.25) {
+      ctx.globalAlpha=alpha*shade*ease((rise-.25)/1.05);
+      if(cv<v) paintFace(0,1,5,4,tones[0]); else if(cv>v+bh) paintFace(2,3,7,6,tones[2]);
+      if(cu>u+bw) paintFace(1,2,6,5,tones[1]); else if(cu<u) paintFace(3,0,4,7,tones[3]);
+    }
+    if(cam[2]>top) {ctx.globalAlpha=alpha*shade;paintFace(4,5,6,7,tones[4]);}
+    if(bounds && maxX-minX>2 && maxY-minY>2)bounds(minX,minY,maxX,maxY);
+  }
+  function paintFace(a,b,c,d,ink) {
+    ctx.fillStyle=ink;ctx.beginPath();ctx.moveTo(projectedX[a],projectedY[a]);ctx.lineTo(projectedX[b],projectedY[b]);
+    ctx.lineTo(projectedX[c],projectedY[c]);ctx.lineTo(projectedX[d],projectedY[d]);ctx.fill();
+  }
+  function upperWindows(t,tier,site,bottom,top) {
+    const height=top-bottom;
+    for(let k=0;k<4;k++) {
+      if(!tier.faces[k]) continue;
+      const j=(k+1)%4, a=tier.base[k], b=tier.base[j], c=tier.roof[k];
+      if(3.6*F/Math.min(a[2],b[2],c[2],tier.roof[j][2])<3)continue;
+      const project=(s,z)=>scr([a[0]+(b[0]-a[0])*s+(c[0]-a[0])*z,a[1]+(b[1]-a[1])*s+(c[1]-a[1])*z,a[2]+(b[2]-a[2])*s+(c[2]-a[2])*z]);
+      const offset=Math.floor(hash(t.key,k,5)*8)*4;
+      const lift=(Math.floor(bottom/3.6)+Math.floor(hash(k,t.key,6)*12))*3.6;
+      wallWindows(ctx,w,h,project,k%2 ? site.h : site.w,height,offset,lift,alpha*t.shade,t.style);
+    }
+  }
+  function facade(t,b,top,material) {
+    const {base,roof,faces}=b;
+    const storey=3.6*F/Math.max(NEAR,Math.min(...base.map(p=>p[2])));
+    if(storey<3)return;
+    const fade=ease((storey-3)/3)*t.shade, paths=[new Path2D(),new Path2D(),new Path2D()], dim=new Path2D(), signs=[];
     for (let k = 0; k < 4; k++) {
       if (!faces[k]) continue;
       const j = (k + 1) % 4, A = base[k], S = base[j], T = roof[k], L = k % 2 ? t.bh : t.bw, nb = Math.max(1, Math.floor(L / 4)), nf = Math.floor(top / 3.6);
@@ -590,7 +763,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       if (close < 16 && inFront) {
         if (close * nb * nf / 3 < 60) continue;
         const off = Math.floor(hash(t.key, k, 5) * 8) * 4, lift = Math.floor(hash(k, t.key, 6) * 12) * 3.6;
-        wallWindows(ctx, w, h, p, L, top, off, lift, alpha * blocks);
+        wallWindows(ctx, w, h, p, L, top, off, lift, alpha * t.shade, t.style);
       } else {
         // Every window drawn, lit or not exactly as the tile has it on this wall, so a wall looks
         // the same whichever way it is drawn as the view turns.
@@ -598,7 +771,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         const origin = windowPlanes(A), across = windowPlanes(S), up = windowPlanes(T);
         const planes = origin.map((base, i) => [base, across[i] - base, up[i] - base]);
         for (let f = 1; f < nf; f++) {
-          const z0 = (f * 3.6 + .9) / top, z1 = (f * 3.6 + 2.7) / top;
+          const z0 = (f + (1-material.pane[1])/2)*3.6/top, z1 = (f + (1+material.pane[1])/2)*3.6/top;
           let low = 0, high = 1;
           // A floor can cross the near plane. Bound its visible bays in wall coordinates
           // before projecting any panes, even when a corner is behind the camera.
@@ -613,39 +786,49 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
           const lights = windowLight[11 - (f + lift) % 12];
           const end = Math.min(Math.floor(L / 4), Math.ceil(high * L / 4));
           for (let n = Math.floor(low * L / 4); n < end; n++) {
-            const r = lights[(n + off) % 8], s0 = (n * 4 + .8) / L, s1 = (n * 4 + 3.2) / L;
+            const r = lights[(n + off) % 8], s0=(n+(1-material.pane[0])/2)*4/L, s1=(n+(1+material.pane[0])/2)*4/L;
             if (r > .7) win(paths[r > .96 ? 2 : r > .86 ? 1 : 0], s0, s1, z0, z1); else if (r > .25) win(dim, s0, s1, z0, z1);
           }
         }
       }
-      if (screens) {
-        // Times Square's screens on the lowest floors, changing every few seconds.
-        for (let n = 0; n < 2; n++) {
-          if (hash(t.key, n, 9) < .35) continue;
-          const s0 = .1 + n * .45 + hash(t.key, n, 2) * .1, s1 = s0 + .25, z0 = (5 + hash(t.key, n) * 4) / top, z1 = Math.min(.95, (11 + hash(n, t.key) * 9) / top);
-          const ink = SCREENS[Math.floor(hash(t.key + n, k, Math.floor(time / 4 + hash(n, t.key) * 3)) * SCREENS.length)];
-          const sp = new Path2D(); win(sp, s0, s1, z0, z1);
-          ctx.globalAlpha = alpha * fade * .78; ctx.fillStyle = ink; ctx.fill(sp);
-          ctx.globalAlpha = alpha * fade * .22; ctx.shadowColor = ink; ctx.shadowBlur = 24; ctx.fill(sp); ctx.shadowBlur = 0;
-          // Now and then a screen shows a paw print.
-          if (hash(t.key + n, k, Math.floor(time / 4 + hash(n, t.key) * 3) + 7) < .22) {
-            const sc = (s0 + s1) / 2, zc = (z0 + z1) / 2, ds = (s1 - s0), dz = (z1 - z0); if (q(sc, zc)[2] < NEAR * 4) continue; const c0 = p(sc, zc), r0 = Math.hypot(...[0, 1].map(i => p(sc + ds * .1, zc)[i] - c0[i]));
-            if (r0 > 1.2) {
-              ctx.globalAlpha = alpha * fade * .9; ctx.fillStyle = '#ffffff';
-              const pad = p(sc, zc - dz * .12); ctx.beginPath(); ctx.ellipse(pad[0], pad[1], r0 * 1.25, r0 * 1.05, 0, 0, TAU); ctx.fill();
-              for (const [a, b] of [[-.24, .1], [-.09, .24], [.09, .24], [.24, .1]]) { const toe = p(sc + ds * a, zc + dz * b); ctx.beginPath(); ctx.arc(toe[0], toe[1], r0 * .55, 0, TAU); ctx.fill(); }
-            }
-          }
-        }
-      }
+      dressFront(t,k,L,top,close,time,(s0,s1,z0,z1,ink,strength,oval)=>{
+        if(z0>=z1 || s0>=s1)return;
+        const corners=[q(s0,z0/top),q(s1,z0/top),q(s1,z1/top),q(s0,z1/top)];
+        if(corners.every(c=>c[2]<NEAR) || corners.every(c=>F*c[0]<-cx*c[2]) || corners.every(c=>F*c[0]>cx*c[2]) ||
+           corners.every(c=>F*c[1]<-cy*c[2]) || corners.every(c=>F*c[1]>cy*c[2]))return;
+        const inkPath=new Path2D();
+        if (oval) {
+          let points=Array.from({length:12},(_,i)=>q((s0+s1)/2+(s1-s0)/2*Math.cos(i*TAU/12),((z0+z1)/2+(z1-z0)/2*Math.sin(i*TAU/12))/top));
+          if(!inFront)points=clip(points);
+          points.map(scr).forEach(([x,y],i)=>i?inkPath.lineTo(x,y):inkPath.moveTo(x,y));
+        } else win(inkPath,s0,s1,z0/top,z1/top);
+        signs.push([inkPath,ink,strength]);
+      });
     }
-    ctx.globalAlpha = alpha * fade * .8; ctx.fillStyle = '#20342a'; ctx.fill(dim);
-    paths.forEach((path, i) => { ctx.globalAlpha = alpha * fade; ctx.fillStyle = LIT[i]; ctx.fill(path); });
+    ctx.globalAlpha=alpha*fade*.8;ctx.fillStyle=material.dim;ctx.fill(dim);
+    paths.forEach((path,i)=>{ctx.globalAlpha=alpha*fade;ctx.fillStyle=material.lamps[i];ctx.fill(path);});
+    for(const [shape,ink,strength] of signs){ctx.globalAlpha=alpha*fade*strength;ctx.fillStyle=ink;ctx.fill(shape);}
   }
 
   // A vehicle: its boxes, then the bands painted on its sides, then its rear lights.
   function car(t) {
     const T = VEHICLES[t.type], [L, Wd, H] = T.size, ink = T.ink || t.ink, along = t.along === 'v', d = t.dir;
+    const opacity = traffic * t.opacity, pixelLength = L * F / Math.max(NEAR, t.depth);
+    if (pixelLength < .45) return;
+    if (pixelLength < 12) {
+      const p = at(t.u, t.v, H*.65);
+      if (p[2] <= NEAR) return;
+      const [x,y] = scr(p);
+      if (x < -12 || x > w+12 || y < -12 || y > h+12) return;
+      const q = at(t.u + (along ? 0 : d*L*.4), t.v + (along ? d*L*.4 : 0), H*.65);
+      if (q[2] <= NEAR) return;
+      const [ex,ey] = scr(q);
+      ctx.save(); ctx.globalAlpha = alpha * opacity * ease((pixelLength-.45)/1.15);
+      ctx.lineWidth = Math.max(.8, Wd*F/p[2]); ctx.lineCap='round'; ctx.strokeStyle=T.ink || ink;
+      ctx.beginPath(); ctx.moveTo(2*x-ex,2*y-ey); ctx.lineTo(ex,ey); ctx.stroke();
+      ctx.fillStyle=t.stopped?'#ed6554':'#edcf91'; ctx.fillRect(t.stopped?2*x-ex:ex,t.stopped?2*y-ey:ey,.9,.9);
+      ctx.restore(); return;
+    }
     const rear = (along ? t.v : t.u) - d * L / 2;
     const span = (x0, x1, inset) => { const a = rear + d * x0 * L, b = rear + d * x1 * L, lo = Math.min(a, b), len = Math.abs(b - a), c = (along ? t.u : t.v) - Wd / 2 + inset * Wd, wd = Wd * (1 - 2 * inset); return along ? [c, lo, wd, len] : [lo, c, len, wd]; };
     const tone = k => k === 'body' ? ink : k === 'cab' ? (T.cab || ink) : INKS[k];
@@ -653,11 +836,11 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     let main = null;
     for (const [x0, x1, inset, z0, z1, side, top] of T.parts) {
       const [u, v, bw, bh] = span(x0, x1, inset), inks = solid(tone(side)); inks[4] = solid(tone(top))[4];
-      const b = box(u, v, bw, bh, z1 * H, inks, traffic, z0 * H); if (!main && b) main = b;
+      const b = box(u, v, bw, bh, z1 * H, inks, opacity, z0 * H); if (!main && b) main = b;
     }
     if (T.bands && main?.front) for (const [x0, x1, z0, z1, k] of T.bands) {
       const [u, v, bw, bh] = span(x0, x1, -.004), c = [[u, v], [u + bw, v], [u + bw, v + bh], [u, v + bh]], faces = [cv < v, cu > u + bw, cv > v + bh, cu < u];
-      ctx.globalAlpha = alpha * traffic; ctx.fillStyle = tone(k);
+      ctx.globalAlpha = alpha * opacity; ctx.fillStyle = tone(k);
       for (let f = 0; f < 4; f++) if (faces[f]) { const g = (f + 1) % 4, q = [at(...c[f], z0 * H), at(...c[g], z0 * H), at(...c[g], z1 * H), at(...c[f], z1 * H)]; if (q.some(p => p[2] < NEAR)) continue; ctx.beginPath(); q.map(scr).forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath(); ctx.fill(); }
     }
     pick = null;
@@ -666,9 +849,9 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     if (faces[back] && main?.front) {
       const A = corners[back], B = corners[(back + 1) % 4], r = Math.max(.8, .12 * F / Math.max(NEAR, main.base[back][2]));
       ctx.fillStyle = t.stopped ? '#ff3b30' : '#a8302a';
-      for (const s of [.12, .88]) { const p = at(A[0] + (B[0] - A[0]) * s, A[1] + (B[1] - A[1]) * s, H * .3); if (p[2] < NEAR) continue; const [x, y] = scr(p); ctx.globalAlpha = alpha * traffic; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill(); if (t.stopped) { ctx.globalAlpha = alpha * traffic * .25; ctx.beginPath(); ctx.arc(x, y, r * 4, 0, TAU); ctx.fill(); } }
+      for (const s of [.12, .88]) { const p = at(A[0] + (B[0] - A[0]) * s, A[1] + (B[1] - A[1]) * s, H * .3); if (p[2] < NEAR) continue; const [x, y] = scr(p); ctx.globalAlpha = alpha * opacity; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill(); if (t.stopped) { ctx.globalAlpha = alpha * opacity * .25; ctx.beginPath(); ctx.arc(x, y, r * 4, 0, TAU); ctx.fill(); } }
     }
-    if (t.label) label(at(t.u, t.v, H * 1.05), t.label, ease(Math.log(L * 9 / W) / Math.log(2.2)) * traffic);
+    if (t.label) label(at(t.u, t.v, H * 1.05), t.label, ease(Math.log(L * 9 / W) / Math.log(2.2)) * opacity);
   }
 
   // Street furniture: boxes for the solid things, round poles and lit globes for the rest.
@@ -703,7 +886,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     else if (what === 'bench') { box(u - .24, v - .9, .48, 1.8, .47, METAL, near); box(u + s * .2, v - .9, .06, 1.8, .86, METAL, near); }
     else if (what === 'signal') {
       pole(u, v, 0, 3.4, .07, '#3a4842'); box(u - .17, v - .17, .34, .34, 4.3, solid('#2c2b20'), near, 3.3);
-      const red = (time % 60) < 40, face = v > 0 ? -1 : 1;                       // the avenue waits; the cross street goes
+      const red = signalPhase(time) < 40, face = v > 0 ? -1 : 1;                       // the avenue waits; the cross street goes
       for (const [z, ink, on] of [[4.05, '#ff3b30', red], [3.8, '#ffcc33', false], [3.55, '#3dff8a', !red]]) lit(u, v + face * .18, z, .08, on ? ink : '#2a2a22', on ? 1 : .8);
     }
     else if (what === 'newsstand') { box(u - .72, v - 1.7, 1.44, 3.4, 2.45, solid('#2e5a44'), near); box(u - .9, v - 1.85, 1.8, 3.7, 2.58, METAL, near, 2.45); }
@@ -720,11 +903,11 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   // A puppy about 30 cm tall at the shoulder, on a leash: drawn from points in the street, so he
   // is the right size and in the right place however the camera leans.
   function dog(t) {
-    const way = t.way, P = (du, dv, z) => at(t.u + way * du, t.v + dv, z), feet = P(0, 0, 0);
+    const way = t.way, P = (du, dv, z) => at(t.u + way*du - t.side*dv, t.v + t.side*du + way*dv, z), feet = P(0, 0, 0);
     if (feet[2] < NEAR * 2) return;
     const k = F / feet[2]; if (k * .3 < 2) return;
-    const S = p => scr(p), wagA = Math.sin(time * 14) * .14, trot = Math.sin(time * 9) * .04;
-    ctx.save(); ctx.globalAlpha = alpha * detail; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    const S = p => scr(p), wagA = Math.sin(time * 14) * .14, trot = t.walking ? Math.sin(time * 9) * .04 : 0;
+    ctx.save(); ctx.globalAlpha = alpha * detail * (t.opacity ?? 1); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     // The leash, sagging from the person's hand to his collar.
     const hand = S(at(t.hand[0], t.hand[1], .85)), collar = S(P(.2, 0, .34)), sag = S(at((t.hand[0] + t.u + way * .2) / 2, (t.hand[1] + t.v) / 2, .35));
     ctx.strokeStyle = '#e0473c'; ctx.lineWidth = Math.max(.6, .015 * k); ctx.beginPath(); ctx.moveTo(...hand); ctx.quadraticCurveTo(sag[0], sag[1], ...collar); ctx.stroke();
@@ -764,7 +947,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     const q = t.tall || 1, P = z => scr(at(t.u, t.v, z * q)), [fx, fy] = P(0), [hx, hy] = P(.9), [sx, sy] = P(1.45), [nx, ny] = P(1.62);
     if (fx < -20 || fx > w + 20 || ny > h + 20 || fy < -20) return;
     const step = t.walking ? Math.sin(time * 6 + t.phase) * .16 * k : 0;
-    ctx.globalAlpha = alpha * detail; ctx.lineCap = 'round';
+    ctx.globalAlpha = alpha * detail * (t.opacity ?? 1); ctx.lineCap = 'round';
     ctx.strokeStyle = '#1d1f24'; ctx.lineWidth = Math.max(.8, .14 * k); ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(fx - step, fy); ctx.moveTo(hx, hy); ctx.lineTo(fx + step, fy); ctx.stroke();
     ctx.strokeStyle = t.coat; ctx.lineWidth = Math.max(1, .42 * k); ctx.beginPath(); ctx.moveTo(hx, hy - .05 * k); ctx.lineTo(sx, sy); ctx.stroke();
     ctx.fillStyle = '#c99c7a'; ctx.beginPath(); ctx.arc(nx, ny, Math.max(.6, .11 * k), 0, TAU); ctx.fill();
@@ -805,6 +988,16 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     // The key.
     const key = region * ease((W - 2e4) / 2e4);
     if (key > .02 && !quiet) { ctx.save(); ctx.globalAlpha = alpha * key; ctx.fillStyle = '#c4fa7940'; ctx.strokeStyle = '#c4fa79'; ctx.fillRect(16, h - 48, 12, 12); ctx.strokeRect(16.5, h - 47.5, 11, 11); ctx.font = '10px ui-monospace, Consolas, monospace'; if ('letterSpacing' in ctx) ctx.letterSpacing = '1.2px'; ctx.fillStyle = '#e8ffc0'; ctx.textBaseline = 'middle'; ctx.fillText('COUNTIES I WORK IN', 36, h - 42); ctx.restore(); }
+  }
+  const districts = band(4500,31000) * mapInk;
+  if (districts > .03 && Math.hypot(Te,Tn) > 7000) for (const {name,point} of DISTRICT_LABELS) {
+    const p = view(...point,0);
+    if (p[2] <= NEAR) continue;
+    const [x,y] = scr(p);
+    if (x < 4 || x > w-4 || y < 4 || y > h-4) continue;
+    ctx.save(); ctx.globalAlpha = alpha*districts; ctx.fillStyle = '#f4dea5';
+    ctx.beginPath(); ctx.arc(x,y,2,0,TAU); ctx.fill(); ctx.restore();
+    objects.push([x-9,y-9,x+9,y+9,name]); label(p,name,districts);
   }
   for (const L of LANDMARKS) {
     const a = band(L.from, L.to); if (a < .02) continue;

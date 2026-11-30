@@ -12,6 +12,10 @@ const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 export function fieldLevels(width) {
   return {
+    planck: range(width, -37.5, -36, -33.7, -32.7),
+    unknown: range(width, -33.9, -32.7, -19.65, -18.35),
+    quarks: range(width, -20.0, -18.45, -15.0, -13.68),
+    nucleus: range(width, -15.14, -13.88, -12.60, -11.12),
     fizz: range(width, -12.1, -11.0, -7.8, -6.55),
     bubbles: range(width, -8.25, -7.0, -3.35, -2.63),
     bee: range(width, -2.85, -2.05, -.72, .02),
@@ -62,6 +66,10 @@ const voices = [
   [493.88,     0,          .009,         0,             7],
 ];
 const notes = [1, 9 / 8, 5 / 4, 3 / 2, 5 / 3, 2];
+const planckPartials = [3, 4, 5, 6, 7, 9, 11, 13];
+const pluckPartials = [8, 10, 12, 15, 16, 18];
+const nuclearTones = [[41, .068, 3], [61.5, .050, 6], [82.28, .058, 9]];
+const saw = cycles => 2 * (cycles - Math.floor(cycles + .5));
 function sourceKey(id) {
   const name = String(id);
   let h = 5381;
@@ -72,13 +80,30 @@ function sourceKey(id) {
 function palette(ac) {
   const samples = new Map(), sr = 22050;
   function make(key) {
-    const lengths = { wing: 256, bow: 256, reed: 256, noise: sr * 2, glint: sr * 1.6,
-      fold: sr * 3.2, wet: sr * .25, fizz: sr * .105 };
+    const lengths = { wing: 256, bow: 256, reed: 256, sine: 256, triangle: 256,
+      noise: sr * 2, thin: sr, quark: sr * 4, crack: sr * .027, glass: sr * 1.6,
+      glint: sr * 1.6, fold: sr * 3.2, wet: sr * .25, fizz: sr * .105 };
     const b = ac.createBuffer(1, Math.ceil(lengths[key]), sr), data = b.getChannelData(0);
     let rustle = 0;
     for (let i = 0; i < data.length; i++) {
       const t = i / sr, p = TAU * i / data.length;
-      if (key === 'wing') {
+      if (key === 'sine' || key === 'triangle') {
+        data[i] = key === 'sine' ? Math.sin(p) : 2 / Math.PI * Math.asin(Math.sin(p));
+      } else if (key === 'quark') {
+        // The original 58/87 Hz saws, 29 Hz pulse and 11 Hz tremolo. The carriers
+        // complete whole cycles in four seconds. Keep tremolo at audio rate even at low frame rates.
+        const pulse = Math.tanh(4 * Math.sin(TAU * 29 * t));
+        data[i] = (.41 * saw(58*t) + .38 * saw(87.25*t + .21) + .21 * pulse)
+          * (.70 + .30 * Math.sin(TAU * 11 * t));
+      } else if (key === 'crack' || key === 'thin') {
+        const next = between(-1, 1);
+        const high = .55 * (next - rustle); rustle = next;
+        data[i] = key === 'thin' ? high : high * Math.min(1, t * 1350) * Math.exp(-t * 255);
+      } else if (key === 'glass') {
+        const phase = TAU * 880 * t;
+        const env = (1 - Math.exp(-t * 320)) * Math.exp(-4.5 * t);
+        data[i] = env * (.83 * Math.sin(phase) - .09 * Math.sin(3 * phase) + .035 * Math.sin(5 * phase));
+      } else if (key === 'wing') {
         // Two slightly different wing strokes per period. The second harmonic
         // is strongest, giving the bee its familiar low, rounded 170 Hz buzz.
         data[i] = .12 * Math.sin(p) + .58 * Math.sin(2*p) + .18 * Math.sin(4*p + .5)
@@ -122,7 +147,7 @@ function palette(ac) {
 export function fieldAudio(ac, destination) {
   const sample = palette(ac), beds = new Map(), shots = new Set(), recordings = new Map(), retry = new Map();
   const gates = {};
-  for (const name of ['water', 'sky']) {
+  for (const name of ['water', 'sky', 'quarks', 'planck']) {
     gates[name] = ac.createGain(); gates[name].gain.value = 0; gates[name].connect(destination);
   }
   // Two low, decaying reflections spread a glint's tail across the sky while
@@ -133,7 +158,7 @@ export function fieldAudio(ac, destination) {
     d.delayTime.value = time; lp.type = 'lowpass'; lp.frequency.value = 2150; pan.pan.value = side; wet.gain.value = level;
     skyRoom.connect(d).connect(lp).connect(pan).connect(wet).connect(gates.sky);
   }
-  let bubbleAt = null, glintAt = null, swellAt = null;
+  let bubbleAt = null, glintAt = null, swellAt = null, crackAt = null, pluckAt = null;
   function recording(name) {
     if (!recordings.has(name) && ac.currentTime >= (retry.get(name) || 0)) {
       recordings.set(name, null);
@@ -170,7 +195,7 @@ export function fieldAudio(ac, destination) {
     wanted.add(id);
     let v = beds.get(id);
     if (!v) { v = start(buffer, settings, destination, true); beds.set(id, v); }
-    const lag = id === 'bee' ? .042 : .16;
+    const lag = settings.lag ?? (id === 'bee' ? .042 : .16);
     place(v, settings.pan, settings.depth || 0, settings.level, settings.cutoff, t, lag);
     v.source.playbackRate.setTargetAtTime(settings.rate, t, lag);
   }
@@ -195,10 +220,60 @@ export function fieldAudio(ac, destination) {
       cutoff: cutoff * (1 - .59*emitter.depth), pan: emitter.pan }, bus, false);
     Object.assign(v, { track, emitter, level, cutoff }); shots.add(v);
   }
+  function subatomic(mix, field, t, wanted) {
+    gates.quarks.gain.setTargetAtTime(mix.quarks, t, .07);
+    gates.planck.gain.setTargetAtTime(mix.planck, t, .10);
+    if (mix.nucleus > .001) {
+      const throb = .74 + .26 * Math.sin(TAU * 1.3 * t);
+      nuclearTones.forEach(([hz, level, direction], i) => {
+        const p = projectedSource(directions[direction], field.view);
+        keep('nucleon' + i, sample(i === 2 ? 'triangle' : 'sine'), { pan: p.pan * .34, depth: p.depth * .23,
+          level: mix.nucleus * throb * level, cutoff: 1150, rate: hz * 256 / 22050, lag: .035 }, t, wanted);
+      });
+    }
+    if (mix.quarks > .001) {
+      const particles = field.particles || [];
+      const centre = { pan: 0, depth: .16, level: 1 };
+      // As the camera approaches one quark the other two leave the frame.
+      const lead = particles.find(p => p.id === 0) || particles[0] || centre;
+      keep('quarkField', sample('quark'), { pan: lead.pan * .65, depth: lead.depth,
+        level: mix.quarks * .25, cutoff: 430 + 110 * Math.sin(TAU * .3*t),
+        rate: 1, type: 'bandpass', q: 1.75 }, t, wanted);
+      if (mix.quarks < .04) crackAt = null;
+      else if (crackAt === null) crackAt = t + between(.10, .29);
+      else if (t >= crackAt) {
+        const p = particles[Math.floor(Math.random() * particles.length)] || centre;
+        shot('crack', p, between(.80, 1.29), .14 * p.level, between(3550, 6100), gates.quarks, 'quark');
+        crackAt = t + between(.08, .245) / Math.max(.18, mix.quarks);
+      }
+    } else crackAt = null;
+    if (mix.unknown > .001) {
+      const p = projectedSource(directions[1], field.view);
+      keep('unmeasured', sample('thin'), { pan: .18 * p.pan, level: .016 * mix.unknown,
+        cutoff: 5900, type: 'highpass', rate: 1 }, t, wanted);
+    }
+    if (mix.planck > .001) {
+      planckPartials.forEach((partial, i) => {
+        const p = projectedSource(directions[i], field.view);
+        const swell = .57 + .43 * Math.sin(TAU * (.05 + i*.023) * t + i * 2.4);
+        const hz = 110 * partial * 2 ** (((i % 3) - 1) * 4 / 1200);
+        keep('partial' + i, sample('sine'), { pan: .80*p.pan, depth: .4*p.depth,
+          level: .027 * mix.planck * swell, cutoff: 4100, rate: hz * 256 / 22050 }, t, wanted);
+      });
+      if (pluckAt === null) pluckAt = t + between(.24, .6);
+      if (t >= pluckAt) {
+        const p = fallback(Math.floor(Math.random() * directions.length), field);
+        const partial = pluckPartials[Math.floor(Math.random() * pluckPartials.length)];
+        shot('glass', p, partial / 8, .065, 5000, gates.planck, 'planck');
+        pluckAt = t + between(.57, 1.48) / Math.max(.25, mix.planck);
+      }
+    } else pluckAt = null;
+  }
   function update(width, field = {}) {
     const t = ac.currentTime, mix = fieldLevels(width), wanted = new Set();
     const water = Math.max(mix.bubbles, mix.fizz), sky = Math.max(mix.orbit, mix.stars, mix.horizon);
     gates.water.gain.setTargetAtTime(water, t, .105); gates.sky.gain.setTargetAtTime(sky, t, .15);
+    subatomic(mix, field, t, wanted);
 
     if (mix.bee > .001) {
       // If the renderer supplied the field, an absent bee is out of view.
@@ -281,6 +356,15 @@ export function fieldAudio(ac, destination) {
 
     for (const v of shots) {
       if (v.ending) continue;
+      if (v.track === 'quark') continue; // a crack decays before the next mixer tick
+      if (v.track === 'planck') {
+        if (mix.planck < .015) release(v);
+        else {
+          const p = fallback(v.emitter.direction, field);
+          place(v, p.pan, p.depth, v.level, v.cutoff, t);
+        }
+        continue;
+      }
       const b = v.track === 'bubble';
       if ((b ? water : sky) < .015) { release(v); continue; }
       const source = v.emitter.direction !== undefined ? fallback(v.emitter.direction, field)
@@ -290,7 +374,7 @@ export function fieldAudio(ac, destination) {
     }
   }
   function clear() {
-    bubbleAt = glintAt = swellAt = null;
+    bubbleAt = glintAt = swellAt = crackAt = pluckAt = null;
     for (const v of beds.values()) release(v);
     for (const v of shots) release(v);
     beds.clear();

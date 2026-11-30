@@ -104,6 +104,32 @@ test('the projected pore rim persists as individual subunits resolve', () => {
   }
 });
 
+test('the explorer follows a chromosome territory into chromatin, nucleosomes and DNA', () => {
+  const sequence = sizes.explorerStops.map(s => s.key);
+  assert.deepEqual(sequence.slice(sequence.indexOf('nucleus'), sequence.indexOf('dna') + 1),
+    ['nucleus','chromosome','pore','chromatin','nucleosome','dna']);
+  assert.ok(!sizes.STOPS.some(s => s.key === 'chromosome' || s.key === 'chromatin'));
+  const ctx = any();
+  sizes.layout({ chrome: 0, press: true });
+  for (const [w,h] of [[920,610],[350,520]]) {
+    const atStop = key => {
+      const {span} = sizes.explorerStops.find(s => s.key === key);
+      ink.begin(); sizes.zoom(ctx,w,h,span*w/sizes.short(w,h),0,null,{explorer:true});
+    };
+    atStop('chromosome');
+    assert.equal(noteFor(sizes.pick(w/2,h/2),[]).key,'chromosome');
+    atStop('pore');
+    const picked = new Set();
+    for(let x=6;x<w;x+=6)for(let y=6;y<h;y+=6)picked.add(sizes.pick(x,y)?.split(' · ')[0]);
+    for (const name of ['Adenovirus','Influenza virus','SARS-CoV-2','Rhinovirus']) {
+      assert.ok(picked.has(name),name+' body cannot be pressed at '+w+' px');
+      assert.ok(opens(name));
+    }
+    atStop('chromatin');
+    assert.ok(sizes.named().some(n => n.startsWith('Chromatin')));
+  }
+});
+
 test('the bee sound source follows the visible model through zoom and rotation', () => {
   const bee = subject('bee', .06).bee, far = subject('bee', .3).bee;
   const reversed = subject('bee', .06, [-1, 0, 0, 0, 1, 0, 0, 0, -1]).bee;

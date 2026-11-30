@@ -75,7 +75,7 @@ export function streetAudio(ac, destination) {
 
   function place(voice, location, t) {
     const mix = acoustics(location.p, voice.reach, location.radial);
-    voice.volume.gain.setTargetAtTime(voice.level * mix.level, t, .06);
+    voice.volume.gain.setTargetAtTime(voice.level * mix.level * (location.presence ?? 1), t, .09);
     voice.filter.frequency.setTargetAtTime(Math.min(voice.tone, mix.cutoff), t, .09);
     voice.pan.pan.setTargetAtTime(mix.pan * voice.width, t, .055);
     voice.source.playbackRate.setTargetAtTime(voice.rate * mix.pitch, t, .10);
@@ -93,7 +93,7 @@ export function streetAudio(ac, destination) {
     pan.pan.value = mix.pan * width; source.playbackRate.value = rate * mix.pitch;
     volume.gain.value = loop ? 0 : level * mix.level;
     source.connect(filter).connect(pan).connect(volume).connect(bus);
-    const voice = { source, filter, pan, volume, id, level, reach, width, tone, rate };
+    const voice = { name, source, filter, pan, volume, id, level, reach, width, tone, rate };
     source.onended = () => {
       shots.delete(voice);
       source.disconnect(); filter.disconnect(); pan.disconnect(); volume.disconnect();
@@ -106,8 +106,8 @@ export function streetAudio(ac, destination) {
   function release(voice, t) {
     if (voice.ending) return;
     voice.ending = true;
-    voice.volume.gain.setTargetAtTime(0, t, .025);
-    voice.source.stop(t + .17);
+    voice.volume.gain.setTargetAtTime(0, t, .075);
+    voice.source.stop(t + .42);
   }
   function clear() {
     if (!due) return;
@@ -124,7 +124,9 @@ export function streetAudio(ac, destination) {
       if (buffers.size < clips.length) clips.forEach(load);
       nextLoad = t + 1;
     }
-    if (!due) due = { horn: t + between(.9, 2.3), rail: t + between(4, 9),
+    const traffic = scene.activity?.vehicles ?? 1, footfall = scene.activity?.pedestrians ?? 1;
+    const hornRate = .20 + traffic * .80, stepRate = .34 + footfall * .66;
+    if (!due) due = { horn: t + between(.9, 2.3)/hornRate, rail: t + between(4, 9),
       siren: t + between(6, 14), step: t + .15 };
     bus.gain.setTargetAtTime(amount, t, .095);
     positions.clear();
@@ -132,7 +134,7 @@ export function streetAudio(ac, destination) {
     positions.set('siren', { p: scene.siren });
     if (scene.subway) positions.set('subway', { p: scene.subway });
     if (scene.dog) positions.set('dog', { p: scene.dog });
-    for (const car of scene.vehicles) positions.set('v' + car.id, moving ? car : { p: car.p });
+    for (const car of scene.vehicles) positions.set('v' + car.id, moving ? car : { p: car.p, presence:car.presence });
     for (const person of scene.people) positions.set('p' + person.id, person);
     for (const group of scene.crowds) positions.set('c' + group.id, group);
 
@@ -140,15 +142,16 @@ export function streetAudio(ac, destination) {
     function keep(name, id, level, reach, settings) {
       wanted.add(id);
       let voice = beds.get(id);
-      if (voice) place(voice, positions.get(id), t);
+      if (voice && voice.name !== name) { release(voice, t); beds.delete(id); voice = null; }
+      if (voice) { voice.level = level; place(voice, positions.get(id), t); }
       else {
         voice = play(name, id, level, reach, { ...settings, loop: true });
         if (voice) beds.set(id, voice);
       }
     }
-    keep('city', 'avenue', .9, 90, { width: .35 });
+    keep('city', 'avenue', .9 * (.43 + traffic*.57), 90, { width: .35 });
     for (const group of scene.crowds.slice(0, 2)) {
-      keep('voices', 'c' + group.id, .64, 15, { tone: 6200, rate: group.id > 0 ? 1.02 : .96 });
+      keep('voices', 'c' + group.id, .64 * (.15 + .85*footfall), 15, { tone: 6200, rate: group.id > 0 ? 1.02 : .96 });
     }
     // Budget separately so a line of parked cars cannot drown out a passing cab or a bus.
     const counts = { diesel: 0, passing: 0, idle: 0 };
@@ -172,21 +175,21 @@ export function streetAudio(ac, destination) {
     if (t >= due.horn) {
       const car = pick(scene.vehicles.slice(0, 18));
       if (car) play(heavy.has(car.type) ? 'truckhorn' : pick(horns), 'v' + car.id, 1.10, 38, { rate: between(.95, 1.04) });
-      due.horn = t + between(1.7, 4.9);
+      due.horn = t + between(1.7, 4.9) / hornRate;
     }
     if (t >= due.step && scene.people.length && moving) {
       const person = scene.people[Math.random() < .78 ? 0 : Math.min(1, scene.people.length - 1)];
       lastStep = (lastStep + (Math.random() < .7 ? 1 : 2)) % steps.length;
       play(steps[lastStep], 'p' + person.id, .68, 3.8, { rate: between(.91, 1.09) });
-      due.step = t + between(.36, .61);
+      due.step = t + between(.36, .61) / stepRate;
     }
     if (t >= due.rail) {
       play('rail', 'subway', .86, 27, { tone: 850, rate: .91 });
-      due.rail = t + between(20, 37);
+      due.rail = t + between(20, 37) / (.54 + .46*footfall);
     }
     if (t >= due.siren) {
       play('siren', 'siren', .84, 68, { tone: 3900 });
-      due.siren = t + between(23, 49);
+      due.siren = t + between(23, 49) / (.62 + .38*traffic);
     }
     if (barkUntil >= t && play('bark', 'dog', 1.12, 16)) barkUntil = -1;
   }

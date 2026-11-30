@@ -97,7 +97,7 @@ async function run() {
       performance.getEntriesByType('resource').some(r => r.name.endsWith('/audio/' + file))));
     await page.waitForFunction(() => window.output().some(v => v > .006));
     assert.equal(await page.evaluate(() => window.startedTones), tones);
-    await stop('Honey bee'); await stop('Cheek cell');
+    await stop('Honey bee'); await stop('Dividing cell');
     await stop('Times Square');
     await page.waitForFunction(() => window.output().every(v => v > .012));
     assert.ok(samples.has('shore.mp3') && samples.has('wind.mp3'), 'Earth loads surf and wind');

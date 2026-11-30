@@ -14,7 +14,7 @@ import { streetAim } from "./surface-camera.js";
 import { BOUNDARIES } from "./boundaries.js";
 import { BOROUGH_ROUTES, drawBoroughMap } from "./boroughs.js";
 import { PERCH, REFUGE, createPigeon, drawRefuge, drawPerch, drawPigeon } from "./pigeon.js";
-import { dogWalk, drawWalker, drawVolume } from "./dog-walker.js";
+import { dogWalk, drawWalker, drawVolume, handPoint } from "./dog-walker.js";
 import { MATERIALS, wallTones, solidTones, landmarkMaterial, profileFor, makeBlock, writeBuildings, drawCrown, parcelView, roofEquipment, orderStreetScene } from "./architecture.js";
 import * as facadeArt from "./facades.js";
 import { drawBuildingField } from "./building-field.js";
@@ -290,10 +290,18 @@ function wallWindows(ctx, w, h, p, L, top, off, lift, a0, style) {
 const METAL = ['#2f3d37', '#35443d', '#2a3732', '#26322d', '#3a4a42'];
 const solid = (ink, k = 1) => [0, 1, 2, 3, 4].map(i => mixInk(ink, i === 4 ? '#ffffff' : '#000000', i === 4 ? .12 : [.1, 0, .25, .35][i] * k));
 
-/** The city, W metres across the frame at the point the camera looks at. */
-export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false, centre = crossing) {
+// A context that draws nothing, for working out a frame without painting it.
+const NO_INK = new Proxy({}, { get: (o, k) => k in o ? o[k] : k === 'createRadialGradient' || k === 'createLinearGradient' || k === 'createPattern' ? () => ({ addColorStop() {} }) : k === 'measureText' ? () => ({ width: 0 }) : () => {}, set: (o, k, v) => { o[k] = v; return true; } });
+// The middle of the back of the walker's hand, east, north and up: where the explorer goes in.
+export function handTarget(time) { const [u, v, z] = handPoint(dogWalk(time).walker), [e, n] = en(u, v); return [e, n, z]; }
+
+/** The city, W metres across the frame at the point the camera looks at. centre: east, north
+ * and, optionally, the height looked at. layer: 'pair' draws only the walker and his dog (sharp,
+ * over a blurred street close up); 'nopair' leaves them out. */
+export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false, centre = crossing, layer = null) {
   const found = { puppy: null };
   if (alpha < .01) return found;
+  const real = ctx; if (layer === 'pair') ctx = NO_INK;
   // Every drawn object, with its box on screen, so a press on it can name it.
   let pick = null;
   const objects = found.objects = [];
@@ -301,11 +309,11 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   // On a tall screen the lens is set by the height as well, so the view up and down is never much
   // wider than across; the camera stands back to keep W metres across the width.
   const cx = w / 2, cy = h / 2, fov = (30 + 32 * lock) * RAD, F = Math.max(w, h * .8) / 2 / Math.tan(fov / 2), d = W / 2 * F / (w / 2);
-  const Tz = TARGET[2], [Te, Tn] = streetAim(centre, V, d, Tz);
+  const Tz = centre[2] ?? TARGET[2], [Te, Tn] = streetAim(centre, V, d, Tz);
   // The eye can turn metres from a tall facade even when the target is blocks away.
   // Increase the near distance for distant views only after clearing the skyline.
   const altitude = Tz + V[2][2] * d;
-  const NEAR = Math.max(.05, Math.min(d * .03, .25 + Math.max(0, altitude - 550) * .1));
+  const NEAR = Math.max(Math.min(.05, d * .2), Math.min(d * .03, .25 + Math.max(0, altitude - 550) * .1));
   // A point east, north and up, in the camera's axes (right, down, ahead).
   const view = (e, n, z) => { const x = e - Te, y = Tn - n, q = Tz - z; return [V[0][0] * x + V[0][1] * y + V[0][2] * q, V[1][0] * x + V[1][1] * y + V[1][2] * q, V[2][0] * x + V[2][1] * y + V[2][2] * q + d]; };
   const at = (u, v, z = 0) => { const [e, n] = en(u, v); return view(e, n, z); };
@@ -602,7 +610,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         if (visible > .001) things.push({kind:'person',id,u:pu,v:pv,coat,phase:hash(u,v)*TAU,walking,opacity:visible});
       }
       const pair = dogWalk(time);
-      if (near > .01) {
+      if (near > .01 && layer !== 'nopair') {
         ctx.save(); ctx.globalAlpha = near * alpha; ctx.fillStyle = '#20272452';
         for (const [t, ru, rv] of [[pair.walker,.25,.21],[pair.dog,.29,.13]]) {
           const shadow = [];
@@ -615,7 +623,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         }
         ctx.restore();
       }
-      things.push(pair.walker, pair.dog);
+      if (layer !== 'nopair') things.push(pair.walker, pair.dog);
     }
     if (near > .01) for (const [what, u, v, k] of FURNITURE) things.push({ kind: 'furniture', what, u, v, k });
   }
@@ -679,6 +687,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     }
     return scene;
   };
+  if (layer === 'pair') { ctx = real; ctx.save(); ctx.globalAlpha = alpha; things = things.filter(t => t.kind === 'walker' || t.kind === 'dog'); }
   for (const t of things) {
     if (t.kind === 'walker') {
       const box = drawWalker(ctx, t, at, scr, NEAR, F, w, h, alpha * detail);

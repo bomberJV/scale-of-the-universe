@@ -28,7 +28,7 @@ module.exports = async function checkMicroscopePath(page, stop) {
   assert.equal(await page.locator('#width').textContent(), width);
   await read('Chromatin loop');
   // Free zoom at that same scale should follow the long arm of the chromosome.
-  await stop('Cell nucleus');
+  await stop('Dividing cell');
   await setScale(scale);
   await page.waitForFunction(() => document.querySelector('#here').textContent === 'Chromatin loop');
   let compactPosition;

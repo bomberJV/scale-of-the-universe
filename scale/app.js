@@ -3,7 +3,7 @@
 // drawn by small.js), New York and the globe (earth.js), the homepage's
 // pull back from the Earth to the Milky Way (cosmicZoom), then the galaxies beyond (far.js).
 import { globe, below, tag } from "./earth.js";
-import { city as street, cityViews } from "./city.js";
+import { city as street, cityViews, handTarget, TARGET } from "./city.js";
 import { cityActivity } from "./city-activity.js";
 import { prepareBoroughMap } from "./boroughs.js";
 import { chromosomeFigure } from "./chromosome-figure.js";
@@ -206,8 +206,12 @@ function draw() {
     // The street stays behind the small things, going out of focus the way it would behind a
     // macro lens, until it fades between a hair's width and a virus's.
     const streetLens = below(W, 3e3, 3e4), streetFocus = .65;
+    // Below a few metres the camera closes on the back of the walker's hand, where the explorer
+    // goes into his skin (the shared zoom takes over once the skin fills the frame).
+    const onHand = below(W, .45, 5), hand = onHand > 0 ? handTarget(clock) : null;
+    const aim = c => onHand > 0 ? [c[0] + (hand[0] - c[0]) * onHand, c[1] + (hand[1] - c[1]) * onHand, TARGET[2] + (hand[2] - TARGET[2]) * onHand] : c;
     if (W >= streetFocus && W <= REGIONAL_WIDTH) {
-      const weight = mapWeight(W), centre = cityViews.midtown.centre.map((v, i) => v + (mapCentre[i] - v) * weight);
+      const weight = mapWeight(W), centre = aim(cityViews.midtown.centre.map((v, i) => v + (mapCentre[i] - v) * weight));
       cityFound = street(ctx, w, h, W, clock, 1, W < 1.5 ? camera.streetView(W) : V, streetLens, barking(), false, centre);
       seenPuppy = cityFound.puppy; listenToStreet = cityFound.listen;
     }
@@ -217,12 +221,18 @@ function draw() {
         const soft = clamp(Math.log10(streetFocus / W) * 4.5, 0, 14), s = clamp(1 / (1 + soft / 4), .3, 1), ow = Math.max(1, Math.round(w * s)), oh = Math.max(1, Math.round(h * s));
         back ??= document.createElement("canvas"); if (back.width !== ow || back.height !== oh) { back.width = ow; back.height = oh; }
         const b = back.getContext("2d"); b.setTransform(s, 0, 0, s, 0, 0); b.globalAlpha = 1; b.fillStyle = "#0c1512"; b.fillRect(0, 0, w, h);
-        const background = street(b, w, h, W, clock, 1, camera.streetView(W), streetLens, barking(), soft > 2);
+        const background = street(b, w, h, W, clock, 1, camera.streetView(W), streetLens, barking(), soft > 2, aim(cityViews.midtown.centre), 'nopair');
         cityFound = soft <= 2 ? background : null;
         seenPuppy = cityFound && cityFound.puppy; listenToStreet = background.listen;
         ctx.save(); ctx.globalAlpha = keep; if (soft > .5) ctx.filter = `blur(${(soft * s).toFixed(1)}px)`; ctx.drawImage(back, 0, 0, w, h); ctx.restore();
         // A veil, so what is in focus stands out.
         ctx.save(); ctx.globalAlpha = keep * clamp(soft / 14, 0, .45); ctx.fillStyle = "#0a120f"; ctx.fillRect(0, 0, w, h); ctx.restore();
+      }
+      // The walker and his dog stay sharp: the lens is focused on his hand.
+      const sharp = 1 - below(W, .016, .026);
+      if (sharp > .01) {
+        const pair = street(ctx, w, h, W, clock, sharp, camera.streetView(W), streetLens, barking(), true, aim(cityViews.midtown.centre), 'pair');
+        if (pair.objects?.length) { const base = cityFound; cityFound = { ...pair, pick: (x, y) => pair.pick(x, y) || (base && base.pick(x, y)) }; seenPuppy = pair.puppy || seenPuppy; }
       }
     }
     if (W < 24) { ctx.save(); field.bee = air(ctx, w, h, W, clock, V, sound.active ? field.particles : null, poreFocus); ctx.restore(); }

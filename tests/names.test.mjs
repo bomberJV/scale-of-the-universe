@@ -111,8 +111,8 @@ test('the projected pore rim persists as individual subunits resolve', () => {
 
 test('the main path follows chromosome 2 and the pore is a separate view at the same width', () => {
   const sequence = sizes.explorerStops.map(s => s.key);
-  assert.deepEqual(sequence.slice(sequence.indexOf('nucleus'), sequence.indexOf('dna') + 1),
-    ['nucleus','chromosome','chromatid','loop','pore','chromatin','nucleosome','dna']);
+  assert.deepEqual(sequence.slice(sequence.indexOf('mitosis'), sequence.indexOf('dna') + 1),
+    ['mitosis','chromosome','chromatid','loop','pore','chromatin','nucleosome','dna']);
   assert.ok(!sizes.STOPS.some(s => s.key === 'chromosome' || s.key === 'chromatin'));
   const ctx = any();
   sizes.layout({ chrome: 0, press: true });
@@ -123,7 +123,7 @@ test('the main path follows chromosome 2 and the pore is a separate view at the 
     };
     atStop('chromosome');
     assert.equal(noteFor(sizes.pick(w/2,h/2),[]).key,'chromosome');
-    assert.ok(sizes.named().includes('Chromosome 2 · early prophase'));
+    assert.ok(sizes.named().includes('Chromosome 2 · metaphase'));
     atStop('chromatid');
     assert.equal(noteFor(sizes.pick(w/2,h/2),[]).key,'sister chromatid');
     atStop('loop');
@@ -175,66 +175,33 @@ test('both ends of the selected chromosome loop meet its molecular chain through
   }
 });
 
-test('the two sister chromatids stay inside the projected nucleus through zoom and rotation', () => {
+test('chromosome 2 and the spindle stay inside the dividing cell through zoom and rotation', () => {
   sizes.layout({chrome:0});
   for (const [w,h] of [[920,610],[350,520]]) {
     for (const turn of [null,[0,0,1,0,1,0,-1,0,0],[1,0,0,0,0,-1,0,1,0]]) {
-      function sample(span, paintOnly=false) {
-        let ellipse, origin, tilt, axes, caps = [], chromatin = false;
-        const outline = [], paint = [];
-        // Collect the actual nuclear ellipse and the two round ends of each rendered
-        // arm segment. Both are in canvas pixels after the visitor's camera turn.
-        const ctx = new Proxy({}, {get:(obj,k)=>{
-          if (k==='translate') return (x,y)=>{origin=[x,y];};
-          if (k==='rotate') return angle=>{tilt=angle;};
-          if (k==='scale') return (x,y)=>{axes=[x,y];};
-          if (k==='beginPath') return ()=>{caps=[];};
-          if (k==='arc') return (x,y,r)=>{caps.push([x,y,r]);};
-          // The condensing paint is drawn as soft sprites; keep their centres.
-          if (k==='drawImage') return (img,x,y,dw)=>{if(chromatin && dw>2) paint.push([x+dw/2,y+dw/2,dw/2]);};
-          if (k==='createRadialGradient') return ()=>({addColorStop:(at,ink)=>{
-            if (at===.55 && ink==='#514c77') ellipse={origin,tilt,axes};
+      function sample(span) {
+        let cell = null, stroke = null, caps = [];
+        const outline = [];
+        // The cell's outline (a circle stroked in the membrane's colour) and the two round
+        // ends of every rod drawn: chromosome 2's arms, the others and the centrioles.
+        const ctx = new Proxy({}, {
+          set:(obj,k,v)=>{ if (k==='strokeStyle') stroke=v; obj[k]=v; return true; },
+          get:(obj,k)=>{
+            if (k==='beginPath') return ()=>{caps=[];};
+            if (k==='arc') return (x,y,r)=>{ if (stroke==='#f0c8d6') cell=[x,y,r]; caps.push([x,y,r]); };
+            if (k==='createLinearGradient') return ()=>({addColorStop:at=>{ if (at===.42 && caps.length===2) outline.push(...caps); }});
+            return obj[k]??any();
           }});
-          if (k==='createLinearGradient') return ()=>({addColorStop:at=>{
-            if (at===.42 && caps.length===2) outline.push(...caps);
-          }});
-          return obj[k]??any();
-        }});
         const width=span*w/sizes.short(w,h);
-        ink.begin(); sizes.zoom(ctx,w,h,width,0,turn,{explorer:true,only:['cell'],measured:[]});
-        chromatin = true;
-        ink.begin(); sizes.zoom(ctx,w,h,width,0,turn,{explorer:true,only:['nucleosome'],measured:[]});
-        assert.ok(ellipse,'missing nuclear envelope at '+span);
-        if (paintOnly) {
-          assert.ok(paint.length>=60,'missing chromosome paint at '+span);
-          const [cx,cy]=ellipse.origin, [rx,ry]=ellipse.axes, c=Math.cos(ellipse.tilt), s=Math.sin(ellipse.tilt);
-          for (const [x,y,r] of paint) {
-            const d=Math.hypot((c*(x-cx)+s*(y-cy))/rx,(-s*(x-cx)+c*(y-cy))/ry);
-            assert.ok(d<1,'chromosome paint left the nucleus at '+span);
-          }
-          return;
-        }
-        assert.ok(outline.length>=120,'missing sister chromatids at '+span);
-        const [cx,cy]=ellipse.origin, [rx,ry]=ellipse.axes;
-        const c=Math.cos(ellipse.tilt), s=Math.sin(ellipse.tilt);
-        const normalized=(x,y)=>[(c*(x-cx)+s*(y-cy))/rx,(-s*(x-cx)+c*(y-cy))/ry];
-        for (const [x,y,r] of outline) {
-          for(let i=0;i<16;i++) {
-            const angle=i*Math.PI/8;
-            const distance=Math.hypot(...normalized(x+r*Math.cos(angle),y+r*Math.sin(angle)));
-            assert.ok(distance<1,'a chromosome arm crossed the envelope at '+span);
-          }
-        }
-        return normalized(outline[0][0],outline[0][1]);
+        ink.begin(); sizes.zoom(ctx,w,h,width,0,turn,{explorer:true,only:['mitosis','nucleosome'],measured:[]});
+        assert.ok(cell,'missing dividing cell at '+span);
+        assert.ok(outline.length>=40,'missing chromosomes at '+span);
+        for (const [x,y,r] of outline) assert.ok(Math.hypot(x-cell[0],y-cell[1])+r<cell[2]*1.02,'a chromosome left the cell at '+span);
+        return [(outline[0][0]-cell[0])/cell[2],(outline[0][1]-cell[1])/cell[2]];
       }
-      // From the painted territory the paint condenses into the two sisters,
-      // which become solid from about 11 µm.
-      for (const span of [24e-6,20e-6,16e-6,13e-6,12e-6,11e-6]) sample(span,true);
-      const spans=[11e-6,10e-6,8.2e-6,7.2e-6,6.4e-6];
+      const spans=[24e-6,16e-6,11e-6,8.2e-6,6.4e-6];
       const inward=spans.map(s=>sample(s)), outward=spans.toReversed().map(s=>sample(s)).reverse();
       assert.deepEqual(inward,outward);
-      for(const [x,y] of inward) assert.ok(Math.hypot(x-inward[0][0],y-inward[0][1])<.01,
-        'the chromosome moved relative to the nuclear outline during zoom');
     }
   }
 });

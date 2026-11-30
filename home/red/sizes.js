@@ -11,7 +11,9 @@
 // no object has been measured, only lengths: the smallest change LIGO detects, the smallest
 // length a collider has reached, a neutrino's target, the wavelength of the most energetic
 // cosmic ray, where theory puts grand unification (dashed), then the Planck length. No objects
-// are drawn there in the homepage film. The explorer adds independent theory illustrations.
+// are drawn there in the homepage film. The explorer adds independent theory illustrations, and
+// in place of the droplet and the cheek cell it goes into the walker's hand: the skin, its
+// layers one focal plane at a time, and a basal cell in metaphase (see SKIN).
 //
 // Measured: every figure on a dimension line, each in SIZES with where it was looked up (also in
 // tools/homepage/RED.md and the scale app's notes), and how many molecules a cubic metre of water
@@ -652,7 +654,7 @@ const redSizes = (() => {
       if (!i) { P.dim([x - r, y, z], [x + r, y, z], [0, -1, 0], -(y - r - 9), '20 µm', { size: 3.6e-5 }); P.name([x + r * .8, y + r * 1.3, z], 'Ragweed pollen · about 20 µm', { size: 3.6e-5, leader: true }); }
     }
     // The droplet: a ball of water from a cough, 140 µm across; inside it, a faint tint.
-    const drop = narrowing(S, 4e-3, 1.5e-3) * (1 - narrowing(S, 2.5e-6, 1.2e-6)); if (drop < .01) return;
+    const drop = view.explorer ? 0 : narrowing(S, 4e-3, 1.5e-3) * (1 - narrowing(S, 2.5e-6, 1.2e-6)); if (drop < .01) return;
     const inside = Math.hypot(...B.pl.local(view.C)) < DROP_R, diag = Math.hypot(view.w, view.h);
     B.f([0, 0, 0], (ctx, s) => {
       const r = DROP_R * B.px * s[3];
@@ -843,7 +845,8 @@ const redSizes = (() => {
   })();
   function envelope(B, t, view) {
     const S = view.S;
-    const coverage = view.explorer ? 1-divisionView(S)*(1-view.poreFocus) : 1;
+    // In the explorer the envelope is the neighbouring cell's, shown when the pore is visited.
+    const coverage = view.explorer ? view.poreFocus : 1;
     const a = coverage * (view.explorer ? between(S,42e-6,3.2e-6,390e-9,123e-9) : between(S,1.8e-5,3.2e-6,260e-9,78e-9));
     const vir = coverage * between(S,4.8e-6,1.2e-6,view.explorer?340e-9:110e-9,view.explorer?155e-9:55e-9);
     if (a < .006 && vir < .006) return;
@@ -1050,8 +1053,13 @@ const redSizes = (() => {
     const axes = mul(T3(mul(DEEP,CHAIN_ROT)),mul(rotZ(-.24),rotX(-.39)));
     const axis = (side,u) => {
       const d = Math.abs(u);
-      return [side*(98+740*d+95*Math.sin(d*Math.PI))+50*Math.sin(u*3),
-        -u*(u<0 ? 1660 : 2480), 145*u+50*Math.sin(u*4+side)+side*32];
+      // Metaphase: the sisters lie side by side, joined at the centromere, their arms
+      // resolved and parting a little toward the ends. Chromosome 2 is about 4.9 µm long
+      // (chromosome 1, the longest, is about 5 µm in mitosis; Rotel, Genetics) and the
+      // paired chromatids about 1.15 µm across (Booth and others, Mol. Cell 2016). Its
+      // centromere is 93.9 of its 242 million base pairs along, so the short arm is 0.39 of it.
+      return [side*(150+470*d+60*Math.sin(d*Math.PI))+40*Math.sin(u*3),
+        -u*(u<0 ? 1910 : 2990), 120*u+40*Math.sin(u*4+side)+side*26];
     };
     const radius = u => (132+132*ease(Math.abs(u)/.32))*(1+.07*Math.sin(u*16+.9));
     function surface(side,u,angle,r=radius(u)) {
@@ -1168,53 +1176,12 @@ const redSizes = (() => {
     });
   })();
 
-  // The painted territory and the condensed chromosome are the same material.
-  // Each sample of the two sisters has a place inside the territory; through
-  // the division view it travels to its place on its arm, so the paint condenses
-  // into the X instead of one picture replacing the other.
-  const condensing = (() => {
-    const random=seeded(4471), out=[];
-    for (const {side,sections} of chromosome.arms) sections.forEach((sec,i) => {
-      // Arms keep their order in the territory: points near each other on an arm start near each other.
-      const toward = add(TERRITORY_CENTRE,times(sub(sec.p,TERRITORY_CENTRE),.34));
-      let lobe=territory[0];
-      for (const t of territory) if (Math.hypot(...sub(t.c,toward))<Math.hypot(...sub(lobe.c,toward))) lobe=t;
-      const d=[random()*2-1,random()*2-1,random()*2-1], k=lobe.r*.62*Math.cbrt(random())/Math.max(.2,Math.hypot(...d));
-      const start=add(add(times(lobe.c,.55),times(toward,.45)),times(d,k));
-      const grain=[0,1,2].map(()=>({o:[random()-.5,random()-.5,random()-.5].map(v=>v*1.3),r:.32+.3*random(),a:.3+.3*random()}));
-      out.push({side,i,start,end:sec.p,r0:lobe.r*.52,r1:sec.radius*1.32,grain});
-    });
-    return out;
-  })();
-  // How far the paint has condensed, and how much of it is the solid chromosome.
-  const condensed = S => ease(divisionView(S)/.85);
-  const solidChromosome = S => ease((divisionView(S)-.6)/.4);
-
-  function chromosomeTerritory(B, view) {
-    const S = view.S, stage = divisionView(S);
-    const strength = narrowing(S,70e-6,29e-6)*(1-solidChromosome(S))*(1-view.poreFocus);
-    if (strength < .006) return;
-    const fade = B.as(B.alpha*strength), t = condensed(S);
-    const labelStrength = narrowing(S,50e-6,24e-6)*(1-narrowing(S,13.5e-6,11e-6));
-    for (const g of condensing) {
-      const p = add(times(g.start,1-t),times(g.end,t)), r = g.r0+(g.r1-g.r0)*t;
-      // Paint covers both sisters; the second sister takes its own colour as it forms.
-      const tint = g.side<0 ? t : 0;
-      stain(fade,p,r*1.25,'#b86945',.55*(1-tint));
-      stain(fade,p,r,'#ecaa70',.62*(1-tint));
-      if (tint>.01) stain(fade,p,r*1.1,'#987b97',.75*tint);
-      const grain = 1-.7*t;
-      for (const q of g.grain) stain(fade,add(p,times(q.o,r)),r*q.r,g.side<0&&t>.5?'#c9a9c4':'#ffcf91',q.a*grain);
-      if (g.i%6===0) fade.name(p,'Chromosome',{focus:labelStrength,hitRadius:r*B.px,pickOnly:true});
-    }
-    fade.name(add(TERRITORY_CENTRE,[-180,130,0]),view.w<600 ? 'Interphase territory' : 'Chromosome 2 · interphase territory', {
-      focus: labelStrength*(1-stage), size: 1.8e-6, leader: true, priority: true
-    });
-  }
   function condensedChromosome(B,view) {
-    const S = view.S, stage = divisionView(S)*(1-view.poreFocus);
+    // In metaphase the chromosome is condensed from the start: it shows as soon as it is
+    // a few pixels long, inside the dividing cell.
+    const S = view.S, stage = narrowing(S,90e-6,40e-6)*(1-view.poreFocus)*inFocus(76,depthOf(view.C),20);
     if (stage<.008 || S<55e-9) return;
-    const body = solidChromosome(S)*(1-view.poreFocus)*(1-narrowing(S,2e-6,335e-9))**1.6;
+    const body = stage*(1-narrowing(S,2e-6,335e-9))**1.6;
     if (body>.009) {
       const C = B.as(body), names = between(S,12.3e-6,9.4e-6,3.1e-6,1.65e-6);
       for (const {side,sections,fibres} of chromosome.arms) {
@@ -1237,7 +1204,7 @@ const redSizes = (() => {
       C.e(centre,[119,96,63],'#dfae83',{alpha:.78});
       C.name(chromosome.middle,'Chromosome',{focus:names,hitRadius:B.px*170,pickOnly:true});
       C.name(centre,'Centromere',{focus:names*.92*narrowing(S,10e-6,7.4e-6),size:.6e-6,leader:true});
-      C.name(chromosome.arms[0].sections[7].p,'Chromosome 2 · early prophase',
+      C.name(chromosome.arms[0].sections[7].p,'Chromosome 2 · metaphase',
         {focus:names,leader:true,priority:true,size:3.2e-6});
       C.name(chromosome.armCentre,'Sister chromatid · long arm',
         {focus:between(S,8.4e-6,5.4e-6,.95e-6,.48e-6),size:1.4e-6,leader:true});
@@ -1263,10 +1230,7 @@ const redSizes = (() => {
   }
   const strandAt = (s, k) => { const u = s.s / 3.4 * TAU + k * 2.4; return add(s.p, add(times(s.a, Math.cos(u) * .95), times(s.b, Math.sin(u) * .95))); };
   function chromatin(B, t, view) {
-    if (view.explorer) {
-      chromosomeTerritory(B,view);
-      condensedChromosome(B,view);
-    }
+    if (view.explorer) condensedChromosome(B,view);
     const S = view.S, a = narrowing(S,330e-9,140e-9)*(view.explorer ? 1-view.poreFocus : 1);
     if (a < .01) return;
     const cores = a * presence(SIZES.nucleosome, S, [12, 30]), strands = a * presence(SIZES.dna, S, [1, 3]), detail = ease((B.px - 6) / 6);
@@ -1714,13 +1678,288 @@ const redSizes = (() => {
   // The exploratory stops use the existing cell and molecular coordinate frames.
   // Red's timed homepage keeps its original stops and timing.
   const molecularPoint = p => add(THINGS[index.nucleosome].pos,apply(CHAIN_ROT,times(p,1e-9)));
-  // The original film follows an envelope pore. The explorer follows a chromosome
-  // instead. Centre the cell around the four arm tips once so the nuclear outline
-  // encloses both sisters under any rotation. The loop and its DNA stay fixed.
-  const armTips = chromosome.arms.flatMap(({sections})=>[sections[0].p,sections[sections.length-1].p]);
-  const cellShift = sub(molecularPoint(times(armTips.reduce(add),1/armTips.length)),THINGS[index.nucleus].centre);
+  const focusAt = (span, S) => { const d = Math.log(S / (span * .92)); return (1 - ease((-d - .25) / .35)) * (1 - ease((d - 2.1) / .6)); };
+  // ── the back of a hand, down to a dividing cell (the explorer) ─────────────────────────────
+  // Cells divide only in living tissue, so the explorer goes into the walker's hand instead of
+  // the cough droplet (Brandon, 2026-11-30: "any part of any person in the background whos close
+  // like the guy walking the dog can be zoomed into"), and the cell it reaches is caught in
+  // metaphase, the moment chromosomes have the shape people know (his pick, the same day).
+  // Living skin is seen the way in-vivo confocal microscopes see it, one plane at a time: the
+  // plane in focus moves down from the surface through the layers to the basal layer, and
+  // whatever lies above it is gone.
+  // Measured: the stratum corneum about 18 µm thick and the living epidermis about 57 µm on
+  // dorsal skin (Sandby-Møller and others, Acta Derm. Venereol. 2003); corneocytes about 30 µm
+  // across and 1 µm thick; basal cells 6 to 10 µm (Atlas of Plant and Animal Histology); a
+  // keratinocyte rounded up about 12.5 µm (BioNumbers 108894); the furrows of the skin's
+  // microrelief 30 to 100 µm deep; Staphylococcus about 1 µm (Microbe Online); a red blood cell
+  // about 7.5 µm; a microtubule 25 nm; human chromosome lengths in base pairs (GRCh38). Where
+  // each cell sits, the shapes of the tessellation, the spindle's fibres and the colours are drawn.
+  const SKIN = (() => {
+    const A = unit(apply(CHAIN_ROT, sub(chromosome.arms[1].sections[30].p, chromosome.arms[0].sections[30].p)));
+    // The skin faces the eye in the street's view and in the deep one alike.
+    const Es = apply(T3(rotX(PITCH)), [0, 0, 1]), Ed = apply(T3(DEEP), [0, 0, 1]);
+    const U = unit(add(Es, Ed)), T1 = unit(sub(A, times(U, dot(A, U)))), T2 = cross(U, T1);
+    const X0 = molecularPoint(chromosome.centromere), across = unit(cross(A, U));
+    // The cell's middle: chromosome 2 lies 2.6 µm from it, at the edge of the metaphase plate
+    // nearest the eye, so the plate seen side on does not hide it.
+    const toEye = unit(sub(Ed, times(A, dot(Ed, A)))), M = add(X0, add(times(toEye, -2.6e-6), times(across, -.6e-6)));
+    const ZS = unit(sub(U, times(A, dot(U, A))));
+    return { A, U, T1, T2, rot: columns(T1, T2, U), X0, M, P0: add(M, times(U, 71e-6)),
+      spindle: columns(A, cross(ZS, A), ZS), neighbour: add(M, times(T2, 12e-6)) };
+  })();
+  // How far below the surface a point is, in micrometres, and the plane in focus.
+  const depthOf = p => dot(sub(SKIN.P0, p), SKIN.U) / 1e-6;
+  const depthPoint = (d, x = 0, y = 0) => add(SKIN.P0, add(times(SKIN.U, -d * 1e-6), add(times(SKIN.T1, x * 1e-6), times(SKIN.T2, y * 1e-6))));
+  // A plane d µm down: gone once the focus is a few micrometres below it, dimmer the deeper it is.
+  const inFocus = (d, focal, depth = 16) => d < focal ? 1 - ease((focal - d - 1.5) / 5) : Math.exp(-(d - focal) / depth);
+  // Cells about s across near (cx, cy): hexagons whose shared corners move together, so the
+  // walls between cells meet as they do in tissue.
+  function sheetCells(cx, cy, R, s, seed) {
+    const out = [], rr = s / Math.sqrt(3), h = s * .866, j0 = Math.floor((cy - R) / h), j1 = Math.ceil((cy + R) / h);
+    const corner = (x, y) => { const kx = Math.round(x * 997 / s), ky = Math.round(y * 997 / s); return [x + (hash(kx, ky, seed) - .5) * .55 * rr, y + (hash(ky, kx, seed + 1) - .5) * .55 * rr]; };
+    for (let j = j0; j <= j1; j++) {
+      const off = (j & 1) * s / 2, i0 = Math.floor((cx - R - off) / s), i1 = Math.ceil((cx + R - off) / s);
+      for (let i = i0; i <= i1; i++) {
+        const x = i * s + off, y = j * h; if (Math.hypot(x - cx, y - cy) > R) continue;
+        const pts = []; for (let k = 0; k < 6; k++) { const a = (30 + 60 * k) * Math.PI / 180; pts.push(corner(x + rr * Math.cos(a), y + rr * Math.sin(a))); }
+        out.push({ i, j, c: pts.reduce((t, p) => [t[0] + p[0] / 6, t[1] + p[1] / 6], [0, 0]), pts, r: hash(i, j, seed + 2), q: hash(j, i, seed + 3) });
+      }
+    }
+    return out;
+  }
+  // Where the line of sight through the frame's middle meets the plane z = z0 (local), and how
+  // far round it the frame reaches.
+  function sightAt(B, view, z0) {
+    const c = B.pl.local(view.C), e = B.eye(), k = Math.abs(e[2]) < .05 ? 0 : (c[2] - z0) / e[2];
+    return { x: c[0] - e[0] * k, y: c[1] - e[1] * k, R: .62 * Math.hypot(view.W, view.W * view.h / view.w) / B.pl.k / Math.max(.45, Math.abs(e[2])) };
+  }
+  // ── the surface: skin, its furrows, fine hairs, pores, corneocytes and bacteria ──
+  const VELLUS = Array.from({ length: 40 }, (_, i) => { const x = (hash(i, 401) - .5) * 9000, y = (hash(i, 402) - .5) * 9000, a = 2.2 + (hash(i, 403) - .5) * .7, len = 1400 + 1600 * hash(i, 404);
+    return { x, y, pts: Array.from({ length: 9 }, (_, k) => { const t = k / 8; return [x + Math.cos(a) * len * t, y + Math.sin(a) * len * t + Math.sin(t * 3 + i) * 60 * t, 18 + 240 * t * t]; }), w: 22 + 14 * hash(i, 405) }; });
+  const SKIN_STAPH = (() => { const out = [], random = seeded(4242);
+    for (const [cx, cy, n] of [[-9, 6, 12], [14, -11, 9], [-22, -17, 7], [27, 15, 10], [3, 24, 6], [-30, 19, 8]]) {
+      const cluster = [];
+      for (let k = 0; k < n; k++) { const a = k * 2.4 + random(), d = .55 * Math.sqrt(k + random() * .6); cluster.push([cx + Math.cos(a) * d * 1.05, cy + Math.sin(a) * d * 1.05, .52 + (k % 3) * .32 + random() * .2]); }
+      out.push(cluster);
+    }
+    return out; })();
+  function skinSurface(B, t, view) {
+    const S = view.S, focal = depthOf(view.C), on = narrowing(S, 4.2e-2, 2.4e-2) * inFocus(0, focal);
+    if (on < .01) return;
+    const K = B.as(B.alpha * on), { x: mx, y: my, R } = sightAt(B, view, 0), base = '#cf9d7e';
+    // The skin itself, a soft-edged sheet across the frame.
+    K.disc([mx, my, 0], [1, 0, 0], [0, 1, 0], R * 1.5, ctx => { const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1); g.addColorStop(0, '#d6a585'); g.addColorStop(.7, base); g.addColorStop(1, '#b9876a'); ctx.globalAlpha = K.alpha; ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 1, 0, TAU); ctx.fill(); }, K.pl.s([mx, my, -40])[2]);
+    // The microrelief: primary furrows about 400 µm apart in three directions, secondary lines between.
+    const fams = [[0, 380, 30, .5], [1.08, 420, 28, .45], [2.13, 400, 26, .4], [.5, 140, 10, .22], [1.6, 150, 9, .2]];
+    for (const [f, [ang, gap, wid, a0]] of fams.entries()) {
+      const show = ease((gap * K.px - 10) / 30) * (1 - ease((gap * K.px - 2400) / 2000)); if (show < .01) continue;
+      const dx = Math.cos(ang), dy = Math.sin(ang), nx = -dy, ny = dx, o0 = mx * nx + my * ny, along0 = mx * dx + my * dy;
+      for (let k = Math.ceil((o0 - R) / gap); k <= Math.floor((o0 + R) / gap); k++) {
+        const off = k * gap, half = Math.sqrt(Math.max(0, R * R - (off - o0) ** 2)); if (half < gap * .3) continue;
+        const pts = [], rim = [];
+        for (let s = along0 - half; s <= along0 + half; s += gap / 4) {
+          const wob = gap * (.1 * Math.sin(s / gap * 1.7 + k * 2.1 + f) + .06 * (hash(k, Math.round(s / gap * 4), f) - .5));
+          pts.push([dx * s + nx * (off + wob), dy * s + ny * (off + wob), -wid * .3]);
+          rim.push([dx * s + nx * (off + wob + wid * .55), dy * s + ny * (off + wob + wid * .55), 0]);
+        }
+        K.l(pts, wid, '#9c6a52', { alpha: a0 * show, min: .6 });
+        K.l(rim, wid * .35, '#ecc3a6', { alpha: a0 * .6 * show, min: .5, bias: .2 });
+      }
+    }
+    const lens = (size, lo = 6, hi = 2200) => ease((size * K.px - lo) / (lo * 2)) * (1 - ease((size * K.px - hi) / hi));
+    // Fine (vellus) hairs, lying low over the skin, each from its follicle.
+    const hairs = lens(30, 1, 900);
+    if (hairs > .01) for (const [i, v] of VELLUS.entries()) {
+      if (Math.hypot(v.x - mx, v.y - my) > R * 1.3 + 3000) continue;
+      K.e([v.x, v.y, 0], [v.w * 1.4, v.w * 1.1, 4], '#6e4535', { alpha: hairs * .7, flat: true });
+      K.chain(v.pts, v.pts.map((_, k) => v.w * .5 * (1 - k / 11)), '#ead6bd', { alpha: hairs * .8 });
+      if (!i) K.name(v.pts[5], 'Vellus hair · fine body hair', { focus: lens(30, 2, 300) * focusAt(4e-3, S), leader: true, size: 2e-3 });
+    }
+    // Sweat pores open on the surface.
+    const pores = lens(40, 3, 1500);
+    if (pores > .01) for (let k = 0; k < 30; k++) {
+      const x = (hash(k, 431) - .5) * 7000, y = (hash(k, 432) - .5) * 7000; if (Math.hypot(x - mx, y - my) > R * 1.2) continue;
+      K.e([x, y, 0], [26, 24, 3], '#7b4a3b', { alpha: pores * .75, flat: true });
+      if (k === 3) K.name([x, y, 0], 'Sweat pore', { focus: pores * focusAt(4e-3, S), leader: true, size: 1.6e-3 });
+    }
+    // Corneocytes: dead, flattened cells about 30 µm across, the top of the stratum corneum.
+    const flakes = lens(30, 7, 4000);
+    if (flakes > .01) {
+      const F = K.as(K.alpha * flakes);
+      for (const c of sheetCells(mx, my, Math.min(R, 900), 31, 7)) {
+        const lift = c.r > .9 ? 1.6 : 0;
+        F.p(c.pts.map(p => [p[0], p[1], lift]), tone(base, (c.q - .5) * .12 + (lift ? .08 : 0)), { plain: true, edge: lift ? '#f3d3bb' : '#a7735c', edgeAlpha: lift ? .8 : .55, edgeWidth: Math.min(1.6, .9 + .02 * K.px * 31), bias: lift ? 1 : .5 });
+      }
+      F.name([mx + 9, my - 13, 1], 'Corneocytes · dead skin cells, about 30 µm', { focus: lens(30, 25, 900) * focusAt(8e-5, S), leader: true, size: 6e-5 });
+      F.dim([mx - 15.5, my + 20, 1], [mx + 15.5, my + 20, 1], [0, 1, 0], my + 34, '30 µm', { focus: lens(30, 40, 700) * focusAt(8e-5, S) });
+    }
+    // Staphylococcus epidermidis, in grape-like clusters on the corneocytes.
+    const bugs = lens(1, 1.6, 400);
+    if (bugs > .01) for (const [n, cluster] of SKIN_STAPH.entries()) {
+      for (const c of cluster) K.e(c, [.5, .5, .5], '#e6dcae', { alpha: bugs });
+      if (!n) K.name(add(cluster[0], [0, 0, 1]), 'Staphylococcus epidermidis · about 1 µm', { focus: bugs * focusAt(8e-5, S), leader: true, size: 1.2e-5, priority: true });
+    }
+  }
+  // ── the living layers below it, each as the plane in focus passes ──
+  const LAYERS = [
+    [7, 30, 'corneum'], [13, 30, 'corneum'], [19, 29, 'corneum'], [23, 24, 'granular'], [28, 22, 'granular'],
+    [34, 13.5, 'spinous'], [42, 13, 'spinous'], [50, 12.5, 'spinous'], [58, 12, 'spinous'], [65, 11, 'spinous'], [72, 8.5, 'basal'],
+  ];
+  const INK = { corneum: ['#dcb79c', '#b38469'], granular: ['#c59683', '#8e5e55'], spinous: ['#b88690', '#7d5568'], basal: ['#a77689', '#6a4560'] };
+  // A dermal papilla beside the dividing cell, its capillary loop and the red blood cells in it.
+  const PAPILLA = [26, -14], LOOP = (() => { const pts = []; for (let k = 0; k <= 24; k++) { const a = Math.PI * k / 24; pts.push([PAPILLA[0] + Math.cos(a) * 7, PAPILLA[1] + Math.sin(a) * 2.5, -82 - 28 * (1 - Math.sin(a))]); } return pts; })();
+  function epidermis(B, t, view) {
+    // Inside the dividing cell the layer around it steps back, so its spindle and chromosomes stand clear.
+    const S = view.S, focal = depthOf(view.C), show = narrowing(S, 2.2e-4, 1.1e-4) * (1 - narrowing(S, 1.15e-5, 6.8e-6));
+    if (show < .01) return;
+    const mid = B.pl.local(SKIN.M);
+    const label = (on, c, text, size, stop) => B.name(c, text, { focus: on * focusAt(stop, S), leader: true, size });
+    const seen = new Set();
+    for (const [d, s, kind] of LAYERS) {
+      const a = show * inFocus(d, focal) * ease((s * B.px - 5) / 8); if (a < .012) continue;
+      const L = B.as(B.alpha * a), { x: mx, y: my, R } = sightAt(B, view, -d), [fill, wall] = INK[kind];
+      for (const c of sheetCells(mx, my, Math.min(R, 700), s, d * 13)) {
+        // The dividing cell and its neighbour stand in the basal layer on their own.
+        if (kind === 'basal' && (Math.hypot(c.c[0] - mid[0], c.c[1] - mid[1]) < 7.2 || Math.hypot(c.c[0] - mid[0], c.c[1] - mid[1] - 12) < 6.2)) continue;
+        L.p(c.pts.map(p => [p[0], p[1], -d]), tone(fill, (c.q - .5) * .14), { plain: true, edge: wall, edgeAlpha: .7, edgeWidth: Math.min(2, .7 + .012 * L.px * s) });
+        if (kind === 'corneum') continue;
+        const flat = kind === 'granular', nr = flat ? s * .17 : s * .22;
+        L.e([c.c[0] + (c.r - .5) * s * .12, c.c[1] + (c.q - .5) * s * .12, -d + .4], [nr * (flat ? 1.5 : 1), nr, nr * .7], kind === 'basal' ? '#5d4677' : '#6b5585', { alpha: flat ? .55 : .85, flat: true });
+        const fine = ease((s * L.px - 45) / 40); if (fine < .02) continue;
+        if (kind === 'granular') for (let k = 0; k < 9; k++) { const g = [c.c[0] + (hash(c.i, c.j, k) - .5) * s * .7, c.c[1] + (hash(c.j, c.i, k) - .5) * s * .7, -d + .5]; L.e(g, [.45, .45, .3], '#3f2a3b', { alpha: fine * .8 }); }
+        if (kind === 'spinous') for (let k = 0; k < 6; k++) { const p = c.pts[k], q = c.pts[(k + 1) % 6]; for (const u of [.3, .7]) L.e([p[0] + (q[0] - p[0]) * u, p[1] + (q[1] - p[1]) * u, -d + .3], [.32, .32, .25], '#e6c3cf', { alpha: fine * .75 }); }
+        if (kind === 'basal') for (let k = 0; k < 6; k++) { const g = [c.c[0] + (hash(c.i, k, 9) - .5) * s * .35, c.c[1] + s * .18 + (hash(k, c.j, 9) - .5) * s * .2, -d + 1.2]; L.e(g, [.35, .35, .25], '#4a2c22', { alpha: fine * .85 }); }
+      }
+      if (!seen.has(kind) && a > .3) {
+        seen.add(kind);
+        const at = [mx + R * .18, my + R * .12, -d];
+        if (kind === 'corneum') label(a, at, 'Stratum corneum · dead cells, about 18 µm deep', 4e-5, 8e-5);
+        if (kind === 'granular') label(a, at, 'Granular layer · cells filling with keratin', 4e-5, 4e-5);
+        if (kind === 'spinous') label(a, at, 'Spinous layer · cells joined by desmosomes', 4e-5, 4e-5);
+        if (kind === 'basal') label(a, [mid[0] - 9, mid[1] - 8, -d], 'Basal layer · where new skin cells are made', 2.4e-5, 2.4e-5);
+      }
+    }
+    // A melanocyte among the basal cells, its branches reaching between them.
+    const basalOn = show * inFocus(72, focal);
+    if (basalOn > .02) {
+      const c = [mid[0] - 14, mid[1] + 7, -71.5], M2 = B.as(B.alpha * basalOn);
+      M2.e(c, [3.2, 2.6, 2], '#3d2721');
+      for (let k = 0; k < 5; k++) { const a = k * 1.3 + .4, pts = [c]; for (let s = 1; s <= 4; s++) pts.push([c[0] + Math.cos(a + Math.sin(s) * .3) * s * 2.6, c[1] + Math.sin(a + Math.sin(s) * .3) * s * 2.6, -71.3]); M2.l(pts, .8 - k * .05, '#4b2f26', { min: .6 }); }
+      M2.name(c, 'Melanocyte · makes the skin’s pigment', { focus: focusAt(2.4e-5, S), leader: true, size: 1.2e-5 });
+      // The neighbour: a basal cell between divisions, its nucleus intact.
+      const N = B.frame(add(THINGS[index.nucleus].centre, cellShift), CELL_ROT, 1e-6), Nn = N.as(N.alpha * basalOn);
+      Nn.e([0, 0, 0], [5.6, 5.6, 4.4], '#a77689', { alpha: .55 });
+      Nn.e([0, 0, 0], NUC.r, '#5d4677', { alpha: .9 });
+      Nn.e([.9, -.7, .4], [1.1, 1.1, .8], '#8a6fd6', { alpha: .5 });
+      Nn.name([2.4, 2.8, 1], 'Nucleus of a neighboring cell · not dividing', { focus: focusAt(1.5e-5, S), leader: true, size: 8e-6 });
+    }
+    // The basement membrane under the basal layer, the dermis below, and a capillary loop.
+    const deep = show * inFocus(80, focal, 10);
+    if (deep > .02) {
+      const D = B.as(B.alpha * deep), { x: mx, y: my, R } = sightAt(B, view, -80);
+      D.disc([mx, my, -80], [1, 0, 0], [0, 1, 0], Math.min(R * 1.4, 900), ctx => { ctx.globalAlpha = D.alpha * .75; ctx.fillStyle = '#5b2c3b'; ctx.beginPath(); ctx.arc(0, 0, 1, 0, TAU); ctx.fill(); }, D.pl.s([mx, my, -95])[2]);
+      D.e([PAPILLA[0], PAPILLA[1], -80], [10, 8, 1], '#e7b6c4', { alpha: .45, flat: true });
+      D.l(LOOP, 3.2, '#9c2f3f', { alpha: .7, min: 1 });
+      for (let k = 0; k < 7; k++) { const p = LOOP[3 + k * 3]; D.e([p[0], p[1], p[2] + .5], [3.75, 3.75, 1.1], '#d0393f'); D.e([p[0], p[1], p[2] + 1.3], [1.7, 1.7, .4], '#a92a33', { alpha: .7 }); }
+      D.name(LOOP[12], 'Capillary loop in a dermal papilla', { focus: focusAt(2.4e-5, S) * deep, leader: true, size: 1.6e-5 });
+      D.name(LOOP[6], 'Red blood cell · about 7.5 µm', { focus: focusAt(1.5e-5, S) * deep, leader: true, size: 9e-6 });
+    }
+  }
+  // ── the dividing cell: metaphase ──
+  // The other 45 chromosomes of a man (22 pairs, X and Y; one chromosome 2 is the detailed
+  // model): GRCh38 lengths in millions of base pairs, and the centromere's place as a fraction
+  // of the length from the short arm's end (from the standard karyotype, rounded).
+  const KARYOTYPE = [[248.9,.48],[242.2,.39],[198.3,.47],[190.2,.27],[181.5,.27],[170.8,.38],[159.3,.38],[145.1,.32],[138.4,.33],[133.8,.31],[135.1,.39],[133.3,.27],
+    [114.4,.15],[107.0,.16],[102.0,.17],[90.3,.41],[83.3,.31],[80.4,.27],[58.6,.45],[64.4,.43],[46.7,.24],[50.8,.25]];
+  const METAPHASE = (() => {
+    const list = [];
+    KARYOTYPE.forEach(([bp, cen], n) => { for (let copy = 0; copy < 2; copy++) if (!(n === 1 && copy === 0)) list.push({ n: n + 1, bp, cen }); });
+    list.push({ n: 'X', bp: 156.0, cen: .39 }, { n: 'Y', bp: 57.2, cen: .29 });
+    // Lengths in micrometres: chromosome 1 is about 5 µm in mitosis.
+    for (const c of list) c.len = 5 * c.bp / 248.9;
+    // In the plate (local y, z), larger ones farther out; placed so they overlap little.
+    const random = seeded(4646), placed = [], seg = (c, v, a, b) => [[c[0] - v[0] * a, c[1] - v[1] * a], [c[0] + v[0] * b, c[1] + v[1] * b]];
+    const chr2 = (() => { const m = apply(T3(SKIN.spindle), sub(SKIN.X0, SKIN.M)), L = unit(apply(T3(SKIN.spindle), apply(CHAIN_ROT, sub(chromosome.arms[0].sections[36].p, chromosome.arms[0].sections[0].p))));
+      return seg([m[1] / 1e-6, m[2] / 1e-6], [L[1], L[2]], 1.9, 3); })();
+    const gap = (s1, s2) => { const d = (p, a, b) => { const ab = [b[0] - a[0], b[1] - a[1]], t = clamp(((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / (ab[0] ** 2 + ab[1] ** 2 || 1)); return Math.hypot(p[0] - a[0] - ab[0] * t, p[1] - a[1] - ab[1] * t); };
+      let m = Infinity; for (let k = 0; k <= 4; k++) { const u = k / 4; m = Math.min(m, d([s1[0][0] + (s1[1][0] - s1[0][0]) * u, s1[0][1] + (s1[1][1] - s1[0][1]) * u], ...s2), d([s2[0][0] + (s2[1][0] - s2[0][0]) * u, s2[0][1] + (s2[1][1] - s2[0][1]) * u], ...s1)); } return m; };
+    // None stands between chromosome 2 and the eye.
+    const eye = (() => { const e = apply(T3(SKIN.spindle), apply(T3(DEEP), [0, 0, 1])); return unit([e[1], e[2]]); })();
+    const lateral = [-eye[1], eye[0]], c2 = [chr2[0], chr2[1]].map(p => [p[0] * eye[0] + p[1] * eye[1], p[0] * lateral[0] + p[1] * lateral[1]]);
+    const near2 = Math.min(c2[0][0], c2[1][0]) - .9, wide2 = [Math.min(c2[0][1], c2[1][1]) - 1.4, Math.max(c2[0][1], c2[1][1]) + 1.4];
+    const blocks = sg => { let worst = 0; for (let k = 0; k <= 6; k++) { const u = k / 6, p = [sg[0][0] + (sg[1][0] - sg[0][0]) * u, sg[0][1] + (sg[1][1] - sg[0][1]) * u], a = p[0] * eye[0] + p[1] * eye[1], b = p[0] * lateral[0] + p[1] * lateral[1];
+      if (b > wide2[0] && b < wide2[1]) worst = Math.max(worst, a - near2); } return worst; };
+    list.sort((a, b) => b.len - a.len);
+    for (const c of list) {
+      let best = null;
+      for (let tries = 0; tries < 60; tries++) {
+        const r = 1.2 + 3.1 * Math.sqrt(random()) * (.55 + .45 * c.len / 5), a = random() * TAU, o = [Math.cos(a) * r, Math.sin(a) * r];
+        const turn = a + (random() - .5) * 1.4, v = [Math.cos(turn), Math.sin(turn)], s = seg(o, v, c.len * c.cen, c.len * (1 - c.cen));
+        const room = Math.min(gap(s, chr2), ...placed.map(p => gap(s, p.s))), outside = Math.max(0, Math.hypot(...s[0]) - 5.4, Math.hypot(...s[1]) - 5.4);
+        const front = blocks(s), score = Math.min(room, .9) - outside * 2 - front * 3;
+        if (!best || score > best.score) best = { score, o, v, s };
+        if (room > .95 && !outside && front <= 0) break;
+      }
+      placed.push({ ...c, ...best, bend: (random() - .5) * .5, tilt: (random() - .5) * 1.6, dx: (random() - .5) * .8 });
+    }
+    // Microtubules from each pole: astral ones out to the cortex.
+    const astral = fib(40).map(d => d);
+    return { list: placed, astral };
+  })();
+  const EXPLORER_AIR = add(SKIN.P0, times(SKIN.U, 7e-4)), EXPLORER_HAIR = add(SKIN.P0, add(times(SKIN.U, 1.6e-3), times(SKIN.T2, -4e-4)));
+  const EXPLORER_SCENES = [['skin', SKIN.P0, SKIN.rot, skinSurface, 4e-3], ['epidermis', SKIN.P0, SKIN.rot, epidermis, 4e-5], ['mitosis', SKIN.M, SKIN.spindle, mitosis, 1.5e-5]];
+  function mitosis(B, t, view) {
+    const S = view.S, focal = depthOf(view.C), show = narrowing(S, 1.4e-4, 6e-5) * inFocus(78, focal, 20) * (1 - view.poreFocus);
+    if (show < .01) return;
+    const C = B.as(B.alpha * show), detail = ease((B.px * 6 - 30) / 40), others = 1 - narrowing(S, 3.2e-6, 1.4e-6), POLE = 4.6;
+    const f = focusAt(1.5e-5, S);
+    // The cell, rounded up for division: about 12.5 µm across, its surface faint so the inside shows.
+    C.e([0, 0, 0], [6.2, 6.25, 5.9], '#c08c9e', { alpha: .32 * others });
+    C.f([0, 0, 0], (ctx, s) => { const r = 6.25 * C.px * s[3]; ctx.globalAlpha = C.alpha * .55 * others; ctx.strokeStyle = '#f0c8d6'; ctx.lineWidth = Math.max(1, r * .012); ctx.beginPath(); ctx.arc(s[0], s[1], r, 0, TAU); ctx.stroke(); }, 7);
+    C.dim([0, -6.25, 0], [0, 6.25, 0], [0, 0, 1], 7.5, '12.5 µm', { focus: f * others });
+    C.name([3.4, 4.4, 2.6], 'Dividing skin cell · metaphase', { focus: f, leader: true, priority: true, size: 1.4e-5 });
+    if (detail < .01) return;
+    const D = C.as(C.alpha * detail * others);
+    // The spindle: a centrosome at each pole, fibres from it to every kinetochore, others
+    // overlapping across the middle, and astral ones out to the cell's surface.
+    for (const side of [-1, 1]) {
+      const pole = [side * POLE, 0, 0];
+      D.e(pole, [.75, .75, .75], '#d8f4ea', { alpha: .35 });
+      D.k(add(pole, [-.12, -.1, 0]), .1, add(pole, [.12, .1, .05]), .1, '#effff8');
+      D.k(add(pole, [.05, -.2, .12]), .1, add(pole, [.05, .2, .12]), .1, '#effff8');
+      for (const m of METAPHASE.list) {
+        const k = [m.dx + side * .3, m.o[0], m.o[1]];
+        D.l([pole, add(add(pole, times(sub(k, pole), .5)), [0, (m.o[0]) * .06, (m.o[1]) * .06]), k], .09, '#a9e6d6', { alpha: .5, min: .5 });
+      }
+      const kin2 = apply(T3(SKIN.spindle), sub(SKIN.X0, SKIN.M)).map(v => v / 1e-6);
+      D.l([pole, [side * .3, kin2[1], kin2[2]]], .09, '#a9e6d6', { alpha: .55, min: .5 });
+      for (let k = 0; k < 18; k++) { const a = k / 18 * TAU, y = Math.cos(a) * (1 + 2.6 * hash(k, side)), z = Math.sin(a) * (1 + 2.6 * hash(side, k)); D.l([pole, [-side * .8, y * .55, z * .55]], .05, '#a9e6d6', { alpha: .3, min: .45 }); }
+      for (const d of METAPHASE.astral) { if (d[0] * side < .15) continue; D.l([pole, add(pole, times(d, 1.4)), add(pole, times(d, 2.2))], .05, '#a9e6d6', { alpha: .32, min: .45 }); }
+      D.name(pole, 'Spindle pole · a centrosome', { focus: focusAt(1.5e-5, S) * (side > 0 ? 1 : 0), leader: true, size: 4e-6 });
+    }
+    D.name([POLE * .55, 1.2, .3], 'Spindle microtubules · 25 nm across', { focus: focusAt(1.5e-5, S), leader: true, size: 4e-6 });
+    // The other 45 chromosomes, each two sister chromatids joined at the centromere.
+    for (const m of METAPHASE.list) {
+      const v = [0, m.v[0], m.v[1]], w = unit(cross([1, 0, 0], v)), c = [0, m.o[0], m.o[1]], r = .27;
+      for (const side of [-1, 1]) {
+        const pts = [], radii = [];
+        for (let k = 0; k <= 10; k++) {
+          const u = -m.cen + k / 10, along = u * m.len, out = Math.abs(along) / Math.max(1, m.len);
+          pts.push(add(add(c, times(v, along)), add(times(w, m.bend * along * along / m.len), [m.dx + side * (.29 + .18 * out) + m.tilt * along * .12, 0, 0])));
+          radii.push(r * (Math.abs(along) < .25 ? .62 : 1) * (k === 0 || k === 10 ? .8 : 1));
+        }
+        D.chain(pts, radii, tone(side > 0 ? '#71819c' : '#65748f', ((typeof m.n === 'number' ? m.n : 23) % 5) * .025), { alpha: .92 });
+      }
+      D.e(add(c, [m.dx, 0, 0]), [.22, .3, .3], '#b9c6dc', { alpha: .7 });
+      D.name(c, 'Metaphase chromosome', { focus: f, hitRadius: m.len * .4 * D.px, pickOnly: true });
+    }
+    D.name([0, -4.4, 1.2], 'Metaphase plate · 46 chromosomes', { focus: f, leader: true, size: 6e-6 });
+  }
+  // The original film follows an envelope pore. The explorer follows a chromosome in a dividing
+  // skin cell instead; its pore is on the nucleus of the basal cell next to it.
+  const cellShift = sub(SKIN.neighbour, THINGS[index.nucleus].centre);
   const chromosomeStop = { key:'chromosome',title:'Chromosome',span:6.4e-6,
-    note:'Inside the nuclear envelope, an early-prophase model shows the two sisters of chromosome 2.',
+    note:'Chromosome 2 on the metaphase plate: two sister chromatids joined at the centromere.',
     centre:molecularPoint(chromosome.middle) };
   const chromatidStop = { key:'chromatid',title:'Sister chromatid',span:2.15e-6,
     note:'The gold fold belongs to the long arm of the copper-colored sister chromatid.',
@@ -1733,11 +1972,18 @@ const redSizes = (() => {
     centre:molecularPoint(times(add(...CHAIN.cores),.5)) };
   const insertChromosomes = list => list.flatMap(s => s.key==='nucleus' ? [s,chromosomeStop,chromatidStop] :
     s.key==='pore' ? [loopStop,s,chromatinStop] : [s]);
-  const explorerStops = insertChromosomes(STOPS.map(s => {
-    if(s.key==='pore') return {...s,note:'A nearby channel in the nuclear envelope, with viruses alongside for scale.'};
-    if(s.key==='nucleus') return {...s,note:'Chromosome 2 is painted amber inside this interphase nucleus.'};
-    return s;
-  }));
+  // The explorer's way in: the walker's hand, its skin, down through the layers to a basal cell
+  // in metaphase, then into chromosome 2.
+  const HAND_STOPS = [
+    { key:'hand', title:'His hand', note:'The back of the walker’s hand, holding the lead', span:.1, travel:12, hold:HOLD, centre:SKIN.P0 },
+    { key:'skin', title:'Skin', note:'Furrows, fine hairs and sweat pores on the back of his hand', span:4e-3, travel:12, hold:HOLD, centre:SKIN.P0 },
+    { key:'surface', title:'Skin surface', note:'Dead, flattened cells, with bacteria living on them', span:8e-5, travel:12, hold:HOLD, centre:depthPoint(1, -3, 2) },
+    { key:'spinous', title:'Spinous layer', note:'Living skin cells, joined to each other by desmosomes', span:4e-5, travel:12, hold:HOLD, centre:depthPoint(46, -2, 3) },
+    { key:'basal', title:'Basal layer', note:'Where new skin cells are made', span:2.4e-5, travel:12, hold:HOLD, centre:add(depthPoint(71), times(SKIN.T2, 5e-6)) },
+    { key:'mitosis', title:'Dividing cell', note:'A basal cell in metaphase: 46 chromosomes lined up on the spindle', span:1.5e-5, travel:12, hold:HOLD, centre:SKIN.M },
+  ];
+  const explorerStops = STOPS.flatMap(s => s.key==='droplet' ? HAND_STOPS : s.key==='cell' ? [] : s.key==='nucleus' ? [chromosomeStop, chromatidStop]
+    : s.key==='pore' ? [loopStop,{...s,note:'A channel in the nuclear envelope of the cell next door, with viruses alongside for scale.'},chromatinStop] : [s]);
   // Red's film in marks from the start of the zoom (red/story.js keeps the same schedule): each
   // stop's travel, eased in log width, to its span, then its hold, narrowing by 15%. `centre`
   // is the middle of each stop's hold, where whatever passes by crosses the middle of the frame.
@@ -1777,12 +2023,8 @@ const redSizes = (() => {
   // goes past them. `end`: the path stops at that thing after the last one before it (red's
   // homepage ends on the electron).
   const PATH = THINGS.filter(t => !t.aside), ENDS = new Map();
-  const explorerPath = insertChromosomes(PATH).filter(s=>s.key!=='pore')
-    .map(s=>{
-      if (s.key==='cell' || s.key==='nucleus') return {...s,centre:add(s.centre,cellShift)};
-      if (s.key==='nucleosome') return {...s,centre:molecularPoint(CHAIN.cores[1])};
-      return s;
-    });
+  const explorerPath = [PATH[0], ...HAND_STOPS, chromosomeStop, chromatidStop, loopStop, chromatinStop,
+    ...PATH.slice(PATH.findIndex(s => s.key === 'nucleosome')).map(s => s.key === 'nucleosome' ? {...s,centre:molecularPoint(CHAIN.cores[1])} : s)];
   const pathTo = end => { if (!end) return PATH; if (!ENDS.has(end)) ENDS.set(end, THINGS.slice(0, index[end]).filter(t => !t.aside).concat(THINGS[index[end]])); return ENDS.get(end); };
   function centreAt(S, PATH = pathTo()) {
     if (S >= PATH[0].span) return PATH[0].centre;
@@ -1802,7 +2044,8 @@ const redSizes = (() => {
   // The zoom's own view: the street's, a little down, until the droplet; then it eases round to
   // the three-quarter view onto the cell.
   // From the DNA to the base pair it turns again, to look down the helix onto the pair.
-  const baseView = S => S > THINGS[index.dna].span ? fromQuat(slerp(Q_STREET, Q_DEEP, narrowing(S, THINGS[index.droplet].span, THINGS[index.cell].span)))
+  // In the explorer it turns while the skin's surface fills the frame, which faces the eye in both views.
+  const baseView = (S, explorer) => S > THINGS[index.dna].span ? fromQuat(slerp(Q_STREET, Q_DEEP, explorer ? narrowing(S, 2.5e-3, 1.5e-4) : narrowing(S, THINGS[index.droplet].span, THINGS[index.cell].span)))
     : fromQuat(slerp(Q_DEEP, Q_PAIR, narrowing(S, THINGS[index.dna].span, THINGS[index.pair].span * 1.2)));
 
   // ── the ground ───────────────────────────────────────────────────────────────────────────
@@ -1913,14 +2156,14 @@ const redSizes = (() => {
     if (poreFocus>0) C = add(C,times(sub(add(THINGS[index.pore].centre,cellShift),C),poreFocus));
     const closing = o.centre ? 0 : narrowing(S, THINGS[index.proton].span * HOLD_RATE, THINGS[index.quark].span);
     if (closing > 0) C = add(times(C, 1 - closing), times(quarkAt(time), closing));
-    const base = baseView(S), hx = .5 * w / short(w, h), hy = .5 * h / short(w, h);
+    const base = baseView(S, o.explorer && !o.end), hx = .5 * w / short(w, h), hy = .5 * h / short(w, h);
     const visitorTurn = flat(turn);
     const view = { R: mul(visitorTurn, base), px: w / W, cx: w / 2, cy: h / 2, C, w, h, W, S, D: EYE, hx, hy, at: o.at ?? marksAt(S), end: o.end, explorer: o.explorer, bee: null };
     view.particles = o.particles; view.poreFocus = poreFocus;
     view.screen = q => { const f = view.D / Math.max(view.D * .1, view.D - q[2]); return [view.cx + q[0] * view.px * f, view.cy - q[1] * view.px * f, q[2], f]; };
     // What is in the air sits round the point the zoom closes on (the droplet), moving by the
     // clock; it is named while it is inside the frame.
-    const seen = [], HUB = THINGS[index.droplet].pos;
+    const seen = [], HUB = o.explorer ? EXPLORER_AIR : THINGS[index.droplet].pos;
     for (const [i, t] of THINGS.entries()) if (t.fly) {
       const f = t.fly(time), arrived = o.explorer ? narrowing(W, 24, 8) : ease((view.at - STREET.arrive) / 10);
       // Give the little fliers their own patch of air beside the barrier where the pigeon rests.
@@ -1935,9 +2178,16 @@ const redSizes = (() => {
     const grid = o.street ? ground(ctx, view) : null;
     for (const [i, thing] of THINGS.entries()) {
       if (!thing.build || (thing.street && !o.street) || (o.only && !o.only.includes(thing.key))) continue;
-      const pos = o.explorer && (i===index.cell || i===index.pore) ? add(thing.pos,cellShift) : thing.pos;
+      // The explorer has no cheek cell; its air and hair are in front of the walker's hand.
+      if (o.explorer && i === index.cell) continue;
+      const pos = !o.explorer ? thing.pos : i === index.pore ? add(thing.pos,cellShift) : i === index.droplet ? EXPLORER_AIR : i === index.hair ? EXPLORER_HAIR : thing.pos;
       const pl = placed(view, pos, thing.rot, thing.unit), focus = o.only ? ((o.measured || o.only).includes(thing.key) ? 1 : 0) : thing.fly ? seen[i] : focusOf(i, S);
       SIZE = thing.span; thing.build(builder(pl, items, dims, names, thing.fly ? thing.shows : 1, focus, time), time, view); SIZE = 0;
+    }
+    if (o.explorer) for (const [key, pos, rot, build, span] of EXPLORER_SCENES) {
+      if (o.only && !o.only.includes(key)) continue;
+      const pl = placed(view, pos, rot, 1e-6), focus = o.only ? ((o.measured || o.only).includes(key) ? 1 : 0) : focusAt(span, S);
+      SIZE = span; build(builder(pl, items, dims, names, 1, focus, time), time, view); SIZE = 0;
     }
     liquid(items, view, time);
     items.sort((a, b) => a.z - b.z);

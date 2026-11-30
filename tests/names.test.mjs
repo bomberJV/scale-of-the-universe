@@ -180,15 +180,18 @@ test('chromosome 2 and the spindle stay inside the dividing cell through zoom an
   for (const [w,h] of [[920,610],[350,520]]) {
     for (const turn of [null,[0,0,1,0,1,0,-1,0,0],[1,0,0,0,0,-1,0,1,0]]) {
       function sample(span) {
-        let cell = null, stroke = null, caps = [];
+        let cell = null, caps = [];
         const outline = [];
-        // The cell's outline (a circle stroked in the membrane's colour) and the two round
-        // ends of every rod drawn: chromosome 2's arms, the others and the centrioles.
+        // The cell's outline (a circle stroked in the membrane's colour), the discs of every
+        // chromatid's outline (filled in the chromatids' rim tones: chromosome 2's sisters and
+        // the others) and the two round ends of every rod drawn (the centrioles).
+        const RIMS = ['#141b4a','#4a2f1f','#5b3313'];
         const ctx = new Proxy({}, {
-          set:(obj,k,v)=>{ if (k==='strokeStyle') stroke=v; obj[k]=v; return true; },
           get:(obj,k)=>{
             if (k==='beginPath') return ()=>{caps=[];};
-            if (k==='arc') return (x,y,r)=>{ if (stroke==='#f0c8d6') cell=[x,y,r]; caps.push([x,y,r]); };
+            if (k==='arc') return (x,y,r)=>{ caps.push([x,y,r]); };
+            if (k==='stroke') return ()=>{ if (obj.strokeStyle==='#f0c8d6' && caps.length===1) cell=caps[0]; };
+            if (k==='fill') return ()=>{ if (RIMS.includes(obj.fillStyle)) outline.push(...caps); };
             if (k==='createLinearGradient') return ()=>({addColorStop:at=>{ if (at===.42 && caps.length===2) outline.push(...caps); }});
             return obj[k]??any();
           }});

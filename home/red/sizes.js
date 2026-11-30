@@ -1053,12 +1053,12 @@ const redSizes = (() => {
     const axes = mul(T3(mul(DEEP,CHAIN_ROT)),mul(rotZ(-.24),rotX(-.39)));
     const axis = (side,u) => {
       const d = Math.abs(u);
-      // Metaphase: the sisters lie side by side, joined at the centromere, their arms
-      // resolved and parting a little toward the ends. Chromosome 2 is about 4.9 µm long
-      // (chromosome 1, the longest, is about 5 µm in mitosis; Rotel, Genetics) and the
-      // paired chromatids about 1.15 µm across (Booth and others, Mol. Cell 2016). Its
+      // Metaphase: the sisters lie side by side, pressed together along their arms and
+      // pinched in at the centromere. Chromosome 2 is about 4.9 µm long (chromosome 1, the
+      // longest, is about 5 µm in mitosis; Rotel, Genetics); each chromatid about 0.55 µm
+      // thick and the pair about 1.1 µm across (Booth and others, Mol. Cell 2016). Its
       // centromere is 93.9 of its 242 million base pairs along, so the short arm is 0.39 of it.
-      return [side*(150+470*d+60*Math.sin(d*Math.PI))+40*Math.sin(u*3),
+      return [side*(150+130*d+40*Math.sin(d*Math.PI))+40*Math.sin(u*3),
         -u*(u<0 ? 1910 : 2990), 120*u+40*Math.sin(u*4+side)+side*26];
     };
     const radius = u => (132+132*ease(Math.abs(u)/.32))*(1+.07*Math.sin(u*16+.9));
@@ -1071,39 +1071,12 @@ const redSizes = (() => {
     const local = p => apply(axes,sub(p,anchor)), arms = [];
     const middle = local([0,-90,0]), centromere = local([0,0,0]);
     for (const side of [-1,1]) {
-      const sections = [], fibres = [], random = seeded(side>0 ? 2057 : 701);
+      const sections = [];
       for (let i=0;i<=36;i++) {
         const u = i/18-1;
-        sections.push({p:local(axis(side,u)),radius:radius(u),shade:.055*Math.sin(u*34)+.035*Math.cos(u*58)});
+        sections.push({p:local(axis(side,u)),radius:radius(u)});
       }
-      // Short, interleaved folds roughen the surface. Both sisters share subtle
-      // variations in density along their arms. Individual folds are illustrative.
-      for (let k=0;k<480;k++) {
-        const u=-.985+1.97*(k+random())/480, angle=random()*TAU;
-        const size=.022+.029*random(), length=.19+.36*random(), tilt=random()*TAU, phase=random()*TAU;
-        const pts=[];
-        for(let j=0;j<=14;j++) {
-          const t=j/14, a=(t-.5)*2, b=.54*Math.sin(t*7+phase)+.12*Math.sin(t*15+phase);
-          const along=clamp(u+size*(a*Math.cos(tilt)-b*Math.sin(tilt)),-1,1);
-          pts.push(local(surface(side,along,angle+length*(a*Math.sin(tilt)+b*Math.cos(tilt)),radius(along)*(1+.045*Math.sin(t*4+phase)))));
-        }
-        fibres.push({pts,light:k%3!==0,width:8+13*random()});
-      }
-      // The same texture continues across the rounded telomere ends.
-      for(const u of [-1,1]) {
-        const end=axis(side,u), outward=unit(sub(end,axis(side,u*.99)));
-        const across=unit(cross([0,0,1],outward)), front=cross(outward,across), r=radius(u);
-        for(let k=0;k<48;k++) {
-          const angle=TAU*random(), latitude=Math.asin(random()), pts=[];
-          for(let j=0;j<=12;j++) {
-            const t=j/12-.5, a=angle+t*.49, b=latitude+.09*Math.sin(angle+j*.35);
-            const n=add(times(outward,Math.sin(b)),add(times(across,Math.cos(b)*Math.cos(a)),times(front,Math.cos(b)*Math.sin(a))));
-            pts.push(local(add(end,times(n,r*1.012))));
-          }
-          fibres.push({pts,light:k%3!==0,width:9+11*random()});
-        }
-      }
-      arms.push({side,sections,fibres});
+      arms.push({side,sections});
     }
     // The exposed loop leaves and returns to the same arm. Between these two
     // curves is the measured nucleosome geometry, joined at both ends.
@@ -1156,7 +1129,9 @@ const redSizes = (() => {
       }
     }
     const backbone = CHAIN.path.filter((_,i)=>i%3===0 || i===CHAIN.path.length-1).map(p=>p.p);
-    return {middle,centromere,arms,approach,departure,flanks,beads,backbone,
+    // Each sister's kinetochore sits on its outer face at the centromere, facing a pole.
+    const kinetochores = [-1,1].map(side => local(surface(side,0,side>0 ? 0 : Math.PI)));
+    return {middle,centromere,arms,approach,departure,flanks,beads,backbone,kinetochores,
       armCentre:local(axis(1,.31)),loopCentre:apply(axes,[10,8,24])};
   })();
   const TERRITORY_CENTRE = chromosome.middle;
@@ -1176,36 +1151,184 @@ const redSizes = (() => {
     });
   })();
 
-  function condensedChromosome(B,view) {
-    // In metaphase the chromosome is condensed from the start: it shows as soon as it is
-    // a few pixels long, inside the dividing cell.
-    const S = view.S, stage = narrowing(S,90e-6,40e-6)*(1-view.poreFocus)*inFocus(76,depthOf(view.C),20);
-    if (stage<.008 || S<55e-9) return;
-    const body = stage*(1-narrowing(S,2e-6,335e-9))**1.6;
-    if (body>.009) {
-      const C = B.as(body), names = between(S,12.3e-6,9.4e-6,3.1e-6,1.65e-6);
-      for (const {side,sections,fibres} of chromosome.arms) {
-        const ink = side>0 ? '#bd815f' : '#987b97';
-        for (let i=1;i<sections.length;i++) {
-          const a=sections[i-1], b=sections[i];
-          C.k(a.p,a.radius,b.p,b.radius,tone(ink,b.shade));
-          if (i%3===0) C.name(b.p,'Chromosome',{focus:names,hitRadius:b.radius*B.px,pickOnly:true});
-        }
-        // At chromosome scale the sisters read as two intact arms. Open the
-        // more detailed packing only as the camera reaches the selected arm.
-        const surface=body*.38*narrowing(S,10e-6,2.7e-6), E=C.as(surface), pad=220*B.px;
-        if(surface>.012) for(const f of fibres) {
-          const q = B.pl.s(f.pts[7]);
-          if(q[0]<-pad || q[0]>view.w+pad || q[1]<-pad || q[1]>view.h+pad) continue;
-          E.l(f.pts,f.width,side>0?(f.light?'#e2ad82':'#835541'):(f.light?'#b99ab2':'#69566c'),{min:.68});
-        }
+  // ── condensed chromatin: soft tubes with a granular surface ──────────────────────────────
+  // A metaphase chromatid is not a smooth rod. Electron microscopy of whole human metaphase
+  // chromosomes shows a fuzzy, granular surface of packed chromatin, the two sisters pressed
+  // together, a primary constriction at the centromere and a thin periphery layer round both
+  // (Booth and others, Mol. Cell 2016). Each chromatid here is a tube along its axis (points and
+  // radii in its frame's units) with granules set on its surface, lit as a fluorescent dye
+  // lights it: brightest where it is thickest. How many granules are drawn, and how big, follows
+  // their size on the screen; their places are fixed, so they stay put under a turn.
+  // How much detail the device can take: fewer granules and microtubules where the browser
+  // says the device has under 4 GB of memory (Chrome on Android does; Safari says nothing, and
+  // core counts are reported too unevenly to go by).
+  const DETAIL = (() => { const m = typeof navigator !== 'undefined' && navigator.deviceMemory; return m ? clamp(m / 4, .5, 1) : 1; })();
+  const R2A = .7548776662, R2B = .5698402910;          // the R2 sequence: any first n are spread evenly
+  function makeTube(pts, radii, count, seed) {
+    const n = pts.length, len = [0];
+    for (let i = 1; i < n; i++) len.push(len[i - 1] + Math.hypot(...sub(pts[i], pts[i - 1])));
+    const L = len[n - 1], tan = pts.map((_, i) => unit(sub(pts[Math.min(n - 1, i + 1)], pts[Math.max(0, i - 1)])));
+    // A frame carried along the axis without twisting.
+    let nr = unit(cross(tan[0], Math.abs(tan[0][2]) < .9 ? [0, 0, 1] : [1, 0, 0]));
+    const nor = [], bin = [];
+    for (let i = 0; i < n; i++) { nr = unit(sub(nr, times(tan[i], dot(nr, tan[i])))); nor.push(nr); bin.push(cross(tan[i], nr)); }
+    const r0 = radii[0], r1 = radii[n - 1], span = L + r0 + r1, grain = new Float32Array(count * 7);
+    let area = 0; for (let i = 1; i < n; i++) area += TAU * (radii[i] + radii[i - 1]) / 2 * (len[i] - len[i - 1]);
+    area += TAU * (r0 * r0 + r1 * r1);
+    for (let j = 0; j < count; j++) {
+      const h = hash(j, seed, 3), s = ((.5 + j * R2A + (hash(seed, j, 5) - .5) * 1.4 / count) % 1 + 1) % 1 * span - r0, a = ((.5 + j * R2B) % 1 + (hash(j, seed, 9) - .5) * .5) * TAU;
+      let c, d;
+      if (s < 0 || s > L) {                                 // over the rounded ends (equal heights, equal areas)
+        const k = s < 0 ? 0 : n - 1, out = s < 0 ? times(tan[0], -1) : tan[n - 1], f = Math.min(1, (s < 0 ? -s : s - L) / radii[k]);
+        d = add(times(out, f), times(add(times(nor[k], Math.cos(a)), times(bin[k], Math.sin(a))), Math.sqrt(1 - f * f)));
+        c = add(pts[k], times(d, radii[k] * (.95 + .1 * h)));
+      } else {
+        let lo = 0, hi = n - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (len[m] <= s) lo = m; else hi = m; }
+        const t = (s - len[lo]) / ((len[hi] - len[lo]) || 1), lerp = (A, B) => add(times(A[lo], 1 - t), times(B[hi], t));
+        d = unit(add(times(lerp(nor, nor), Math.cos(a)), times(lerp(bin, bin), Math.sin(a))));
+        c = add(lerp(pts, pts), times(d, (radii[lo] * (1 - t) + radii[hi] * t) * (.95 + .1 * h)));
       }
+      grain.set([c[0], c[1], c[2], d[0], d[1], d[2], hash(seed, j, 7)], j * 7);
+    }
+    return { pts, radii, grain, count, area, mid: pts[n >> 1] };
+  }
+  const grainSprites = new Map();
+  if (typeof pageTheme !== 'undefined') pageTheme.onChange(() => grainSprites.clear());
+  function grainSprite(ink) {
+    let sprite = grainSprites.get(ink); if (sprite) return sprite;
+    sprite = document.createElement('canvas'); sprite.width = sprite.height = 32;
+    const pen = sprite.getContext('2d'), g = pen.createRadialGradient(16, 16, 0, 16, 16, 16);
+    g.addColorStop(0, ink); g.addColorStop(.5, ink + 'e0'); g.addColorStop(.8, ink + '48'); g.addColorStop(1, ink + '00');
+    pen.fillStyle = g; pen.fillRect(0, 0, 32, 32); grainSprites.set(ink, sprite); return sprite;
+  }
+  // A tile of mottled chromatin: soft granules of four tones, about 9 px apart, wrapping round
+  // its edges, for the chromatids too many and too far to cover in granules of their own.
+  const mottles = new Map();
+  if (typeof pageTheme !== 'undefined') pageTheme.onChange(() => mottles.clear());
+  function mottle(ctx, pal) {
+    let m = mottles.get(pal); if (m) return m;
+    const tile = document.createElement('canvas'); tile.width = tile.height = 96;
+    const pen = tile.getContext('2d'), random = seeded(1212), inks = pal.grain.map(grainSprite);
+    for (let k = 0; k < 150; k++) {
+      const x = random() * 96, y = random() * 96, r = 4 + 4 * random(), ink = inks[Math.min(3, Math.floor(random() * 4.2))];
+      pen.globalAlpha = .55 + .4 * random();
+      for (const dx of [-96, 0, 96]) for (const dy of [-96, 0, 96]) pen.drawImage(ink, x + dx - r, y + dy - r, 2 * r, 2 * r);
+    }
+    m = ctx.createPattern(tile, 'repeat'); mottles.set(pal, m); return m;
+  }
+  // The outline of a tube `k` times as thick, moved (ox, oy) on the screen: a disc at each point
+  // and the band joining it to the next, all wound the same way, so that filling them fills their
+  // union (seen end on, the discs still make it round).
+  function tubePath(ctx, P, R, k, ox, oy) {
+    ctx.beginPath();
+    for (let i = 0; i < P.length; i++) { const r = R[i] * k, x = P[i][0] + ox, y = P[i][1] + oy; ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, TAU); }
+    for (let i = 1; i < P.length; i++) {
+      const a = P[i - 1], b = P[i], dx = b[0] - a[0], dy = b[1] - a[1], d = Math.hypot(dx, dy); if (d < .01) continue;
+      const nx = -dy / d, ny = dx / d, ra = R[i - 1] * k, rb = R[i] * k;
+      ctx.moveTo(a[0] + ox - nx * ra, a[1] + oy - ny * ra); ctx.lineTo(b[0] + ox - nx * rb, b[1] + oy - ny * rb);
+      ctx.lineTo(b[0] + ox + nx * rb, b[1] + oy + ny * rb); ctx.lineTo(a[0] + ox + nx * ra, a[1] + oy + ny * ra); ctx.closePath();
+    }
+  }
+  // A placed thing's projection without making arrays: local (x, y, z) to `out` [x, y, depth, scale].
+  const projector = pl => { const { o, A } = pl, V = pl.view, px = V.px, D = V.D;
+    return (x, y, z, out) => { const X = o[0] + A[0] * x + A[1] * y + A[2] * z, Y = o[1] + A[3] * x + A[4] * y + A[5] * z, Z = o[2] + A[6] * x + A[7] * y + A[8] * z, f = D / Math.max(D * .1, D - Z);
+      out[0] = V.cx + X * px * f; out[1] = V.cy - Y * px * f; out[2] = Z; out[3] = f; return out; }; };
+  // The same frame moved `by` (its units) straight toward the eye: it draws the same on the
+  // screen (the eye is metres away) but is painted after anything that close behind it. The
+  // dividing cell's contents are painted after its own cytoplasm this way, so that the tissue
+  // round the cell is painted behind or over the cell as a whole.
+  const lifted = (B, view, by) => B.frame(add(B.pl.pos, times(apply(T3(view.R), [0, 0, 1]), by * B.pl.k)), B.pl.rot, B.pl.k);
+  // How much of a tube is in the frame (0 to 1), from its axis on the screen.
+  function tubeSeen(B, T) {
+    const v = B.pl.view, P = T.pts, step = Math.max(1, P.length >> 3), q = [0, 0, 0, 0], at = projector(B.pl); let n = 0, k = 0;
+    for (let i = 0; i < P.length; i += step) { at(P[i][0], P[i][1], P[i][2], q); const r = T.radii[i] * B.px * q[3]; k++; if (q[0] > -r && q[0] < v.w + r && q[1] > -r && q[1] < v.h + r) n++; }
+    return n / k;
+  }
+  // One chromatid, drawn as one shape at the depth of its middle. pal: halo, rim, body, core and
+  // four tones of granule; o.solid and o.grains: how strongly each shows; o.g: granule spacing.
+  function drawTube(B, T, pal, o) {
+    const pl = B.pl, v = pl.view, a = B.alpha; if (a < .005) return;
+    const P = T.pts.map(pl.s), px = B.px, R = T.radii.map((r, i) => r * px * P[i][3]);
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, rm = 0, rs = 0;
+    for (let i = 0; i < P.length; i++) { const p = P[i]; x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); rm = Math.max(rm, R[i]); rs += R[i]; }
+    if (x1 + rm * 1.3 < 0 || x0 - rm * 1.3 > v.w || y1 + rm * 1.3 < 0 || y0 - rm * 1.3 > v.h) return;
+    const solid = o.solid ?? 1, grains = o.grains ?? 1, ra = rs / P.length, eye = B.eye(), light = apply(T3(pl.N), LIGHT3);
+    const n = o.g > 0 && rm > 2.2 ? Math.min(T.count, Math.round(T.area / (o.g * o.g))) : 0, sr = Math.min(o.g * px * .95, ra * .42);
+    B.f(T.mid, ctx => {
+      ctx.globalAlpha = a * solid;
+      if (rm < 1.6) {                                       // a few pixels thick: a line will do
+        ctx.strokeStyle = pal.body; ctx.lineWidth = Math.max(.7, 2 * ra); ctx.lineCap = ctx.lineJoin = 'round';
+        ctx.beginPath(); P.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke(); return;
+      }
+      const lx = LIGHT[0] * ra, ly = LIGHT[1] * ra;
+      if (solid > .005) {
+        if (rm > 3 && !o.mottle) { ctx.globalAlpha = a * solid * .2; ctx.fillStyle = pal.halo; tubePath(ctx, P, R, 1.28, 0, 0); ctx.fill(); }
+        // While it fades, its dark rim goes first, so that it does not show through as an outline.
+        ctx.globalAlpha = a * solid * ease((a * solid - .45) / .45); ctx.fillStyle = pal.rim; tubePath(ctx, P, R, 1, 0, 0); ctx.fill();
+        ctx.globalAlpha = a * solid;
+        ctx.fillStyle = pal.body; tubePath(ctx, P, R, .8, lx * .1, ly * .1); ctx.fill();
+        if (o.mottle && rm > 3) {
+          // The mottle, fixed to the chromatid's middle and turned along it, its granules about
+          // o.g across (never under 3 px).
+          const fine = ease((ra - 2.5) / 4), m = P[P.length >> 1], e = P[P.length - 1], b0 = P[0], k = Math.max(.33, o.g * px / 9);
+          if (fine > .01) {
+            ctx.save(); ctx.globalAlpha = a * solid * .8 * fine * o.mottle; ctx.fillStyle = mottle(ctx, pal); tubePath(ctx, P, R, .97, 0, 0);
+            ctx.translate(m[0], m[1]); ctx.rotate(Math.atan2(e[1] - b0[1], e[0] - b0[0])); ctx.scale(k, k); ctx.fill(); ctx.restore();
+          }
+          ctx.globalAlpha = a * solid * .3 * o.mottle; ctx.fillStyle = pal.core; tubePath(ctx, P, R, .45, lx * .22, ly * .22); ctx.fill();
+        } else { ctx.globalAlpha = a * solid * .85; ctx.fillStyle = pal.core; tubePath(ctx, P, R, .42, lx * .24, ly * .24); ctx.fill(); }
+      }
+      if (o.mottle) return;
+      // Granules never wider than about a fifth of the chromatid: while they are spaced wider
+      // than that they read as speckles in it, not lumps on it.
+      const fine = ease((ra - 2.2) / 3);
+      if (!n || grains * fine < .005 || sr < .6) return;
+      const at = projector(pl), q = [0, 0, 0, 0], G = T.grain, inks = pal.grain.map(grainSprite), w = v.w, h = v.h;
+      ctx.globalAlpha = a * grains * fine;
+      for (let j = 0, k = 0; j < n; j++, k += 7) {
+        const f = G[k + 3] * eye[0] + G[k + 4] * eye[1] + G[k + 5] * eye[2]; if (f < -.08) continue;
+        at(G[k], G[k + 1], G[k + 2], q); const r = sr * q[3];
+        if (q[0] < -r || q[0] > w + r || q[1] < -r || q[1] > h + r) continue;
+        const shade = .28 + .42 * f + .3 * (G[k + 3] * light[0] + G[k + 4] * light[1] + G[k + 5] * light[2]) + .38 * (G[k + 6] - .5);
+        ctx.drawImage(inks[shade < .3 ? 0 : shade < .58 ? 1 : shade < .86 ? 2 : 3], q[0] - r, q[1] - r, 2 * r, 2 * r);
+      }
+    }, o.bias || 0);
+  }
+  // Chromatin seen by its DNA stain, and chromosome 2 picked out by a chromosome paint: a gold
+  // one, so that it leads on into the gold loop and the DNA below. The sister carrying the loop
+  // is the brighter of the two. The rim tones are fixed (tests/names.test.mjs finds the
+  // chromatids by them).
+  const DNA_INK = { halo: '#5a78f0', rim: '#141b4a', body: '#34499e', core: '#6c86dc', grain: ['#1f2b6c', '#4561c0', '#86a2f4', '#cdd9ff'] };
+  const PAINT_INK = [
+    { halo: '#c97a3c', rim: '#4a2f1f', body: '#7f4e2b', core: '#b07444', grain: ['#553220', '#8f5a34', '#c98d55', '#efc08a'] },
+    { halo: '#e39a42', rim: '#5b3313', body: '#9b5b22', core: '#d4903f', grain: ['#673814', '#ad6b2b', '#e7a64f', '#ffdb9b'] }];
+  const CHROMATID_RIMS = [DNA_INK.rim, ...PAINT_INK.map(p => p.rim)];
+  const CHR2 = chromosome.arms.map(({ side, sections }) => makeTube(sections.map(s => s.p), sections.map(s => s.radius), 14000, side > 0 ? 2057 : 701));
+
+  function condensedChromosome(B,view) {
+    // In metaphase the chromosome is condensed from the start: it shows with the rest of the
+    // plate, once the dividing cell is some tens of pixels across.
+    const S = view.S, stage = narrowing(S,90e-6,40e-6)*(1-view.poreFocus)*inFocus(76,depthOf(view.C),20)*ease((B.px*6250-30)/40);
+    if (stage<.008 || S<55e-9) return;
+    B = lifted(B,view,(MCELL+.5)*1e3*(1-narrowing(S,1.6e-6,700e-9)));
+    // Closing on the loop, the chromatid's solid body goes first and leaves its granules, the
+    // packed chromatin, which thin out round the loop as the frame reaches it.
+    const solid = stage*(1-narrowing(S,2.3e-6,700e-9)), grains = stage*(1-narrowing(S,1.5e-6,330e-9))**1.3;
+    if (grains>.009) {
+      const C = B.as(1), names = between(S,12.3e-6,9.4e-6,3.1e-6,1.65e-6);
+      // Granules a few pixels apart, down to about 20 nm (packed nucleosome fibres) close in,
+      // about 4000 in the frame at most.
+      const seen = CHR2.reduce((t,T) => t+T.area*tubeSeen(C,T),0), g = Math.max(20, 4/B.px, Math.sqrt(seen/(4000*DETAIL)));
+      CHR2.forEach((T,i) => drawTube(C,T,PAINT_INK[i],{solid,grains,g}));
+      for (const {sections} of chromosome.arms) for (let i=3;i<sections.length;i+=3)
+        C.name(sections[i].p,'Chromosome',{focus:names,hitRadius:sections[i].radius*B.px,pickOnly:true});
       const centre = chromosome.centromere;
-      C.e(centre,[119,96,63],'#dfae83',{alpha:.78});
       C.name(chromosome.middle,'Chromosome',{focus:names,hitRadius:B.px*170,pickOnly:true});
-      C.name(centre,'Centromere',{focus:names*.92*narrowing(S,10e-6,7.4e-6),size:.6e-6,leader:true});
+      // Written while the whole chromosome is in view; closer in, its arm and loop take over.
+      const whole = between(S,12.3e-6,9.4e-6,4.4e-6,2.9e-6);
+      C.name(centre,'Centromere',{focus:whole*.92*narrowing(S,10e-6,7.4e-6),size:.6e-6,leader:true});
       C.name(chromosome.arms[0].sections[7].p,'Chromosome 2 · metaphase',
-        {focus:names,leader:true,priority:true,size:3.2e-6});
+        {focus:whole,leader:true,priority:true,size:3.2e-6});
       C.name(chromosome.armCentre,'Sister chromatid · long arm',
         {focus:between(S,8.4e-6,5.4e-6,.95e-6,.48e-6),size:1.4e-6,leader:true});
     }
@@ -1866,93 +1989,251 @@ const redSizes = (() => {
     }
   }
   // ── the dividing cell: metaphase ──
+  // Seen as a fluorescence microscope sees a dividing human cell: its DNA glowing blue in the
+  // chromosomes, the spindle's tubulin green, the kinetochores red, the centrosomes bright at the
+  // poles, in a dark cytoplasm; chromosome 2 is picked out in gold. Measured: the cell rounded up
+  // to about 12.5 µm (BioNumbers 108894); the spindle 9.0 ± 1.7 µm from pole to pole in human
+  // (HeLa) cells, about 9 microtubules in each kinetochore fibre, compact at the kinetochore and
+  // broader toward the pole, about half of them reaching the pole, the others ending on the way,
+  // and sister kinetochores about 1.1 µm apart (Kiewisz and others, eLife 2022); a microtubule
+  // 25 nm across; centrioles about 250 nm across and 500 nm long, a pair at right angles in each
+  // centrosome (Winey and O'Toole, Phil. Trans. R. Soc. B 2014); mitochondria cut into short
+  // pieces in mitosis (Taguchi and others, J. Biol. Chem. 2007) and the endoplasmic reticulum a
+  // continuous network of short branched tubules (Puhka and others, J. Cell Biol. 2007); in
+  // prometaphase rosettes, smaller chromosomes nearer the middle (Bolzer and others, PLoS Biol. 2005). Where each chromosome lies and how it bends, and every fibre, is drawn.
   // The other 45 chromosomes of a man (22 pairs, X and Y; one chromosome 2 is the detailed
   // model): GRCh38 lengths in millions of base pairs, and the centromere's place as a fraction
   // of the length from the short arm's end (from the standard karyotype, rounded).
   const KARYOTYPE = [[248.9,.48],[242.2,.39],[198.3,.47],[190.2,.27],[181.5,.27],[170.8,.38],[159.3,.38],[145.1,.32],[138.4,.33],[133.8,.31],[135.1,.39],[133.3,.27],
     [114.4,.15],[107.0,.16],[102.0,.17],[90.3,.41],[83.3,.31],[80.4,.27],[58.6,.45],[64.4,.43],[46.7,.24],[50.8,.25]];
+  const MCELL = 6.25, POLE = 4.5, AXIS_X = [1, 0, 0];
+  // A point of the chromosome model (nanometres) in the spindle's frame (micrometres): x along
+  // the spindle, the plate in y and z.
+  const toSpindle = p => times(apply(T3(SKIN.spindle), sub(molecularPoint(p), SKIN.M)), 1e6);
   const METAPHASE = (() => {
     const list = [];
     KARYOTYPE.forEach(([bp, cen], n) => { for (let copy = 0; copy < 2; copy++) if (!(n === 1 && copy === 0)) list.push({ n: n + 1, bp, cen }); });
     list.push({ n: 'X', bp: 156.0, cen: .39 }, { n: 'Y', bp: 57.2, cen: .29 });
     // Lengths in micrometres: chromosome 1 is about 5 µm in mitosis.
     for (const c of list) c.len = 5 * c.bp / 248.9;
-    // In the plate (local y, z), larger ones farther out; placed so they overlap little.
-    const random = seeded(4646), placed = [], seg = (c, v, a, b) => [[c[0] - v[0] * a, c[1] - v[1] * a], [c[0] + v[0] * b, c[1] + v[1] * b]];
-    const chr2 = (() => { const m = apply(T3(SKIN.spindle), sub(SKIN.X0, SKIN.M)), L = unit(apply(T3(SKIN.spindle), apply(CHAIN_ROT, sub(chromosome.arms[0].sections[36].p, chromosome.arms[0].sections[0].p))));
-      return seg([m[1] / 1e-6, m[2] / 1e-6], [L[1], L[2]], 1.9, 3); })();
-    const gap = (s1, s2) => { const d = (p, a, b) => { const ab = [b[0] - a[0], b[1] - a[1]], t = clamp(((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / (ab[0] ** 2 + ab[1] ** 2 || 1)); return Math.hypot(p[0] - a[0] - ab[0] * t, p[1] - a[1] - ab[1] * t); };
-      let m = Infinity; for (let k = 0; k <= 4; k++) { const u = k / 4; m = Math.min(m, d([s1[0][0] + (s1[1][0] - s1[0][0]) * u, s1[0][1] + (s1[1][1] - s1[0][1]) * u], ...s2), d([s2[0][0] + (s2[1][0] - s2[0][0]) * u, s2[0][1] + (s2[1][1] - s2[0][1]) * u], ...s1)); } return m; };
-    // None stands between chromosome 2 and the eye.
-    const eye = (() => { const e = apply(T3(SKIN.spindle), apply(T3(DEEP), [0, 0, 1])); return unit([e[1], e[2]]); })();
-    const lateral = [-eye[1], eye[0]], c2 = [chr2[0], chr2[1]].map(p => [p[0] * eye[0] + p[1] * eye[1], p[0] * lateral[0] + p[1] * lateral[1]]);
-    const near2 = Math.min(c2[0][0], c2[1][0]) - .9, wide2 = [Math.min(c2[0][1], c2[1][1]) - 1.4, Math.max(c2[0][1], c2[1][1]) + 1.4];
-    const blocks = sg => { let worst = 0; for (let k = 0; k <= 6; k++) { const u = k / 6, p = [sg[0][0] + (sg[1][0] - sg[0][0]) * u, sg[0][1] + (sg[1][1] - sg[0][1]) * u], a = p[0] * eye[0] + p[1] * eye[1], b = p[0] * lateral[0] + p[1] * lateral[1];
-      if (b > wide2[0] && b < wide2[1]) worst = Math.max(worst, a - near2); } return worst; };
+    const random = seeded(4646);
+    // Chromosome 2: the middle of its pair along its length, its centromere and its kinetochores.
+    const pair2 = chromosome.arms[0].sections.map((s, i) => times(add(toSpindle(s.p), toSpindle(chromosome.arms[1].sections[i].p)), .5));
+    const cen2 = toSpindle(chromosome.centromere), face2 = chromosome.kinetochores.map(toSpindle);
+    const kin2 = face2.map(f => add(f, times(unit(sub(f, cen2)), .24)));
+    // What is already in the plate, in squares of 0.6 µm: room is the distance to the nearest,
+    // counting half of it along the spindle (the sisters of a pair lie that way).
+    const grid = new Map(), G = .6, at = (y, z) => (Math.floor(y / G) + 64) * 256 + Math.floor(z / G) + 64;
+    const occupy = p => { const k = at(p[1], p[2]); let b = grid.get(k); if (!b) grid.set(k, b = []); b.push(p); };
+    const room = p => { let m = 9; const gy = Math.floor(p[1] / G) + 64, gz = Math.floor(p[2] / G) + 64;
+      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const q of grid.get((gy + a) * 256 + gz + b) || []) m = Math.min(m, Math.hypot((p[0] - q[0]) * .5, p[1] - q[1], p[2] - q[2]));
+      return m; };
+    pair2.forEach(occupy);
+    // None stands between chromosome 2 and the eye in the view the zoom arrives with.
+    const eye = unit(apply(T3(SKIN.spindle), apply(T3(DEEP), [0, 0, 1])));
+    // An arm grows out from the centromere through the plate, bending as it goes; where it
+    // reaches the edge of the spindle it bends toward a pole, and it stays inside the cell.
+    const grow = (c0, phi, l, bend, lift, sgn) => {
+      const pts = [c0], steps = Math.max(2, Math.ceil(l / .2)), ds = l / steps;
+      let p = c0, d = [0, Math.cos(phi), Math.sin(phi)];
+      for (let k = 0; k < steps; k++) {
+        const c = Math.cos(bend * ds), s = Math.sin(bend * ds);
+        d = [d[0] + lift * ds, d[1] * c - d[2] * s, d[1] * s + d[2] * c];
+        const rr = Math.hypot(p[1], p[2]);
+        if (rr > 4.2) { const out = [0, p[1] / rr, p[2] / rr], o = dot(d, out); if (o > 0) d = add(sub(d, times(out, o * .7)), [sgn * o * .7, 0, 0]); }
+        d = unit(d); p = add(p, times(d, ds));
+        const m = Math.hypot(...p); if (m > 5.35) p = times(p, 5.35 / m);
+        pts.push(p);
+      }
+      return pts;
+    };
+    const placed = [];
     list.sort((a, b) => b.len - a.len);
     for (const c of list) {
+      const lq = c.len * c.cen, ll = c.len - lq;
       let best = null;
-      for (let tries = 0; tries < 60; tries++) {
-        const r = 1.2 + 3.1 * Math.sqrt(random()) * (.55 + .45 * c.len / 5), a = random() * TAU, o = [Math.cos(a) * r, Math.sin(a) * r];
-        const turn = a + (random() - .5) * 1.4, v = [Math.cos(turn), Math.sin(turn)], s = seg(o, v, c.len * c.cen, c.len * (1 - c.cen));
-        const room = Math.min(gap(s, chr2), ...placed.map(p => gap(s, p.s))), outside = Math.max(0, Math.hypot(...s[0]) - 5.4, Math.hypot(...s[1]) - 5.4);
-        const front = blocks(s), score = Math.min(room, .9) - outside * 2 - front * 3;
-        if (!best || score > best.score) best = { score, o, v, s };
-        if (room > .95 && !outside && front <= 0) break;
+      for (let tries = 0; tries < 80; tries++) {
+        const rc = .3 + 3.2 * Math.sqrt(random()) * (.45 + .55 * c.len / 5), th = random() * TAU;
+        const c0 = [(random() - .5) * .45, Math.cos(th) * rc, Math.sin(th) * rc];
+        const sgn = random() < .5 ? -1 : 1, bend = (random() - .5) * .7, lift = (random() - .5) * .5;
+        let pl, ps;
+        // Most stand as a V, both arms out from the middle of the spindle; some lie across it.
+        if (random() < .62 || c.cen < .2) { const v = c.cen < .2 ? .15 + .25 * random() : .3 + .55 * random(), turn = (random() - .5) * .9; pl = th + turn + v; ps = th + turn - v; }
+        else { pl = th + (random() < .5 ? 1 : -1) * Math.PI / 2 + (random() - .5) * .8; ps = pl + Math.PI; }
+        const long = grow(c0, pl, ll, bend, lift, sgn), short = grow(c0, ps, lq, -bend, lift, sgn), pts = [...short.slice(1).reverse(), ...long];
+        let near = 9, front = 0;
+        for (const p of pts) {
+          near = Math.min(near, room(p));
+          for (let i = 0; i < pair2.length; i += 3) { const d = sub(p, pair2[i]), al = dot(d, eye); if (al > 0) { const lat = Math.hypot(...sub(d, times(eye, al))); if (lat < .85) front = Math.max(front, .85 - lat); } }
+        }
+        const score = Math.min(near, .62) - front * 3;
+        if (!best || score > best.score) best = { score, pts, ci: short.length - 1 };
+        if (near >= .62 && !front) break;
       }
-      placed.push({ ...c, ...best, bend: (random() - .5) * .5, tilt: (random() - .5) * 1.6, dx: (random() - .5) * .8 });
+      best.pts.forEach(occupy);
+      // Its two sisters, either side of the pair's axis across the plate (toward each pole),
+      // pressed together and pinched in at the centromere, as chromosome 2 is.
+      // Points about 0.4 µm apart are enough: the bands between them keep the outline exact.
+      const keep = best.pts.map((_, i) => i).filter(i => i % 2 === best.ci % 2 || i === 0 || i === best.pts.length - 1);
+      const pts = keep.map(i => best.pts[i]), ci = keep.indexOf(best.ci), n = pts.length, arc = [0];
+      for (let i = 1; i < n; i++) arc.push(arc[i - 1] + Math.hypot(...sub(pts[i], pts[i - 1])));
+      const offs = pts.map((_, i) => { const t = unit(sub(pts[Math.min(n - 1, i + 1)], pts[Math.max(0, i - 1)])); return unit(sub(AXIS_X, times(t, dot(AXIS_X, t)))); });
+      const seed = placed.length * 31 + 5;
+      const sisters = [-1, 1].map(side => {
+        const P = [], R = [];
+        pts.forEach((p, i) => { const f = ease(Math.abs(arc[i] - arc[ci]) / .55); P.push(add(p, times(offs[i], side * (.15 + .12 * f)))); R.push((.135 + .135 * f) * (1 + .06 * Math.sin(i * 1.7 + side + seed))); });
+        const T = makeTube(P, R, 1, seed + side);
+        return makeTube(P, R, Math.min(1100, Math.round(T.area / .01)), seed + side);
+      });
+      const cen = pts[ci], kin = [-1, 1].map(side => add(cen, times(offs[ci], side * .53)));
+      placed.push({ ...c, pts, ci, cen, sisters, kin, face: [-1, 1].map(side => add(cen, times(offs[ci], side * .28))) });
     }
-    // Microtubules from each pole: astral ones out to the cortex.
-    const astral = fib(40).map(d => d);
-    return { list: placed, astral };
+    return { list: placed, kin2, face2, cen2 };
+  })();
+  // The spindle's microtubules, as curves in the spindle's frame (micrometres).
+  const SPINDLE = (() => {
+    const random = seeded(77), poles = [[-POLE, 0, 0], [POLE, 0, 0]];
+    const jit = r => { const d = unit([random() - .5, random() - .5, random() - .5]); return times(d, r * Math.sqrt(random())); };
+    // Quadratic curves, each with a slight waviness of its own (their tortuosity is about 1.1).
+    const curve = (a, c, b, upto = 1, n = 8) => { const w = jit(.06), ph = random() * TAU;
+      return Array.from({ length: n + 1 }, (_, k) => { const t = upto * k / n, u = 1 - t, e = Math.sin(t * 9 + ph) * Math.sin(Math.PI * t); return add(add(add(times(a, u * u), times(c, 2 * u * t)), times(b, t * t)), times(w, e)); }); };
+    const outward = p => { const r = Math.hypot(p[1], p[2]); return r > .01 ? [0, p[1] / r, p[2] / r] : [0, 1, 0]; };
+    // A fibre from every kinetochore to its pole, bowed out as the spindle is barrel-shaped.
+    const fibres = [];
+    const kinetochores = [...METAPHASE.list.flatMap(m => m.kin.map((k, i) => ({ k, side: i }))), ...METAPHASE.kin2.map((k, i) => ({ k, side: i, mine: true }))];
+    for (const { k, side, mine } of kinetochores) {
+      const pole = poles[side], rr = Math.hypot(k[1], k[2]), ctrl = add(add(times(k, .55), times(pole, .45)), times(outward(k), .12 + .1 * rr));
+      const strands = [];
+      for (let j = 0; j < 9; j++) strands.push(curve(add(k, jit(.07)), add(ctrl, jit(.2)), add(pole, jit(.4)), j % 2 ? .5 + .45 * random() : 1));
+      fibres.push({ k, side, mine, axis: curve(k, ctrl, pole), strands });
+    }
+    // Others from each pole reach past the plate and overlap with the other pole's.
+    const overlap = [];
+    for (const side of [-1, 1]) for (let j = 0; j < 44; j++) {
+      const r = .3 + 3.6 * Math.sqrt(random()), a = random() * TAU, end = [-side * (.3 + 1.4 * random()), Math.cos(a) * r, Math.sin(a) * r];
+      const pole = poles[side === -1 ? 0 : 1], start = add(pole, jit(.35)), ctrl = add(times(add(start, end), .5), times(outward(end), .1 + .12 * r));
+      overlap.push(curve(start, ctrl, end));
+    }
+    // Astral ones from each pole out toward the cell's surface, many reaching it.
+    const astral = [];
+    for (const side of [-1, 1]) { const pole = poles[side === -1 ? 0 : 1];
+      for (const d of fib(110)) {
+        const dir = [d[0] * side, d[1], d[2]]; if (dir[0] * side < .02) continue;
+        const pd = dot(pole, dir), reach = -pd + Math.sqrt(pd * pd - dot(pole, pole) + 6.05 * 6.05), len = reach * (.5 + .5 * random());
+        const end = add(pole, times(dir, len)), ctrl = add(add(pole, times(dir, len * .5)), jit(.25 * len));
+        astral.push(curve(add(pole, jit(.3)), ctrl, end, 1, 6));
+      }
+    }
+    return { poles, fibres, overlap, astral };
+  })();
+  // In the cytoplasm round the spindle: short mitochondria and pieces of the tubular endoplasmic reticulum.
+  const CYTO = (() => {
+    const random = seeded(909), inSpindle = p => { const u = p[0] / (POLE + .8), r = Math.hypot(p[1], p[2]); return Math.abs(u) < 1 && r < 4.9 * Math.sqrt(1 - u * u); };
+    const inside = (lo, hi) => { for (;;) { const p = [random() * 2 - 1, random() * 2 - 1, random() * 2 - 1].map(v => v * hi), m = Math.hypot(...p); if (m < hi && m > lo && !inSpindle(p)) return p; } };
+    const mito = [], er = [];
+    while (mito.length < 90) { const p = inside(2, 5.8), d = unit([random() - .5, random() - .5, random() - .5]), l = random() < .4 ? .05 : .2 + .6 * random(); mito.push({ a: sub(p, times(d, l / 2)), b: add(p, times(d, l / 2)), w: .2 + .1 * random() }); }
+    while (er.length < 45) {
+      const p = inside(4.2, 5.9), r = Math.hypot(...p), out = times(p, 1 / r), t = unit(cross(out, [random() - .5, random() - .5, random() - .5])), l = .8 + 1.4 * random(), bend = (random() - .5) * 1.2, pts = [];
+      for (let k = 0; k <= 6; k++) { const s = (k / 6 - .5) * l, q = add(add(p, times(t, s)), times(cross(out, t), bend * s * s)); pts.push(times(q, Math.min(5.95, r) / Math.hypot(...q))); }
+      er.push(pts);
+    }
+    return { mito, er };
   })();
   const EXPLORER_AIR = add(SKIN.P0, times(SKIN.U, 7e-4)), EXPLORER_HAIR = add(SKIN.P0, add(times(SKIN.U, 1.6e-3), times(SKIN.T2, -4e-4)));
   const EXPLORER_SCENES = [['skin', SKIN.P0, SKIN.rot, skinSurface, 4e-3], ['epidermis', SKIN.P0, SKIN.rot, epidermis, 4e-5], ['mitosis', SKIN.M, SKIN.spindle, mitosis, 1.5e-5]];
+  const TUBULIN = '#5fe0a4';
+  // Microtubules glow, so they add to whatever is behind them.
+  function strands(B, at, list, width, alpha, ink, bias = 0) {
+    const a = B.alpha * alpha; if (a < .004) return;
+    const pl = B.pl, q = [0, 0, 0, 0];
+    B.f(at, ctx => {
+      const P = projector(pl);
+      ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = a; ctx.strokeStyle = ink; ctx.lineWidth = width; ctx.lineCap = ctx.lineJoin = 'round';
+      ctx.beginPath();
+      for (const pts of list) pts.forEach((p, i) => { P(p[0], p[1], p[2], q); i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); });
+      ctx.stroke(); ctx.globalCompositeOperation = 'source-over';
+    }, bias);
+  }
+  function glowAt(B, c, r, inner, alpha, bias = 0) {
+    B.f(c, (ctx, s) => { const R = r * B.px * s[3]; if (R < .5) return; ctx.globalCompositeOperation = 'lighter'; glow(ctx, s[0], s[1], R, inner, B.alpha * alpha); ctx.globalCompositeOperation = 'source-over'; }, bias);
+  }
   function mitosis(B, t, view) {
     const S = view.S, focal = depthOf(view.C), show = narrowing(S, 1.4e-4, 6e-5) * inFocus(78, focal, 20) * (1 - view.poreFocus);
     if (show < .01) return;
-    const C = B.as(B.alpha * show), detail = ease((B.px * 6 - 30) / 40), others = 1 - narrowing(S, 3.2e-6, 1.4e-6), POLE = 4.6;
-    const f = focusAt(1.5e-5, S);
-    // The cell, rounded up for division: about 12.5 µm across, its surface faint so the inside shows.
-    C.e([0, 0, 0], [6.2, 6.25, 5.9], '#c08c9e', { alpha: .32 * others });
-    C.f([0, 0, 0], (ctx, s) => { const r = 6.25 * C.px * s[3]; ctx.globalAlpha = C.alpha * .55 * others; ctx.strokeStyle = '#f0c8d6'; ctx.lineWidth = Math.max(1, r * .012); ctx.beginPath(); ctx.arc(s[0], s[1], r, 0, TAU); ctx.stroke(); }, 7);
-    C.dim([0, -6.25, 0], [0, 6.25, 0], [0, 0, 1], 7.5, '12.5 µm', { focus: f * others });
-    C.name([3.4, 4.4, 2.6], 'Dividing skin cell · metaphase', { focus: f, leader: true, priority: true, size: 1.4e-5 });
+    const C = B.as(B.alpha * show), cellPx = B.px * MCELL, detail = ease((cellPx - 30) / 40);
+    // Closing on chromosome 2 the rest of the cell goes out of focus and then out of the frame.
+    const others = 1 - narrowing(S, 2.6e-6, 1.2e-6), f = focusAt(1.5e-5, S);
+    // From the tissue round it to the microscope's dark field as the frame closes on the cell.
+    const dark = .5 + .45 * narrowing(S, 3.4e-5, 1.3e-5);
+    // The rounded cell: a dark cytoplasm with tubulin's faint glow, densest in the spindle, and
+    // its surface, the actin cortex under the membrane.
+    const ends = SPINDLE.poles.map(p => C.pl.s(p));
+    C.f([0, 0, 0], (ctx, s) => {
+      const r = MCELL * C.px * s[3], a = C.alpha * others;
+      const g = ctx.createRadialGradient(s[0], s[1], r * .2, s[0], s[1], r);
+      g.addColorStop(0, '#0d0b14'); g.addColorStop(.8, '#120e1a'); g.addColorStop(1, '#2a1c2c');
+      ctx.globalAlpha = a * dark; ctx.fillStyle = g; ctx.beginPath(); ctx.arc(s[0], s[1], r, 0, TAU); ctx.fill();
+      ctx.globalCompositeOperation = 'lighter';
+      glow(ctx, s[0], s[1], r, '#1c4a38ff', a * .45 * detail);
+      const [p, q] = ends, mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2, half = Math.hypot(q[0] - p[0], q[1] - p[1]) / 2 + .9 * C.px, across = 4.2 * C.px;
+      ctx.save(); ctx.translate(mx, my); ctx.rotate(Math.atan2(q[1] - p[1], q[0] - p[0])); ctx.scale(Math.max(half, across * .7), across);
+      const h = ctx.createRadialGradient(0, 0, 0, 0, 0, 1); h.addColorStop(0, '#2f8a62'); h.addColorStop(.6, '#1b5a40'); h.addColorStop(1, '#0d2a1e00');
+      ctx.globalAlpha = a * .5 * detail; ctx.fillStyle = h; ctx.beginPath(); ctx.arc(0, 0, 1, 0, TAU); ctx.fill(); ctx.restore();
+      ctx.globalCompositeOperation = 'source-over';
+    });
+    lifted(C, view, MCELL + .5).f([0, 0, 0], (ctx, s) => {
+      const r = MCELL * C.px * s[3], a = C.alpha * others;
+      ctx.lineWidth = Math.max(2, r * .06); ctx.strokeStyle = '#f0c8d6'; ctx.globalAlpha = a * .07; ctx.beginPath(); ctx.arc(s[0], s[1], r * .985, 0, TAU); ctx.stroke();
+      ctx.lineWidth = Math.max(1, r * .012); ctx.globalAlpha = a * .6; ctx.beginPath(); ctx.arc(s[0], s[1], r, 0, TAU); ctx.stroke();
+    }, MCELL + 1);
+    { const e = C.eye(), side = unit(Math.abs(e[0]) < .9 ? sub(AXIS_X, times(e, e[0])) : cross(e, [0, 1, 0])), across = unit(cross(e, side));
+      C.dim(times(across, -MCELL), times(across, MCELL), side, MCELL + 1.2, '12.5 µm', { focus: f * others }); }
+    C.name([1.6, 4.6, 3.9], 'Dividing skin cell · metaphase', { focus: f, leader: true, priority: true, size: 1.4e-5 });
     if (detail < .01) return;
-    const D = C.as(C.alpha * detail * others);
-    // The spindle: a centrosome at each pole, fibres from it to every kinetochore, others
-    // overlapping across the middle, and astral ones out to the cell's surface.
-    for (const side of [-1, 1]) {
-      const pole = [side * POLE, 0, 0];
-      D.e(pole, [.75, .75, .75], '#d8f4ea', { alpha: .35 });
-      D.k(add(pole, [-.12, -.1, 0]), .1, add(pole, [.12, .1, .05]), .1, '#effff8');
-      D.k(add(pole, [.05, -.2, .12]), .1, add(pole, [.05, .2, .12]), .1, '#effff8');
-      for (const m of METAPHASE.list) {
-        const k = [m.dx + side * .3, m.o[0], m.o[1]];
-        D.l([pole, add(add(pole, times(sub(k, pole), .5)), [0, (m.o[0]) * .06, (m.o[1]) * .06]), k], .09, '#a9e6d6', { alpha: .5, min: .5 });
-      }
-      const kin2 = apply(T3(SKIN.spindle), sub(SKIN.X0, SKIN.M)).map(v => v / 1e-6);
-      D.l([pole, [side * .3, kin2[1], kin2[2]]], .09, '#a9e6d6', { alpha: .55, min: .5 });
-      for (let k = 0; k < 18; k++) { const a = k / 18 * TAU, y = Math.cos(a) * (1 + 2.6 * hash(k, side)), z = Math.sin(a) * (1 + 2.6 * hash(side, k)); D.l([pole, [-side * .8, y * .55, z * .55]], .05, '#a9e6d6', { alpha: .3, min: .45 }); }
-      for (const d of METAPHASE.astral) { if (d[0] * side < .15) continue; D.l([pole, add(pole, times(d, 1.4)), add(pole, times(d, 2.2))], .05, '#a9e6d6', { alpha: .32, min: .45 }); }
-      D.name(pole, 'Spindle pole · a centrosome', { focus: focusAt(1.5e-5, S) * (side > 0 ? 1 : 0), leader: true, size: 4e-6 });
+    const L = lifted(C, view, MCELL + .5), D = L.as(C.alpha * detail * others), px = D.px;
+    // The cytoplasm: mitochondria, cut short for division, and the endoplasmic reticulum's tubules.
+    const organelles = ease((cellPx - 70) / 90);
+    if (organelles > .01) {
+      const O = D.as(D.alpha * organelles);
+      for (const m of CYTO.mito) { O.l([m.a, m.b], m.w, '#4e2c3c', { alpha: .55, min: .8 }); if (m.w * px > 8) O.l([m.a, m.b], m.w * .45, '#7a4650', { alpha: .4, min: .6, bias: .05 }); }
+      for (const pts of CYTO.er) O.l(pts, .07, '#7d93c8', { alpha: .32, min: .5 });
+      O.name(CYTO.mito[7].a, 'Mitochondrion · cut short for division', { focus: f * organelles, hitRadius: Math.max(8, .5 * px), pickOnly: true });
     }
-    D.name([POLE * .55, 1.2, .3], 'Spindle microtubules · 25 nm across', { focus: focusAt(1.5e-5, S), leader: true, size: 4e-6 });
-    // The other 45 chromosomes, each two sister chromatids joined at the centromere.
+    // The spindle. Each kinetochore fibre is a bundle of about nine microtubules; it glows as one
+    // while its tubes are too close to tell apart.
+    const each = Math.max(.6, .025 * px), tubes = clamp(Math.round(.34 * px / 2.4), 1, Math.round(9 * DETAIL));
+    // Closing on chromosome 2 the spindle falls out of the plane in focus first.
+    const Sp = D.as(D.alpha * (1 - .6 * narrowing(S, 5e-6, 2.2e-6)));
+    for (const fb of SPINDLE.fibres) {
+      const mid = fb.axis[4];
+      strands(Sp, mid, [fb.axis], Math.max(1.2, .3 * px), .06, TUBULIN);
+      strands(Sp, mid, fb.strands.slice(0, tubes), each, clamp(.42 - .025 * tubes, .2, .38), '#7af5bc');
+    }
+    for (let i = 0; i < SPINDLE.overlap.length; i += 4) strands(Sp, SPINDLE.overlap[i + 2][4], SPINDLE.overlap.slice(i, i + 4), each, .3, TUBULIN);
+    for (let i = 0; i < SPINDLE.astral.length; i += 5) strands(Sp, SPINDLE.astral[i][3], SPINDLE.astral.slice(i, i + 5), each * .9, .26, TUBULIN);
+    // At each pole a centrosome: two centrioles at right angles in a cloud of pericentriolar
+    // material, where the microtubules start.
+    for (const [i, pole] of SPINDLE.poles.entries()) {
+      const side = i ? 1 : -1;
+      glowAt(D, pole, 1.1, '#3ad99aff', .55); glowAt(D, pole, .45, '#f4ffe0ff', .7, .3);
+      D.k(add(pole, [side * .05, -.22, -.05]), .12, add(pole, [side * .05, .23, -.05]), .12, '#f4efe0', { bias: .5 });
+      D.k(add(pole, [side * .2, .02, .03]), .12, add(pole, [side * .2, .07, .48]), .12, '#e9e2cc', { bias: .5 });
+      D.name(pole, 'Spindle pole · a centrosome', { focus: f * (side > 0 ? 1 : 0), leader: true, size: 4e-6 });
+    }
+    D.name(SPINDLE.fibres[3].axis[5], 'Spindle microtubules · 25 nm across', { focus: f, leader: true, size: 4e-6 });
+    // The other 45 chromosomes, mottled with granules about 80 nm across.
+    const g = .08;
+    // Closing on chromosome 2 the others, out of the plane in focus, lose their detail.
+    const near = 1 - .6 * narrowing(S, 6e-6, 2.6e-6);
     for (const m of METAPHASE.list) {
-      const v = [0, m.v[0], m.v[1]], w = unit(cross([1, 0, 0], v)), c = [0, m.o[0], m.o[1]], r = .27;
-      for (const side of [-1, 1]) {
-        const pts = [], radii = [];
-        for (let k = 0; k <= 10; k++) {
-          const u = -m.cen + k / 10, along = u * m.len, out = Math.abs(along) / Math.max(1, m.len);
-          pts.push(add(add(c, times(v, along)), add(times(w, m.bend * along * along / m.len), [m.dx + side * (.29 + .18 * out) + m.tilt * along * .12, 0, 0])));
-          radii.push(r * (Math.abs(along) < .25 ? .62 : 1) * (k === 0 || k === 10 ? .8 : 1));
-        }
-        D.chain(pts, radii, tone(side > 0 ? '#71819c' : '#65748f', ((typeof m.n === 'number' ? m.n : 23) % 5) * .025), { alpha: .92 });
-      }
-      D.e(add(c, [m.dx, 0, 0]), [.22, .3, .3], '#b9c6dc', { alpha: .7 });
-      D.name(c, 'Metaphase chromosome', { focus: f, hitRadius: m.len * .4 * D.px, pickOnly: true });
+      for (const T of m.sisters) drawTube(D, T, DNA_INK, { g, mottle: near });
+      for (const [j, k] of m.kin.entries()) { D.l([m.face[j], k], .16, DNA_INK.body, { alpha: .8 * near, min: .6 }); D.e(k, [.11, .11, .11], '#ff5a7a', { alpha: .9 * near, flat: true }); }
+      D.name(m.cen, 'Metaphase chromosome', { focus: f, hitRadius: m.len * .4 * px, pickOnly: true });
     }
+    // Chromosome 2's kinetochores, on the stretched chromatin of its centromere.
+    const K2 = L.as(C.alpha * detail * (1 - narrowing(S, 2.3e-6, 700e-9)));
+    METAPHASE.kin2.forEach((k, i) => { K2.k(METAPHASE.face2[i], .09, k, .07, PAINT_INK[i].body); K2.e(k, [.11, .11, .11], '#ff5a7a', { flat: px * .11 < 3 }); glowAt(K2, k, .3, '#ff5a7aff', .35); });
+    K2.name(METAPHASE.kin2[1], 'Kinetochore · where the spindle holds it', { focus: between(S, 9e-6, 6.5e-6, 3e-6, 2.2e-6), hitRadius: Math.max(10, .3 * px), pickOnly: true });
     D.name([0, -4.4, 1.2], 'Metaphase plate · 46 chromosomes', { focus: f, leader: true, size: 6e-6 });
   }
   // The original film follows an envelope pore. The explorer follows a chromosome in a dividing
@@ -1962,7 +2243,7 @@ const redSizes = (() => {
     note:'Chromosome 2 on the metaphase plate: two sister chromatids joined at the centromere.',
     centre:molecularPoint(chromosome.middle) };
   const chromatidStop = { key:'chromatid',title:'Sister chromatid',span:2.15e-6,
-    note:'The gold fold belongs to the long arm of the copper-colored sister chromatid.',
+    note:'The gold fold belongs to the long arm of the brighter of the two sister chromatids.',
     centre:molecularPoint(chromosome.armCentre) };
   const loopStop = { key:'loop',title:'Chromatin loop',span:THINGS[index.pore].span,
     note:'Follow the gold loop from this arm into a string of nucleosomes.',

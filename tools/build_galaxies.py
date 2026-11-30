@@ -27,6 +27,15 @@ Positions are whole numbers of `unit` light-years along the galactic axes far.js
 the galactic centre, y toward longitude 90, z toward the north galactic pole), three 16-bit
 numbers a galaxy, little-endian, in base64.
 
+Each galaxy also has two bytes of `look`, in the same order: how much light it gives, as
+log10(L / L*) from -2 to +1.2 in 80ths above -2 (from its total Ks magnitude in 2MRS, M*K = -24.2,
+or its Petrosian r magnitude in the Sloan survey, M*r = -21.3, at its luminosity distance; no
+k-correction), and its colour from blue (0) to red (255): from its morphological type in 2MRS
+(ellipticals red, late spirals and irregulars blue) or its g - r colour in the Sloan survey (0.3
+to 1.0). A galaxy without the number gets L* and the middle colour. Brandon, 2026-11-29: the
+surveys' galaxies, each "a single dot", looked bad beside the new Milky Way; with this far.js
+draws each at its own brightness and colour.
+
 Run by .github/workflows/galaxies.yml, which commits the result; run it by hand with
 `python3 tools/build_galaxies.py`.
 """
@@ -93,6 +102,46 @@ def galactic(ra, dec):
 D0 = (math.cos(DIPOLE[2] * RAD) * math.cos(DIPOLE[1] * RAD), math.cos(DIPOLE[2] * RAD) * math.sin(DIPOLE[1] * RAD), math.sin(DIPOLE[2] * RAD))
 
 
+M_STAR = {"K": -24.2, "r": -21.3}
+
+
+def brightness(mag, band, cz_cmb):
+    """A byte for log10(L / L*), from an apparent magnitude at the galaxy's luminosity distance."""
+    if mag is None or not 0 < mag < 30:
+        return 160
+    z = cz_cmb / C
+    dl_pc = (1 + z) * comoving_ly(z) / 3.26156
+    x = 0.4 * (M_STAR[band] - (mag - 5 * math.log10(dl_pc) + 5))
+    return max(0, min(255, round((x + 2) * 80)))
+
+
+def colour_of_type(t):
+    """A byte from blue (0) to red (255) for a morphological type, numeric (T) or written (SBbc)."""
+    if t is None:
+        return 128
+    t = t.strip()
+    try:
+        n = float(t)
+        return 250 if n <= -3 else 215 if n <= 0 else 170 if n <= 2 else 120 if n <= 4 else 75 if n <= 6 else 40
+    except ValueError:
+        pass
+    u = re.sub(r"^S(A|AB|B)(?=[0a-dm])", "S", t.replace(" ", ""))
+    for prefix, c in (("cD", 250), ("E", 250), ("S0", 215), ("L", 215), ("Sab", 150), ("Sa", 170), ("Sbc", 100), ("Sb", 120), ("Scd", 60), ("Sc", 75), ("Sd", 40), ("Sm", 40), ("I", 40)):
+        if u.startswith(prefix):
+            return c
+    return 128
+
+
+def colour_of_gr(gr):
+    if gr is None or not -1 < gr < 3:
+        return 128
+    return max(0, min(255, round((gr - 0.3) / 0.7 * 255)))
+
+
+def cmb(direction, cz):
+    return cz + DIPOLE[0] * sum(a * b for a, b in zip(direction, D0))
+
+
 def place(direction, cz):
     """A unit galactic direction and a heliocentric cz [km/s] to a position [ly], or None if too near."""
     v = cz + DIPOLE[0] * sum(a * b for a, b in zip(direction, D0))
@@ -124,6 +173,17 @@ def columns(readme, table):
     return out
 
 
+K_NAMES = ("Ktmag", "Kcmag", "Kmag", "Ksmag", "K_tc", "k_tc", "Kt", "Kc")
+TYPE_NAMES = ("TYPE", "Type", "MType", "Mtype", "TType", "Morph", "Tcode")
+
+
+def number(text):
+    try:
+        return float(text)
+    except (TypeError, ValueError):
+        return None
+
+
 def twomrs_rows():
     """Each galaxy as (unit galactic direction, heliocentric cz), from the CDS files or from VizieR."""
     try:
@@ -137,17 +197,21 @@ def twomrs_rows():
     say("  columns:", " ".join(head))
     col = lambda *names: next((head.index(n) for n in names if n in head), None)
     lon, lat, ra, dec, vel = col("GLON"), col("GLAT"), col("RAJ2000", "_RAJ2000", "RAdeg"), col("DEJ2000", "_DEJ2000", "DEdeg"), col("cz", "HRV", "Vhel")
+    kmag, kind = col(*K_NAMES), col(*TYPE_NAMES)
+    say(f"  brightness from {head[kmag] if kmag is not None else 'nothing'}, type from {head[kind] if kind is not None else 'nothing'}")
     if vel is None or ((lon is None or lat is None) and (ra is None or dec is None)):
         raise SystemExit("::error::2MRS: could not find the position and velocity columns in VizieR's answer")
     for line in lines[3:]:
         f = line.split("\t")
         try:
             cz = float(f[vel])
+            k = number(f[kmag]) if kmag is not None else None
+            t = f[kind] if kind is not None else None
             if lon is not None and lat is not None:
                 l, b = float(f[lon]) * RAD, float(f[lat]) * RAD
-                yield (math.cos(b) * math.cos(l), math.cos(b) * math.sin(l), math.sin(b)), cz
+                yield (math.cos(b) * math.cos(l), math.cos(b) * math.sin(l), math.sin(b)), cz, k, t
             else:
-                yield galactic(float(f[ra]), float(f[dec])), cz
+                yield galactic(float(f[ra]), float(f[dec])), cz, k, t
         except (ValueError, IndexError):
             continue
 
@@ -161,24 +225,29 @@ def twomrs_files():
     vel = pick("cz", "HRV", "Vhel", "RV") or next((v for k, v in cols.items() if "cz" in k.lower() and not k.lower().startswith(("e_", "r_", "n_"))), None)
     if not vel or not ((lon and lat) or (ra and dec)):
         raise IOError("could not find the position and velocity columns in the ReadMe")
+    kmag = pick(*K_NAMES) or next((v for k, v in cols.items() if re.match(r"^K\w*mag$", k)), None)
+    kind = pick(*TYPE_NAMES)
+    say(f"  brightness from {next((k for k, v in cols.items() if v == kmag), 'nothing')}, type from {next((k for k, v in cols.items() if v == kind), 'nothing')}")
     raw = fetch([u + "table3.dat.gz" for u in CDS], tries=2)
     text = gzip.decompress(raw).decode("latin-1") if raw[:2] == b"\x1f\x8b" else raw.decode("latin-1")
     for line in text.splitlines():
         try:
             cz = float(line[vel[0]:vel[1]])
+            k = number(line[kmag[0]:kmag[1]]) if kmag else None
+            t = line[kind[0]:kind[1]] if kind else None
             if lon and lat:
                 l, b = float(line[lon[0]:lon[1]]) * RAD, float(line[lat[0]:lat[1]]) * RAD
-                yield (math.cos(b) * math.cos(l), math.cos(b) * math.sin(l), math.sin(b)), cz
+                yield (math.cos(b) * math.cos(l), math.cos(b) * math.sin(l), math.sin(b)), cz, k, t
             else:
-                yield galactic(float(line[ra[0]:ra[1]]), float(line[dec[0]:dec[1]])), cz
+                yield galactic(float(line[ra[0]:ra[1]]), float(line[dec[0]:dec[1]])), cz, k, t
         except ValueError:
             continue
 
 
 def twomrs():
     say("2MRS (CDS J/ApJS/199/26, table 3)")
-    out, read, near, far = [], 0, 0, 0
-    for d, cz in twomrs_rows():
+    out, read, near, far, bright, typed = [], 0, 0, 0, 0, 0
+    for d, cz, k, t in twomrs_rows():
         read += 1
         p = place(d, cz)
         if p is None:
@@ -186,7 +255,10 @@ def twomrs():
         elif math.hypot(*p) > TWOMRS_REACH:
             far += 1
         else:
-            out.append(p)
+            bright += k is not None
+            typed += colour_of_type(t) != 128
+            out.append(p + (brightness(k, "K", cmb(d, cz)), colour_of_type(t)))
+    say(f"  {bright:,} with a Ks magnitude, {typed:,} with a morphological type read")
     say(f"  {read:,} galaxies with a redshift; {near:,} nearer than {NEAR:.0f} km/s left to the nearby list; {far:,} past {TWOMRS_REACH / 1e6:.0f} million ly dropped; {len(out):,} kept")
     if len(out) < 35000:
         raise SystemExit(f"::error::2MRS: only {len(out)} galaxies read; expected about 43,000")
@@ -196,8 +268,10 @@ def twomrs():
 def sdss():
     say("SDSS main galaxy sample (SkyServer)")
     where = f"class='GALAXY' AND zWarning=0 AND z BETWEEN {SDSS_Z[0]} AND {SDSS_Z[1]} AND ((plate + fiberID) % {SDSS_KEEP}) = 0"
-    queries = [f"SELECT ra, dec, z FROM SpecObj WHERE {where} AND survey='sdss' AND (legacy_target1 & 64) > 0",
-               f"SELECT ra, dec, z FROM SpecObj WHERE {where} AND survey='sdss'"]
+    where = where.replace("class=", "s.class=").replace("zWarning", "s.zWarning").replace(" z BETWEEN", " s.z BETWEEN").replace("(plate + fiberID)", "(s.plate + s.fiberID)")
+    look = "SELECT s.ra, s.dec, s.z, p.petroMag_r, p.modelMag_g - p.modelMag_r AS gr FROM SpecObj s LEFT JOIN PhotoObj p ON p.objID = s.bestObjID"
+    queries = [f"{look} WHERE {where} AND s.survey='sdss' AND (s.legacy_target1 & 64) > 0",
+               f"{look} WHERE {where} AND s.survey='sdss'"]
     rows = None
     for q in queries:
         say("  query:", q)
@@ -217,15 +291,20 @@ def sdss():
             break
     if not rows:
         raise SystemExit("::error::SDSS: no usable answer from SkyServer")
-    out = []
+    out, measured = [], 0
     for l in rows:
+        f = l.split(",")
         try:
-            ra, dec, z = (float(x) for x in l.split(",")[:3])
+            ra, dec, z = (float(x) for x in f[:3])
         except ValueError:
             continue
-        p = place(galactic(ra, dec), z * C)
+        r, gr = number(f[3]) if len(f) > 3 else None, number(f[4]) if len(f) > 4 else None
+        d = galactic(ra, dec)
+        p = place(d, z * C)
         if p:
-            out.append(p)
+            measured += r is not None and gr is not None
+            out.append(p + (brightness(r, "r", cmb(d, z * C)), colour_of_gr(gr)))
+    say(f"  {measured:,} with an r magnitude and a g - r colour")
     say(f"  {len(out):,} galaxies kept (one in {SDSS_KEEP})")
     if not 20000 < len(out) < 140000:
         raise SystemExit(f"::error::SDSS: {len(out)} galaxies; expected some tens of thousands")
@@ -234,16 +313,17 @@ def sdss():
 
 def pack(points):
     points = sorted(points)     # the same file whatever order the rows came in
-    reach = max(max(abs(c) for c in p) for p in points)
+    reach = max(max(abs(c) for c in p[:3]) for p in points)
     unit = math.ceil(reach / 32767 / 100) * 100
-    data = b"".join(struct.pack("<3h", *(round(c / unit) for c in p)) for p in points)
-    return unit, base64.b64encode(data).decode("ascii")
+    data = b"".join(struct.pack("<3h", *(round(c / unit) for c in p[:3])) for p in points)
+    look = bytes(v for p in points for v in p[3:5])
+    return unit, base64.b64encode(data).decode("ascii"), base64.b64encode(look).decode("ascii")
 
 
 def check(name, points, ra, dec, d_ly, radius_ly, least):
     """Count the galaxies within radius_ly of a known cluster, as a check on directions and distances."""
     centre = tuple(c * d_ly for c in galactic(ra, dec))
-    n = sum(1 for p in points if math.dist(p, centre) < radius_ly)
+    n = sum(1 for p in points if math.dist(p[:3], centre) < radius_ly)
     say(f"  check: {n} galaxies within {radius_ly / 1e6:.0f} million ly of {name} ({d_ly / 1e6:.0f} million ly)")
     if n < least:
         raise SystemExit(f"::error::{name}: only {n} galaxies where at least {least} were expected; positions or distances are off")
@@ -264,14 +344,16 @@ def main():
         ("2mrs", "2MASS Redshift Survey", "Huchra et al. 2012, ApJS 199, 26 (CDS J/ApJS/199/26, table 3)", a),
         ("sdss", "Sloan Digital Sky Survey, main galaxy sample", f"SDSS Data Release 17, SkyServer; one in {SDSS_KEEP} of the galaxies with redshift {SDSS_Z[0]} to {SDSS_Z[1]}", b),
     ]:
-        unit, data = pack(points)
-        reach = max(math.hypot(*p) for p in points)
+        unit, data, look = pack(points)
+        reach = max(math.hypot(*p[:3]) for p in points)
         say(f"  {key}: {len(points):,} galaxies, unit {unit:,} ly, farthest {reach / 1e6:.0f} million ly, {len(data):,} characters")
-        surveys.append({"key": key, "name": name, "source": source, "count": len(points), "unit": unit, "reach": round(reach), "data": data})
+        surveys.append({"key": key, "name": name, "source": source, "count": len(points), "unit": unit, "reach": round(reach), "data": data, "look": look})
     head = ("// Generated by tools/build_galaxies.py. Do not edit by hand. Galaxies at their measured places:\n"
             "// direction on the sky, and a distance from redshift (CMB frame, H0 = 73 km/s/Mpc). Each survey's\n"
             "// `data` is base64 of three little-endian 16-bit numbers a galaxy: whole numbers of `unit`\n"
-            "// light-years along the galactic x (toward the centre), y (longitude 90) and z (north pole).\n")
+            "// light-years along the galactic x (toward the centre), y (longitude 90) and z (north pole).\n"
+            "// `look` is two bytes a galaxy in the same order: log10(L/L*) as (x + 2) * 80, and colour from\n"
+            "// blue (0) to red (255); see tools/build_galaxies.py.\n")
     OUT.write_text(head + "export const GALAXIES = " + json.dumps({"h0": H0, "near": NEAR, "surveys": surveys}, separators=(",", ":")) + ";\n", encoding="utf-8")
     say(f"wrote {OUT} ({OUT.stat().st_size:,} bytes)")
 

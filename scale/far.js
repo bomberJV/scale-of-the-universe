@@ -132,7 +132,9 @@ export function load(then) {
     web = m.GALAXIES.surveys.map(s => {
       const bin = atob(s.data), n = bin.length / 6, at = new Float32Array(n * 3);
       for (let i = 0; i < n * 3; i++) { const v = bin.charCodeAt(2 * i) | bin.charCodeAt(2 * i + 1) << 8; at[i] = (v > 32767 ? v - 65536 : v) * s.unit; }
-      return { key: s.key, name: s.name, count: n, at };
+      // Each galaxy's light and colour (see tools/build_galaxies.py), where the file has them.
+      const look = s.look ? Uint8Array.from(atob(s.look), c => c.charCodeAt(0)) : null;
+      return { key: s.key, name: s.name, count: n, at, look };
     });
     then && then();
   }).catch(() => { web = false; then && then(); });
@@ -144,8 +146,14 @@ export function load(then) {
 // So the galaxies near the plane through the Milky Way that faces the viewer are drawn at full
 // strength and the rest fainter the farther they are in front of it or behind, the way a slice
 // of a redshift survey is plotted. Turning the view turns the slice, and walls come and go.
-let pane = null, paneKey = '', sums = null, image = null;
-const TONES = new Uint32Array(2049);
+// Each galaxy is drawn at its own brightness and in its own colour, as the surveys measured them:
+// a galaxy ten times as luminous as a typical one (L*) gives about four times the light here, a
+// faint one a quarter, so the faint ones still show and the giants stand out; ellipticals and
+// red galaxies are drawn gold, spirals and blue galaxies blue-white, and crowded places run to
+// white. Brandon, 2026-11-29: the surveys' galaxies, each "a single dot", looked bad beside the
+// new Milky Way.
+let pane = null, paneKey = '', sums = null, tints = null, image = null;
+const TONES = new Float32Array(2049);
 function dots(ctx, w, h, right, down, px, ox, oy, W, alpha) {
   const s = Math.min(1.65, ctx.getTransform().a || 1, Math.sqrt(1.4e6 / (w * h))), bw = Math.max(2, Math.round(w * s)), bh = Math.max(2, Math.round(h * s));
   pane ??= document.createElement('canvas');
@@ -153,12 +161,12 @@ function dots(ctx, w, h, right, down, px, ox, oy, W, alpha) {
   // changes every colour a canvas is given (in light mode the sky is pale and the galaxies dark),
   // but these pixels are written directly, so the colours are passed through a context first.
   const pen = pane.getContext('2d'), inked = c => { pen.fillStyle = c; const v = String(pen.fillStyle); return /^#[0-9a-f]{6}$/i.test(v) ? v : c; };
-  const faint = inked('#c4cce8'), crowded = inked('#fff2d6'), rgb = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
-  const key = [bw, bh, px, ox, oy, right, down, faint, crowded].join();
+  const blue = inked('#b4c6ff'), gold = inked('#ffd7a0'), crowded = inked('#fff4e0'), rgb = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
+  const key = [bw, bh, px, ox, oy, right, down, blue, gold, crowded].join();
   if (key !== paneKey) {
     paneKey = key;
-    if (pane.width !== bw || pane.height !== bh) { pane.width = bw; pane.height = bh; sums = new Float32Array(bw * bh); image = pane.getContext('2d').createImageData(bw, bh); }
-    sums.fill(0);
+    if (pane.width !== bw || pane.height !== bh) { pane.width = bw; pane.height = bh; sums = new Float32Array(bw * bh); tints = new Float32Array(bw * bh); image = pane.getContext('2d').createImageData(bw, bh); }
+    sums.fill(0); tints.fill(0);
     // A galaxy is a soft dot about three pixels across while there are few enough light-years to
     // a pixel to tell them apart, and a single pixel's worth of light once they crowd.
     const wide = clamp(1 - Math.log(1 / px / 5e5) / Math.log(6), 0, 1), side = .5 * wide, corner = .18 * wide * wide, k = px * s;
@@ -167,18 +175,26 @@ function dots(ctx, w, h, right, down, px, ox, oy, W, alpha) {
     for (const set of web) {
       // The near survey holds every galaxy it found and the far one a ninth of its own, so from
       // far out the near one would be a white ball in the middle: it is turned down as the frame widens.
-      const a = set.at, lum = set.key === '2mrs' ? 1 - .62 * ease(Math.log(W / 1.2e9) / Math.log(3.5)) : 1;
+      const a = set.at, look = set.look, lum = set.key === '2mrs' ? 1 - .62 * ease(Math.log(W / 1.2e9) / Math.log(3.5)) : 1;
       for (let i = 0; i < a.length; i += 3) {
         const x = x0 + a[i] * ax + a[i + 1] * ay + a[i + 2] * az, y = y0 + a[i] * bx + a[i + 1] * by + a[i + 2] * bz;
         if (x < 1 || y < 1 || x >= bw - 2 || y >= bh - 2) continue;
-        const deep = a[i] * into[0] + a[i + 1] * into[1] + a[i + 2] * into[2], q = lum * (FAINT + (1 - FAINT) * Math.exp(-deep * deep * thick));
+        const g = i / 3, L = look ? Math.pow(10, .6 * (look[2 * g] / 80 - 2)) : 1, red = look ? look[2 * g + 1] / 255 : .5;
+        const deep = a[i] * into[0] + a[i + 1] * into[1] + a[i + 2] * into[2], q = lum * clamp(.25 + .75 * L, .2, 4) * (FAINT + (1 - FAINT) * Math.exp(-deep * deep * thick));
         const xi = x | 0, yi = y | 0, fx = x - xi, fy = y - yi, o = yi * bw + xi;
         // The dot's light is shared between the four pixels round its place, so it does not jump as the view turns.
-        sums[o] += q * (1 - fx) * (1 - fy); sums[o + 1] += q * fx * (1 - fy); sums[o + bw] += q * (1 - fx) * fy; sums[o + bw + 1] += q * fx * fy;
-        if (side > .02) {
-          const c = (fx < .5 ? o : o + 1) + (fy < .5 ? 0 : bw), e = q * side, n = q * corner;
+        const q00 = q * (1 - fx) * (1 - fy), q10 = q * fx * (1 - fy), q01 = q * (1 - fx) * fy, q11 = q * fx * fy;
+        sums[o] += q00; sums[o + 1] += q10; sums[o + bw] += q01; sums[o + bw + 1] += q11;
+        tints[o] += q00 * red; tints[o + 1] += q10 * red; tints[o + bw] += q01 * red; tints[o + bw + 1] += q11 * red;
+        // A soft dot about three pixels across while the galaxies can be told apart, wider for the brightest.
+        const spread = side + (L > 2 ? .12 * Math.min(1, L / 8) * wide : 0);
+        if (spread > .02) {
+          const c = (fx < .5 ? o : o + 1) + (fy < .5 ? 0 : bw), e = q * spread, n = q * (corner + (spread - side) * .5);
           sums[c - 1] += e; sums[c + 1] += e; sums[c - bw] += e; sums[c + bw] += e;
           sums[c - bw - 1] += n; sums[c - bw + 1] += n; sums[c + bw - 1] += n; sums[c + bw + 1] += n;
+          const er = e * red, nr = n * red;
+          tints[c - 1] += er; tints[c + 1] += er; tints[c - bw] += er; tints[c + bw] += er;
+          tints[c - bw - 1] += nr; tints[c - bw + 1] += nr; tints[c + bw - 1] += nr; tints[c + bw + 1] += nr;
         }
       }
     }
@@ -188,13 +204,15 @@ function dots(ctx, w, h, right, down, px, ox, oy, W, alpha) {
     let lit = 0, total = 0;
     for (let i = 0; i < sums.length; i++) { const v = sums[i]; if (v > 0) { lit++; total += v; } }
     const gain = clamp(.45 / Math.pow(total / (lit || 1), .8), .05, 1.5), out = new Uint32Array(image.data.buffer);
-    // (A table from sum to colour, 64 steps to a galaxy's worth of light, saves working it out for every pixel.)
-    const lo = rgb(faint), hi = rgb(crowded);
-    for (let n = 1; n < TONES.length; n++) {
-      const t = 1 - Math.exp(-Math.pow(n / 64, .8) * gain);
-      TONES[n] = (255 * t) << 24 | (lo[2] + (hi[2] - lo[2]) * t) << 16 | (lo[1] + (hi[1] - lo[1]) * t) << 8 | (lo[0] + (hi[0] - lo[0]) * t);
+    // (A table from sum to strength, 64 steps to a galaxy's worth of light, saves working it out for every pixel.)
+    const b = rgb(blue), o = rgb(gold), hi = rgb(crowded);
+    for (let n = 1; n < TONES.length; n++) TONES[n] = 1 - Math.exp(-Math.pow(n / 64, .8) * gain);
+    for (let i = 0; i < sums.length; i++) {
+      const v = sums[i]; if (!(v > 0)) { out[i] = 0; continue; }
+      const t = TONES[Math.min(TONES.length - 1, (v * 64 + 1) | 0)], red = tints[i] / v, white = t * t;
+      const r = b[0] + (o[0] - b[0]) * red, g = b[1] + (o[1] - b[1]) * red, bl = b[2] + (o[2] - b[2]) * red;
+      out[i] = (255 * t) << 24 | (bl + (hi[2] - bl) * white) << 16 | (g + (hi[1] - g) * white) << 8 | (r + (hi[0] - r) * white);
     }
-    for (let i = 0; i < sums.length; i++) { const v = sums[i]; out[i] = v > 0 ? TONES[Math.min(TONES.length - 1, (v * 64 + 1) | 0)] : 0; }
     pen.putImageData(image, 0, 0);
   }
   ctx.save(); ctx.globalAlpha = alpha; ctx.drawImage(pane, 0, 0, w, h); ctx.restore();

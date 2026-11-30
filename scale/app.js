@@ -86,7 +86,8 @@ function limit(W) {
   const d = tilt - most, c = Math.cos(d), n = Math.sin(d), t = 1 - c;
   R = times([[c + t * ax * ax, t * ax * ay, n * ay], [t * ax * ay, c + t * ay * ay, -n * ax], [-n * ay, n * ax, c]], R);
 }
-let w = 0, h = 0, range = null, lw = Math.log10(90), target = null, pace = 2, playing = false, dirty = true, last = 0, clock = 0, speed = 0, seenPuppy = null, honkIn = 6;
+let w = 0, h = 0, range = null, lw = Math.log10(90), target = null, pace = 2, playing = false, dirty = true, last = 0, clock = 0, seenPuppy = null;
+let listenToStreet = null;
 
 // Where the frame stops on the way: a name, the frame's width in metres, and what is in it.
 // The small ones are the shared zoom's own stops (smallest first); their widths are set for the
@@ -181,7 +182,7 @@ function draw() {
   // Each scene leaves the context as it found it; the frame always starts opaque.
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over"; ctx.fillStyle = "#0c1512"; ctx.fillRect(0, 0, w, h);
   ctx.save();
-  seenPuppy = null; cityFound = null;
+  seenPuppy = null; cityFound = null; listenToStreet = null;
   if (lw < range.globe) {
     // Water round the city, down to where the frame is all street.
     const water = 1 - below(W, 40, 400);
@@ -195,15 +196,18 @@ function draw() {
     // The street stays behind the small things, going out of focus the way it would behind a
     // macro lens, until it fades between a hair's width and a virus's.
     const locked = below(W, 3e3, 3e4), Vc = blend(R, cityPose(), locked);
-    if (W >= 2) { cityFound = street(ctx, w, h, W, clock, 1, Vc, locked, barking()); seenPuppy = cityFound.puppy; }
+    if (W >= 2) {
+      cityFound = street(ctx, w, h, W, clock, 1, Vc, locked, barking());
+      seenPuppy = cityFound.puppy; listenToStreet = cityFound.listen;
+    }
     else {
       const keep = 1 - below(W, 5e-6, 2e-3);
       if (keep > .01) {
         const soft = clamp(Math.log10(2 / W) * 4.5, 0, 14), s = clamp(1 / (1 + soft / 4), .3, 1), ow = Math.max(1, Math.round(w * s)), oh = Math.max(1, Math.round(h * s));
         back ??= document.createElement("canvas"); if (back.width !== ow || back.height !== oh) { back.width = ow; back.height = oh; }
         const b = back.getContext("2d"); b.setTransform(s, 0, 0, s, 0, 0); b.globalAlpha = 1; b.fillStyle = "#0c1512"; b.fillRect(0, 0, w, h);
-        const seen = street(b, w, h, W, clock, 1, Vc, locked, barking(), soft > 2).puppy;
-        seenPuppy = soft > 2 ? null : seen;
+        const background = street(b, w, h, W, clock, 1, Vc, locked, barking(), soft > 2);
+        seenPuppy = soft > 2 ? null : background.puppy; listenToStreet = background.listen;
         ctx.save(); ctx.globalAlpha = keep; if (soft > .5) ctx.filter = `blur(${(soft * s).toFixed(1)}px)`; ctx.drawImage(back, 0, 0, w, h); ctx.restore();
         // A veil, so what is in focus stands out.
         ctx.save(); ctx.globalAlpha = keep * clamp(soft / 14, 0, .45); ctx.fillStyle = "#0a120f"; ctx.fillRect(0, 0, w, h); ctx.restore();
@@ -251,7 +255,6 @@ function readout() {
   // The list runs from the largest stop down to the smallest.
   document.querySelectorAll("#stops button").forEach((b, i) => { if (STOPS.length - 1 - i === best) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current"); });
   if ($("#here").textContent !== STOPS[best].name) {
-    if ($("#here").textContent) arrive(best);
     $("#here").textContent = STOPS[best].name; $("#here-note").textContent = STOPS[best].note;
     // On a narrow screen the stops are one scrolling row: keep the current one in view.
     const b = list.querySelector("[aria-current]");
@@ -259,17 +262,8 @@ function readout() {
   }
 }
 
-// Passing a stop: a note; a howl at the Moon.
-let howled = -60;
 const now = () => performance.now() / 1000;
-function arrive(i) {
-  sound.chime(i, STOPS.length);
-  const name = STOPS[i].name, t = now();
-  if (name === "Moon" && t - howled > 30) { howled = t; setTimeout(() => sound.howl(), 250); return; }
-  // The puppy barks only when pressed (or B): barks set off by passing stops and car horns came in
-  // at odd moments (Brandon, 2026-11-21: "it comes in awkwardly").
-}
-function bark(kind = "woof") { lastBark = now(); sound.bark({ count: kind === "yip" ? 1 : 2, pitch: kind === "yip" ? 1.25 : 1 }); dirty = true; }
+function bark() { lastBark = now(); sound.bark(); dirty = true; }
 // How open the puppy's mouth is, for the half second after a bark.
 let lastBark = -10;
 const barking = () => Math.max(0, 1 - (now() - lastBark) / .5);
@@ -288,16 +282,12 @@ function frame(now) {
     const d = target - lw, step = clamp(d * (1 - Math.exp(-dt * 5)), -pace * dt, pace * dt);
     if (Math.abs(d) < .002) { set(target); target = null; } else set(lw + step);
   } else if (playing) { set(lw + .42 * dt); if (lw >= range.max) setPlaying(false); }
-  const was = frame.lw ?? lw; speed += ((dt ? (lw - was) / dt : 0) - speed) * Math.min(1, dt * 8); frame.lw = lw;
-  const W = 10 ** lw, cityNow = city(W) * (1 - below(W, 4, 30));
-  sound.frame(lw);
-  // A car horn over Times Square now and then; sometimes the puppy answers.
-  if (cityNow > .3 && !reduced) { honkIn -= dt; if (honkIn < 0) { honkIn = 7 + Math.random() * 10; sound.honk(); } }
   // The street and the air move by themselves; past them the frame changes only when the width does.
   // Light's waves move too, in their own strip, which is drawn alone when nothing else changes.
   const moving = !reduced && !document.hidden && lw < 3;
   if (w && range && (dirty || moving)) { draw(); if (dirty) readout(); dirty = settling; }
   else if (w && range && wavesMove && !reduced && !document.hidden) drawWaves();
+  sound.frame(lw, listenToStreet, !reduced);
   requestAnimationFrame(frame);
 }
 
@@ -310,12 +300,21 @@ function resize() {
 }
 
 const soundButton = $("#sound");
-function showSound() { soundButton.setAttribute("aria-pressed", String(sound.on)); soundButton.querySelector("span").textContent = sound.on ? "Sound on" : "Sound off"; }
-soundButton.addEventListener("click", () => { sound.set(!sound.on); showSound(); if (sound.on) sound.pop(); });
+function showSound() {
+  soundButton.setAttribute("aria-pressed", String(Boolean(sound.active)));
+  soundButton.querySelector("span").textContent = sound.active ? "Sound on" : sound.on ? "Enable sound" : "Sound off";
+}
+soundButton.addEventListener("click", () => sound.set(!sound.active));
+sound.onChange(showSound);
 showSound();
 // Sound may start only after the visitor clicks, taps or presses a key.
 // Phones need the sound to be unlocked inside a tap; try on every kind of press until it runs.
-for (const type of ["pointerdown", "pointerup", "touchend", "click", "keydown"]) addEventListener(type, () => sound.wake(), { passive: true, capture: true });
+for (const type of ["pointerdown", "pointerup", "touchend", "click", "keydown"]) {
+  addEventListener(type, e => { if (!soundButton.contains(e.target)) sound.wake(); }, { passive: true, capture: true });
+}
+document.addEventListener("visibilitychange", () => sound.visibility());
+addEventListener("pagehide", () => sound.hide());
+addEventListener("pageshow", () => sound.restore());
 
 // The side panel with a note.
 const panel = $("#note");
@@ -334,7 +333,8 @@ function openNote(note, label = "") {
   read.hidden = !note.read.length;
   if (panel.hidden) opener = document.activeElement;
   panel.hidden = false; requestAnimationFrame(() => panel.classList.add("open"));
-  panel.scrollTop = 0; $("#note-close").focus({ preventScroll: true }); sound.pop(1.3);
+  panel.scrollTop = 0; $("#note-close").focus({ preventScroll: true });
+  if (note.key === "moon" || note.title === "The Moon") sound.howl();
 }
 function closeNote() {
   panel.classList.remove("open"); setTimeout(() => { if (!panel.classList.contains("open")) panel.hidden = true; }, 220);

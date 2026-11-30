@@ -422,11 +422,19 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     if (ship > .01) for (const [a, b, hw, z0, top, ink] of SHIP.parts) things.push({ kind: 'solid', u: -hw, v: SHIP.v0 + a, bw: 2 * hw, bh: b - a, z0, top, inks: SHIP.inks(ink), shade: ship, name: 'Titanic' });
     if (traffic > .01) {
       const named = new Set();
-      for (const [lane, start, type, ink, speed] of QUEUE) { const V = VEHICLES[type], first = !speed && !named.has(type) && named.add(type); const cv = speed ? 14 + (start + speed * time) % 600 : start; if (cv > SHIP.v0 - 6 && cv < SHIP.v1 + 4) continue; things.push({ kind: 'car', u: lane, v: cv, type, ink, along: 'v', dir: 1, stopped: !speed, label: first ? V.name : null }); }
-      for (const [lane, start, type, ink, speed] of ACROSS) { const u = ((start - speed * time + 280) % 560 + 560) % 560 - 280; things.push({ kind: 'car', u, v: lane, type, ink, along: 'u', dir: lane > 0 ? -1 : 1, stopped: false }); }
+      for (const [id, [lane, start, type, ink, speed]] of QUEUE.entries()) {
+        const first = !speed && !named.has(type) && named.add(type);
+        const v = speed ? 14 + (start + speed * time) % 600 : start;
+        if (v > SHIP.v0 - 6 && v < SHIP.v1 + 4) continue;
+        things.push({ kind: 'car', id, u: lane, v, type, ink, along: 'v', dir: 1, speed, stopped: !speed, label: first ? VEHICLES[type].name : null });
+      }
+      for (const [i, [lane, start, type, ink, speed]] of ACROSS.entries()) {
+        const u = ((start - speed * time + 280) % 560 + 560) % 560 - 280;
+        things.push({ kind: 'car', id: QUEUE.length + i, u, v: lane, type, ink, along: 'u', dir: lane > 0 ? -1 : 1, speed: -speed, stopped: false });
+      }
     }
     if (detail > .01) {
-      for (const [u, v, speed, across, coat] of PEOPLE) {
+      for (const [id, [u, v, speed, across, coat]] of PEOPLE.entries()) {
         let pu = u, pv = v;
         if (across && Math.abs(v) > 6) pu = ((u + speed * time + 260) % 520 + 520) % 520 - 260;
         else if (across) pu = ((u + speed * time + ROAD) % (2 * ROAD) + 2 * ROAD) % (2 * ROAD) - ROAD;
@@ -434,12 +442,12 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         // Keep the corridor the camera moves in clear: nobody stands in the avenue south of the crossing.
         if (Math.abs(pu) < ROAD && pv < -9) continue;
         if (Math.abs(pu) < SHIP.B + 1 && pv > SHIP.v0 - 2 && pv < SHIP.v1 + 2) continue;      // nor inside the ship
-        things.push({ kind: 'person', u: pu, v: pv, coat, phase: hash(u, v) * TAU, walking: true });
+        things.push({ kind: 'person', id, u: pu, v: pv, coat, phase: hash(u, v) * TAU, walking: true });
       }
       // The person on the south crosswalk walks a puppy, who trots on the side they are heading to.
       const swing = (time * .07) % 2, way = swing < 1 ? -1 : 1, wu = WALKER[0] - 2.5 + Math.abs(swing - 1) * 5;
       things.push({ kind: 'dog', u: wu + way * .75, v: WALKER[1] + .3, way, hand: [wu + way * .22, WALKER[1] + .05] });
-      things.push({ kind: 'person', u: wu, v: WALKER[1], coat: '#3b5a78', phase: 0, walking: true, label: 'Average American man · 175 cm', tall: 1.754 / 1.7 });
+      things.push({ kind: 'person', id: PEOPLE.length, u: wu, v: WALKER[1], coat: '#3b5a78', phase: 0, walking: true, label: 'Average American man · 175 cm', tall: 1.754 / 1.7 });
     }
     if (near > .01) for (const [what, u, v, k] of FURNITURE) things.push({ kind: 'furniture', what, u, v, k });
   }
@@ -447,6 +455,34 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   // Everything that stands up, farthest first.
   for (const t of things) { const c = at(t.u + (t.bw || 0) / 2, t.v + (t.bh || 0) / 2, 0); t.depth = Math.hypot(c[0], c[1], c[2]); }
   things.sort((a, b) => b.depth - a.depth);
+  // Reuse this frame's camera and street actors, including sources behind the lens.
+  // The mixer asks for positions at its own rate and only within earshot.
+  if (W < 2000) found.listen = () => {
+    const vehicles = [], people = [], crowds = [];
+    const scene = { avenue: at(0, 5, 1.5), vehicles, people, crowds,
+      siren: at(115 * Math.sin(time * .083), -2 * STREET, 1.2) };
+    // Nearest first. A disappearing actor keeps its identity if it comes back into range.
+    for (let i = things.length - 1; i >= 0; i--) {
+      const t = things[i];
+      if (t.kind === 'car') {
+        const p = at(t.u, t.v, .8);
+        let radial = 0;
+        if (t.speed) {
+          const next = at(t.u + (t.along === 'u' ? t.speed : 0), t.v + (t.along === 'v' ? t.speed : 0), .8);
+          radial = p.reduce((dot, x, j) => dot + x * (next[j] - x), 0) / Math.max(1, Math.hypot(...p));
+        }
+        vehicles.push({ id: t.id, p, radial, type: t.type, moving: !t.stopped });
+      } else if (t.kind === 'person' && people.length < 4) {
+        people.push({ id: t.id, p: at(t.u, t.v, .1) });
+      } else if (t.kind === 'dog') {
+        scene.dog = at(t.u, t.v, .3);
+      } else if (t.kind === 'furniture') {
+        if (t.what === 'subway') scene.subway = at(t.u, t.v, -2);
+        if (t.what === 'cart' || t.what === 'newsstand') crowds.push({ id: t.u, p: at(t.u, t.v, 1.6) });
+      }
+    }
+    return scene;
+  };
   for (const t of things) {
     if (t.kind === 'tower') tower(t); else if (t.kind === 'solid') { pick = mark(t.name); box(t.u, t.v, t.bw, t.bh, t.top, t.inks, t.shade, t.z0); pick = null; } else if (t.kind === 'statue') statue(t); else if (t.kind === 'car') car(t); else if (t.kind === 'dog') dog(t); else if (t.kind === 'furniture') furniture(t); else person(t);
   }

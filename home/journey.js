@@ -290,8 +290,8 @@ const cosmicZoom = (() => {
     function* arms(count,pitch,r0,r1,spread,knots,dark){
       const k=Math.tan(pitch*Math.PI/180),turns=Math.log(r1/r0)/k;
       for(let arm=0;arm<2;arm++){
-        for(let n=0;n<count;n++){const t=random()*turns,r=r0*Math.exp(k*t),a=t+arm*Math.PI,w=spread*r*gauss();dot((r+w)*Math.cos(a),(r+w)*Math.sin(a),pick(.65),random()**3)}
-        for(let n=0;n<knots;n++){const t=random()*turns,r=r0*Math.exp(k*t),a=t+arm*Math.PI;knot(r*Math.cos(a)+gauss()*.015,r*Math.sin(a)+gauss()*.015,.015+.02*random())}
+        for(let n=0;n<count;n++){if(n%2000===1999)yield;const t=random()*turns,r=r0*Math.exp(k*t),a=t+arm*Math.PI,w=spread*r*gauss();dot((r+w)*Math.cos(a),(r+w)*Math.sin(a),pick(.65),random()**3)}
+        for(let n=0;n<knots;n++){if(n%2000===1999)yield;const t=random()*turns,r=r0*Math.exp(k*t),a=t+arm*Math.PI;knot(r*Math.cos(a)+gauss()*.015,r*Math.sin(a)+gauss()*.015,.015+.02*random())}
         if(dark)yield* dust((x,y)=>{const r=Math.hypot(x,y);if(r<r0*.8||r>r1)return 0;let a=Math.atan2(y,x)-arm*Math.PI-Math.log(r/r0)/k+.12;a=((a%tau2)+tau2)%tau2;const d=Math.min(a,tau2-a)*r;return dark*Math.exp(-d*d/(2*q2(.025*r+.006)))});
       }
     }
@@ -300,7 +300,7 @@ const cosmicZoom = (() => {
       yield* smooth((x,y)=>Math.exp(-Math.hypot(x,y/flat)/scale)*(1-Math.min(1,x*x+y*y)),colour,light);
     }
     function* bulge(scale,light){
-      for(let n=0;n<4000;n++){const r=Math.abs(gauss())*scale,a=random()*tau2;dot(r*Math.cos(a),r*Math.sin(a),pick(.02),random()**8)}
+      for(let n=0;n<4000;n++){if(n%2000===1999)yield;const r=Math.abs(gauss())*scale,a=random()*tau2;dot(r*Math.cos(a),r*Math.sin(a),pick(.02),random()**8)}
       yield* smooth((x,y)=>Math.exp(-Math.hypot(x,y)/(scale*.45)),old,light);
     }
     let gain=1.1;
@@ -350,48 +350,49 @@ const cosmicZoom = (() => {
       // The Tarantula: about 1,000 light-years of bright gas with filaments out to about twice that.
       yield* gas(T[0],T[1],.06,2.6);yield* gas(T[0]+.008,T[1]-.005,.026,2.4);yield* gas(T[0]-.004,T[1]+.002,.012,2.2);
       // R136, the cluster at its heart.
-      splat(T[0],T[1],1.4,ink('#f4f6ff'),1.3);for(let n=0;n<30;n++)dot(T[0]+gauss()*.0025,T[1]+gauss()*.0025,random()<.7?0:1,.1+.25*random());
+      splat(T[0],T[1],1.4,ink('#f4f6ff'),1.3);for(let n=0;n<30;n++){if(n%2000===1999)yield;dot(T[0]+gauss()*.0025,T[1]+gauss()*.0025,random()<.7?0:1,.1+.25*random());}
       // N158, N159 and N160, south of it; N11, N44, N70, N79, N180, N206.
       yield* gas(.46,-.13,.014,1.6);yield* gas(.455,-.095,.016,1.8);yield* gas(.44,-.06,.012,1.5);
-      for(let n=0;n<6;n++){const a=n/6*tau2+.4;yield* gas(-.42+.034*Math.cos(a),-.5+.028*Math.sin(a),.013+.006*random(),1.7)}
+      for(let n=0;n<6;n++){if(n%2000===1999)yield;const a=n/6*tau2+.4;yield* gas(-.42+.034*Math.cos(a),-.5+.028*Math.sin(a),.013+.006*random(),1.7)}
       yield* gas(-.42,-.5,.006,.6);
       yield* gas(.05,-.26,.016,1.8);yield* gas(.39,-.28,.013,1.4);yield* gas(-.41,.12,.014,1.5);yield* gas(.45,.1,.013,1.4);yield* gas(.2,.28,.012,1.3);
       // Smaller ones along the arm and round the bar.
-      for(let n=0;n<16;n++){const [x,y]=along([-.32,0],[-.55,-.62],[.28,-.58],random());yield* gas(x+gauss()*.04,y+gauss()*.04,.005+.008*random(),1+.8*random())}
-      for(let n=0;n<9;n++)yield* gas(.08+(random()-.5)*.8,.05+gauss()*.14,.004+.007*random(),.9+.7*random());
+      for(let n=0;n<16;n++){if(n%2000===1999)yield;const [x,y]=along([-.32,0],[-.55,-.62],[.28,-.58],random());yield* gas(x+gauss()*.04,y+gauss()*.04,.005+.008*random(),1+.8*random())}
+      for(let n=0;n<9;n++){if(n%2000===1999)yield;yield* gas(.08+(random()-.5)*.8,.05+gauss()*.14,.004+.007*random(),.9+.7*random());}
       yield* dust((x,y)=>.5*Math.exp(-q2((x-.4)/.06)-q2((y+.12)/.025))+.35*Math.exp(-q2((x-.2)/.12)-q2((y-.18)/.03)));
     }else if(key==='Small Magellanic Cloud'){
       // A long bar of mostly young blue stars, a wing reaching east, and NGC 346.
       const c=Math.cos(.6),s=Math.sin(.6),turn=(u,v)=>[u*c-v*s,u*s+v*c];
-      for(let n=0;n<16000;n++){const [x,y]=turn(gauss()*.36,gauss()*.13);dot(x,y,pick(.55),random()**5)}
+      for(let n=0;n<16000;n++){if(n%2000===1999)yield;const [x,y]=turn(gauss()*.36,gauss()*.13);dot(x,y,pick(.55),random()**5)}
       yield* smooth((x,y)=>{const u=x*c+y*s,v=-x*s+y*c;return Math.exp(-q2(u/.4)-q2(v/.15))},cool,.9);
-      for(let n=0;n<4000;n++){const [x,y]=turn(.42+gauss()*.15,.26+gauss()*.08);dot(x,y,pick(.8),random()**4)}
+      for(let n=0;n<4000;n++){if(n%2000===1999)yield;const [x,y]=turn(.42+gauss()*.15,.26+gauss()*.08);dot(x,y,pick(.8),random()**4)}
       yield* smooth((x,y)=>{const u=x*c+y*s,v=-x*s+y*c;return Math.exp(-q2((u-.42)/.18)-q2((v-.26)/.1))},cool,.25);
-      knot(-.06,-.12,.025);for(let n=0;n<12;n++){const [x,y]=turn(gauss()*.32,gauss()*.1);knot(x,y,.01+.015*random())}
+      knot(-.06,-.12,.025);for(let n=0;n<12;n++){if(n%2000===1999)yield;const [x,y]=turn(gauss()*.32,gauss()*.1);knot(x,y,.01+.015*random())}
     }else if(key==='Andromeda'){
       // A big bright bulge, a ring of star formation about 10 kpc out with dust along it, arms within.
       yield* bulge(.13,3.2);yield* disc(26000,.3,1,.2,.55,warm);
-      for(let n=0;n<9000;n++){const a=random()*tau2,r=.56+.04*Math.sin(2*a+.6)+gauss()*.028;dot(r*Math.cos(a),r*Math.sin(a),pick(.7),random()**3)}
-      for(let n=0;n<40;n++){const a=random()*tau2,r=.56+.04*Math.sin(2*a+.6)+gauss()*.02;knot(r*Math.cos(a),r*Math.sin(a),.006+.01*random())}
+      for(let n=0;n<9000;n++){if(n%2000===1999)yield;const a=random()*tau2,r=.56+.04*Math.sin(2*a+.6)+gauss()*.028;dot(r*Math.cos(a),r*Math.sin(a),pick(.7),random()**3)}
+      for(let n=0;n<40;n++){if(n%2000===1999)yield;const a=random()*tau2,r=.56+.04*Math.sin(2*a+.6)+gauss()*.02;knot(r*Math.cos(a),r*Math.sin(a),.006+.01*random())}
       yield* arms(2500,9,.22,.9,.05,6,0);
       yield* dust((x,y)=>{const a=Math.atan2(y,x),r=Math.hypot(x,y),c=.535+.04*Math.sin(2*a+.6);return .9*Math.exp(-q2((r-c)/.018))+.35*Math.exp(-q2((r-.35)/.03))});
       gain=.9;
     }else if(key==='Triangulum'){
       // Loose, many-armed and full of young stars, with NGC 604, one of the largest star-forming regions known.
       yield* bulge(.05,1.2);yield* disc(16000,.3,1,.35,.45,cool);
-      for(let a=0;a<7;a++){const k=Math.tan(.36),a0=random()*tau2,r0=.15+.2*random(),len=1+random();for(let n=0;n<2400;n++){const t=random()*len,r=r0*Math.exp(k*t),w=gauss()*.04;if(r<.95)dot((r+w)*Math.cos(t+a0),(r+w)*Math.sin(t+a0),pick(.7),random()**3)}}
-      for(let n=0;n<30;n++){const r=.1+.75*random()**.7,a=random()*tau2;knot(r*Math.cos(a),r*Math.sin(a),.006+.01*random())}
+      for(let a=0;a<7;a++){if(a%2000===1999)yield;const k=Math.tan(.36),a0=random()*tau2,r0=.15+.2*random(),len=1+random();for(let n=0;n<2400;n++){if(n%2000===1999)yield;const t=random()*len,r=r0*Math.exp(k*t),w=gauss()*.04;if(r<.95)dot((r+w)*Math.cos(t+a0),(r+w)*Math.sin(t+a0),pick(.7),random()**3)}}
+      for(let n=0;n<30;n++){if(n%2000===1999)yield;const r=.1+.75*random()**.7,a=random()*tau2;knot(r*Math.cos(a),r*Math.sin(a),.006+.01*random())}
       knot(.36,-.32,.028);
     }else if(key==='Centaurus A'){
       // A giant elliptical crossed by a warped lane of dust and young stars.
-      for(let n=0;n<14000;n++){const r=-.22*Math.log(1-random()*.97),a=random()*tau2;dot(r*Math.cos(a),r*Math.sin(a)*.86,pick(.02),random()**7)}
+      for(let n=0;n<14000;n++){if(n%2000===1999)yield;const r=-.22*Math.log(1-random()*.97),a=random()*tau2;dot(r*Math.cos(a),r*Math.sin(a)*.86,pick(.02),random()**7)}
       yield* smooth((x,y)=>Math.exp(-Math.hypot(x,y/.86)/.13)+.12*Math.exp(-Math.hypot(x,y/.86)/.3),old,2.2);
       yield* dust((x,y)=>{const c=.06*Math.sin(x*3)+.08*x;return 2.2*Math.exp(-q2((y-c)/.045))*Math.exp(-q2(x/.55))});
-      for(let n=0;n<20;n++){const x=(random()-.5)*.9;knot(x,.06*Math.sin(x*3)+.08*x+(random()-.5)*.1,.008+.01*random())}
+      for(let n=0;n<20;n++){if(n%2000===1999)yield;const x=(random()-.5)*.9;knot(x,.06*Math.sin(x*3)+.08*x+(random()-.5)*.1,.008+.01*random())}
     }else if(key==='Milky Way'){
       // The model's own stars, seen face on, in the same colours as when it is drawn star by star.
       const m=milkyWay,S=m.sunToCentre,unit=50000;
       for(let i=0;i<m.count;i+=2){
+        if(i%20000===19998)yield;
         const k=m.kind[i],x=(m.X[i]-S)/unit,y=m.Y[i]/unit;if(k===1){knot(x,y,.006);continue}
         const px=(x+1)/2*N-.5,py=(y+1)/2*N-.5,xi=Math.floor(px),yi=Math.floor(py),fx=px-xi,fy=py-yi,c=star[classOf(k,m.size[i],random)],b=(k===2?.24:.44)*m.size[i]*m.size[i]/.09;
         if(xi<0||yi<0||xi>=N-1||yi>=N-1)continue;
@@ -403,11 +404,11 @@ const cosmicZoom = (() => {
       yield* bulge(.1,2);yield* disc(14000,.3,1,.25,.5,warm);yield* arms(6000,13,.14,.92,.06,18,.8);
     }else if(key==='cloud'){
       yield* disc(9000,.33,.8,.4,.5,cool);
-      for(let c=0;c<6;c++){const x0=gauss()*.3,y0=gauss()*.22;for(let n=0;n<900;n++)dot(x0+gauss()*.08,y0+gauss()*.07,pick(.75),random()**3);knot(x0,y0,.02+.03*random())}
+      for(let c=0;c<6;c++){if(c%2000===1999)yield;const x0=gauss()*.3,y0=gauss()*.22;for(let n=0;n<900;n++){if(n%2000===1999)yield;dot(x0+gauss()*.08,y0+gauss()*.07,pick(.75),random()**3);}knot(x0,y0,.02+.03*random())}
     }else{
       // A dwarf spheroidal or an elliptical: old stars, no dust, no star formation.
       // Spread thin: a faint swarm of old stars, brighter only a little toward the middle.
-      for(let n=0;n<4500;n++){const r=-.36*Math.log(1-random()*.93),a=random()*tau2;dot(r*Math.cos(a),r*Math.sin(a),pick(.02),random()**9)}
+      for(let n=0;n<4500;n++){if(n%2000===1999)yield;const r=-.36*Math.log(1-random()*.93),a=random()*tau2;dot(r*Math.cos(a),r*Math.sin(a),pick(.02),random()**9)}
       yield* smooth((x,y)=>Math.exp(-Math.hypot(x,y)/.32)*(1-Math.min(1,x*x+y*y)),old,.55);
     }
     const c=document.createElement('canvas');c.width=c.height=N;
@@ -424,11 +425,18 @@ const cosmicZoom = (() => {
   }
   // The Magellanic Clouds come into the homepage's pull back: their pictures are made while the
   // page is idle, not on the frame they first show.
+  // prewarm(key): build that picture in the background too (the scale page asks for the Milky Way's).
+  let prewarm=()=>{};
   if(typeof window!=='undefined'&&typeof document!=='undefined'){
     // The first step waits for the page to settle; after that, about 6 ms of building every two
     // frames or so, in idle time where there is any (the film and the scale page draw every frame).
     const idle=(f,wait)=>window.requestIdleCallback?requestIdleCallback(f,{timeout:wait}):setTimeout(()=>f(null),wait);
-    const queue=['Large Magellanic Cloud','Small Magellanic Cloud'];
+    // Every picture the homepage can show, the Clouds first (they come into the pull back). Built
+    // on first sight instead, the rest cost about half a second at once, the first time the
+    // globe's sky was drawn (Brandon, 2026-11-30: the satellite view "gets incredibly laggy").
+    const queue=['Large Magellanic Cloud','Small Magellanic Cloud','Andromeda','Triangulum','Centaurus A','spiral','cloud','dwarf'];
+    let running=false;
+    prewarm=key=>{if(!queue.includes(key))queue.push(key);if(!running){running=true;idle(step,4000)}};
     const step=deadline=>{
       const until=performance.now()+(deadline&&!deadline.didTimeout?Math.max(1,Math.min(10,deadline.timeRemaining()-1)):6);
       while(queue.length&&performance.now()<until){
@@ -436,9 +444,9 @@ const cosmicZoom = (() => {
         const steps=building[key]||(building[key]=make('cloud',key));
         const r=steps.next();if(r.done){delete building[key];queue.shift()}
       }
-      if(queue.length)idle(step,32);
+      if(queue.length)idle(step,32);else running=false;
     };
-    idle(step,4000);
+    running=true;idle(step,4000);
   }
 
   // Two orthographic views, each a screen-right and a screen-down vector. The first looks
@@ -1188,5 +1196,5 @@ const cosmicZoom = (() => {
   // The disc's axis in the pull back's last frame, as screen right, screen down and depth.
   const discAxis=[second[0][2],second[1][2],second[2][2]];
   return {draw,galaxy,axis:discAxis,length,dots:discDots,onFrame(fn){wake=fn},
-    span,finished,view:second,centre:centreAt,galaxies:otherGalaxies,picture,beyond(k){beyond=clamp(k)}};
+    span,finished,view:second,centre:centreAt,galaxies:otherGalaxies,picture,prewarm:key=>prewarm(key),beyond(k){beyond=clamp(k)}};
 })();

@@ -33,6 +33,6 @@ Created by Brandon Frank Han-Chween Huang ([brandonfhuang.com](https://brandonfh
   - The land and places in `home/geography.js` are from Natural Earth, in the public domain.
   - The borough outlines in `home/red/newyork.js` are the NYC Department of City Planning's borough boundaries, as packaged by Code for America's Click That Hood (MIT).
   - The state and county outlines in `scale/boundaries.js` are from the US Census Bureau's cartographic boundary files, in the public domain.
-  - The galaxies in `scale/galaxies.js` are positions worked out from the 2MASS Redshift Survey (Huchra et al. 2012, ApJS 199, 26, from the CDS's VizieR service) and from the Sloan Digital Sky Survey's Data Release 17 (public data; cite SDSS when using them).
+  - The galaxies in `scale/galaxies.js` are positions, luminosities and colours worked out from the 2MASS Redshift Survey (Huchra et al. 2012, ApJS 199, 26, from the CDS's VizieR service) and from the Sloan Digital Sky Survey's Data Release 17 (public data; cite SDSS when using them).
   - `shared/symbols.woff` is a DejaVu font subset under the Bitstream Vera license ([shared/FONT-LICENSE.txt](shared/FONT-LICENSE.txt)).
   - Pictures in the side panel are fetched from Wikimedia Commons when a note opens and are shown with their author and license; none are stored here.

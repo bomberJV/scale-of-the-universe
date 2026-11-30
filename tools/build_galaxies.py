@@ -123,6 +123,10 @@ def colour_of_type(t):
     lead = re.match(r"^[-+]?\d+(\.\d+)?", t)   # 2MRS writes a T-type with letters after it, such as 5B or -2X
     try:
         n = float(lead.group(0) if lead else t)
+        # 2MRS (ZCAT codes): 10 irregular, 11-19 compact, peculiar or unsure, 20 a spiral of no stated
+        # stage, 98 no type (17,611 of the 42,054 here, the fainter galaxies and those near the plane).
+        if n > 10:
+            return 110 if n == 20 else 128
         return 250 if n <= -3 else 215 if n <= 0 else 170 if n <= 2 else 120 if n <= 4 else 75 if n <= 6 else 40
     except ValueError:
         pass

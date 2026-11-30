@@ -276,23 +276,31 @@ const cosmicZoom = (() => {
   const bright=.8;
   const between=(size,small,large)=>ease((size-small)/(small*1.4))*(1-ease((size-large)/(large*.5)));
 
-  // The dust lanes along the arms are about 150 runs, each stroked six times at nested widths.
-  // Stroking them every frame costs more than the rest of the frame, but they lie in the plane of
-  // the disc and only the camera moves. So they are stroked once into an image of the whole
-  // disc, about 60 light-years to a texel, and each frame lays the image in with its own
-  // transform. No lane is narrower than 900 light-years. The image holds the lanes at the
-  // haze's full strength, and fainter frames lay it down more faintly.
-  const laneStrength=.58;let laneImage=null;
+  // The light along the arms: the light of their stars too many and too faint to draw one by
+  // one, as broad as arms are in visible light, with a brighter line down the middle where the
+  // young stars are (widths in galaxy.js). Brandon, 2026-11-29: "the galaxy arms are so
+  // brilliant ... that its clear where the arms are". In blue light the arms of spirals like ours
+  // are two to four times as bright as the disc between them (Elmegreen & Elmegreen's atlas).
+  // Each of about 150 runs is stroked at nested widths, widest first, so the light falls off from
+  // the middle like a bell curve. Stroking them every frame costs more than the rest of the
+  // frame, but they lie in the plane of the disc and only the camera moves. So they are stroked
+  // once into an image of the whole disc, about 60 light-years to a texel, and each frame lays
+  // the image in with its own transform. The image holds the light at the haze's full strength,
+  // and fainter frames lay it down more faintly.
+  const hazeFull=.58;let laneImage=null;
   function lanesDrawn(){
-    const inks=[[11,'#8f8fe0',.018],[8.4,'#8f8fe0',.022],[6.2,'#9aa0ea',.028],[4.4,'#a9b4f5',.036],[2.9,'#bcc6fa',.046],[1.6,'#cfd8ff',.06]];
+    // [full width, in the arm's widths either way; ink; strength]
+    const broad=[[4.6,'#939ee8',.045],[3.4,'#9eaaf0',.075],[2.4,'#adb9f8',.1],[1.5,'#bfcafc',.12]];
+    const line=[[3,'#c9d2ff',.1],[1.8,'#dde4ff',.08],[.9,'#f1f4ff',.06]];
     let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
-    for(const lane of milkyWay.lanes){const r=lane.width*inks[0][0]/2;for(const [x,y] of lane.at){x0=Math.min(x0,x-r);y0=Math.min(y0,y-r);x1=Math.max(x1,x+r);y1=Math.max(y1,y+r)}}
+    for(const lane of milkyWay.lanes){const r=lane.broad*broad[0][0]/2;for(const [x,y] of lane.at){x0=Math.min(x0,x-r);y0=Math.min(y0,y-r);x1=Math.max(x1,x+r);y1=Math.max(y1,y+r)}}
     const res=2048/Math.max(x1-x0,y1-y0),canvas=document.createElement('canvas');
     canvas.width=Math.ceil((x1-x0)*res);canvas.height=Math.ceil((y1-y0)*res);
     const g=canvas.getContext('2d');g.setTransform(res,0,0,res,-x0*res,-y0*res);g.lineJoin='round';
     for(const lane of milkyWay.lanes){
       g.beginPath();lane.at.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));g.lineCap=lane.round?'round':'butt';
-      for(const [wide,ink,alpha] of inks){g.globalAlpha=laneStrength*lane.strength*alpha;g.strokeStyle=ink;g.lineWidth=lane.width*wide;g.stroke()}
+      for(const [wide,ink,alpha] of broad){g.globalAlpha=lane.strength*alpha;g.strokeStyle=ink;g.lineWidth=lane.broad*wide;g.stroke()}
+      for(const [wide,ink,alpha] of line){g.globalAlpha=lane.strength*alpha;g.strokeStyle=ink;g.lineWidth=lane.width*wide;g.stroke()}
     }
     return {canvas,x0,y0,res};
   }
@@ -337,6 +345,18 @@ const cosmicZoom = (() => {
   // the dot's size in its kind's tint and strength, and for the bright knots a soft round glow
   // four times as wide, blue-white or (every third) pink. If WebGL is missing or its context is
   // lost, draw() returns false and the dots are drawn one by one as before.
+  // Twinkling. Out in space no star twinkles: twinkling is our own air bending starlight on its
+  // way down to us, and a galaxy, being wide, does not twinkle even from here. Brandon,
+  // 2026-11-29: "maybe twinkling a little bit as well as the galaxies in the far background". So
+  // it is a look, not a measurement. It is off for anyone who asks for less motion, and where
+  // the stars are not drawn by a graphics card. While it is on, the frame is drawn again about
+  // 25 times a second.
+  const still=typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // A frame drawn only for the twinkling is `quiet`: labels do not fade in or out on it, so
+  // that drawing again does not change which names are shown. Where the page is drawing frames
+  // anyway (scrolling, zooming), the twinkling asks for none of its own.
+  const twinkle=still?0:1;let twinkling=0,quiet=false;
+  const twinkleLater=()=>{const at=frame;twinkling=setTimeout(()=>{if(frame===at){twinkling=0;quiet=true;wake()}else twinkleLater()},40)};
   const discDots=(()=>{
     let gl=null,canvas=null,program=null,count=0,where={},failed=false;
     // How many stars this device draws. A website cannot tell a new phone from an old one (an
@@ -385,9 +405,9 @@ const cosmicZoom = (() => {
       for(const set of sets){gl.bindBuffer(gl.ARRAY_BUFFER,set.c);gl.bufferData(gl.ARRAY_BUFFER,colourData(set.kinds),gl.STATIC_DRAW)}
       cores();
     }
-    const tint=[[213,223,255],[255,255,255],[234,223,206],[255,220,174]],strength=[.9,.95,.55,.8];
+    const tint=[[213,223,255],[255,255,255],[234,223,206],[255,220,174]],strength=[1,.95,.55,.8];
     const vertex=`attribute vec3 p;attribute vec4 c;attribute float s;attribute float k;attribute float n;
-      uniform vec3 R;uniform vec3 D;uniform vec2 sun;uniform vec4 m;uniform vec2 shift;uniform vec2 view;uniform float grain;uniform float gap;uniform float larger;
+      uniform vec3 R;uniform vec3 D;uniform vec2 sun;uniform vec4 m;uniform vec2 shift;uniform vec2 view;uniform float grain;uniform float gap;uniform float larger;uniform float time;uniform float twinkle;
       varying vec4 vc;varying float vk;
       void main(){
         vec2 css=sun+vec2(dot(p,R),dot(p,D));
@@ -402,6 +422,11 @@ const cosmicZoom = (() => {
         // A dot round the Sun comes in as the gap left for the cataloged stars closes.
         float shown=clamp((n-gap)/0.12,0.0,1.0);
         vc=vec4(c.rgb,c.a*shown*(k>0.5?1.0:min(1.0,size*size/(whole*whole))));vk=k;
+        // Twinkling, where it is on: one in eight of the brighter stars, each at its own pace,
+        // and the bright knots a little.
+        float h=fract(sin(dot(p,vec3(0.0129898,0.078233,0.037719)))*43758.5453);
+        float wave=sin(time*(3.0+6.0*fract(h*37.0))+h*62.83);
+        vc.a*=1.0+twinkle*(k>0.5?0.2:(h<0.125&&s>0.42?0.55:0.0))*wave;
       }`;
     const fragment=`precision mediump float;varying vec4 vc;varying float vk;uniform vec3 core;uniform vec3 pinkCore;
       void main(){
@@ -449,7 +474,7 @@ const cosmicZoom = (() => {
       gl.useProgram(program);
       for(const name of ['p','c','s','k','n']){spots[name]=gl.getAttribLocation(program,name);gl.enableVertexAttribArray(spots[name])}
       sets.push(load(milkyWay));count=sets[0].count;drawn=count;
-      for(const u of ['R','D','sun','m','shift','view','grain','gap','larger','core','pinkCore'])where[u]=gl.getUniformLocation(program,u);
+      for(const u of ['R','D','sun','m','shift','view','grain','gap','larger','core','pinkCore','time','twinkle'])where[u]=gl.getUniformLocation(program,u);
       cores();
       gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.disable(gl.DEPTH_TEST);
       return true;
@@ -463,6 +488,7 @@ const cosmicZoom = (() => {
       gl.viewport(0,0,W,H);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
       gl.uniform3f(where.R,r0,r1,r2);gl.uniform3f(where.D,d0,d1,d2);gl.uniform2f(where.sun,sunX,sunY);
       gl.uniform4f(where.m,t.a,t.b,t.c,t.d);gl.uniform2f(where.shift,t.e,t.f);gl.uniform2f(where.view,W,H);gl.uniform1f(where.grain,grain);gl.uniform1f(where.gap,gap);
+      gl.uniform1f(where.time,performance.now()/1000%600);gl.uniform1f(where.twinkle,twinkle);
       // An extra set the model has finished is put on the card, then forgotten by the model, and
       // the timing starts again.
       while(growing&&sets.length-1<milkyWay.extras.length){
@@ -512,7 +538,7 @@ const cosmicZoom = (() => {
   if(typeof pageTheme!=='undefined')pageTheme.onChange(()=>{makeSprites();discDots.retheme();for(const k in pictures)delete pictures[k]});
   function draw(ctx,w,h,fold,q,sheet,spin=0,push=1,rims=0,pose=null,turn=null,zoom=1){
     const reach=.4*Math.min(w,h),largest=Math.max(w,h),globe=Math.min(w*.3,h*.36),narrow=w<700;
-    const now=performance.now(),step=clamp((now-lastTime)/260,.02,.34);lastTime=now;frame++;
+    const now=performance.now(),step=quiet?0:clamp((now-lastTime)/260,.02,.34);lastTime=now;frame++;quiet=false;
     const centre=[w/2,h/2],home=studioScenes.sunPoint(w,h,.4,true);
     const finalField=discRadius*reach/home.radius,ly=auPerLightYear;
     if(pose)push+=(pose.r/(bright*home.radius)-push)*pose.fit;
@@ -609,13 +635,15 @@ const cosmicZoom = (() => {
       if(sky>.01){
         const into=cross(right,down),focal=w/2/Math.tan(30*rad),back=focal/zl;
         const mid=[0,1,2].map(i=>right[i]*(w/2-sunX)/zl+down[i]*(h/2-sunY)/zl),eye=mid.map((v,i)=>v-into[i]*back);
-        for(const g of otherGalaxies){
-          const rel=g.at.map((v,i)=>v-eye[i]),depth=dot(rel,into);
+        for(let n=0;n<otherGalaxies.length;n++){
+          const g=otherGalaxies[n],rel=g.at.map((v,i)=>v-eye[i]),depth=dot(rel,into);
           if(depth<2.5*back)continue;
           const k=focal/depth,x=w/2+dot(rel,right)*k,y=h/2+dot(rel,down)*k,radius=g.size/2*k;
           if(x<-radius-4||x>w+radius+4||y<-radius-4||y>h+radius+4)continue;
-          // Beyond the scene's depth they come in over a little distance, not at once.
-          const alpha=sky*ease((depth-2.5*back)/(1.5*back))*(g.faint?.16:.85);
+          // Beyond the scene's depth they come in over a little distance, not at once. Where
+          // twinkling is on (see discDots), each shimmers a little at its own slow pace.
+          const shimmer=1+twinkle*.14*Math.sin(now/1000*(1+(n*.618%1))+n*2.4);
+          const alpha=sky*ease((depth-2.5*back)/(1.5*back))*(g.faint?.16:.85)*shimmer;
           ctx.save();ctx.globalAlpha=alpha;
           if(g.kind==='dwarf'||radius<2){
             const r=Math.max(1.1,radius*1.3),f=ctx.createRadialGradient(x,y,0,x,y,r*1.8);
@@ -645,7 +673,7 @@ const cosmicZoom = (() => {
       const grain=clamp(.62+28*zl,.72,1.3),m=milkyWay,r0=right[0]*zl,r1=right[1]*zl,r2=right[2]*zl,d0=down[0]*zl,d1=down[1]*zl,d2=down[2]*zl;
       // Light from the stars too faint and too many to draw, at a little over half its
       // earlier strength. It comes up gradually, over more than a factor of forty in scale.
-      const haze=.58*ease(Math.log(edge/1200)/Math.log(40));
+      const haze=hazeFull*ease(Math.log(edge/1200)/Math.log(40));
       if(haze>.005){
         // The haze and the lanes are soft light laid many layers deep. They are drawn at a
         // fraction of the frame's resolution into a layer of their own, which is then laid over
@@ -658,7 +686,7 @@ const cosmicZoom = (() => {
         g.rotate(Math.PI-28*rad);g.scale(1,.5);wash(15500,[[0,'#fff9eab0'],[.14,'#ffedcc90'],[.42,'#ffd1aa50'],[1,'#ffad7a00']]);g.restore();
         laneImage??=lanesDrawn();
         g.save();g.transform(px[0]*zl,px[1]*zl,py[0]*zl,py[1]*zl,sunX,sunY);g.translate(laneImage.x0,laneImage.y0);g.scale(1/laneImage.res,1/laneImage.res);
-        g.globalAlpha=Math.min(1,haze/laneStrength);g.drawImage(laneImage.canvas,0,0);g.restore();
+        g.globalAlpha=Math.min(1,haze/hazeFull);g.drawImage(laneImage.canvas,0,0);g.restore();
         ctx.save();ctx.globalAlpha=1;ctx.drawImage(g.canvas,0,0,g.canvas.width,g.canvas.height,0,0,g.canvas.width/glowScale,g.canvas.height/glowScale);ctx.restore();
       }
       // The very centre is too crowded to draw star by star, so a small glow stands in for it.
@@ -668,7 +696,7 @@ const cosmicZoom = (() => {
         glow.addColorStop(0,'#fff6e2e0');glow.addColorStop(.25,'#ffdfb480');glow.addColorStop(.6,'#ffc48c28');glow.addColorStop(1,'#ffb07000');
         ctx.fillStyle=glow;ctx.fillRect(gx-bulge,gy-bulge,2*bulge,2*bulge);
       }
-      const tints=['#d5dfff','#ffffff','#eadfce','#ffdcae'],strength=[.9,.95,.55,.8];
+      const tints=['#d5dfff','#ffffff','#eadfce','#ffdcae'],strength=[1,.95,.55,.8];
       // Close in, the Sun's neighborhood is left to the cataloged stars (see galaxy.js). The
       // gap closes as the half-frame grows from 4,000 to 12,000 light-years: the model's stars
       // round the Sun come in one by one, the nearest last.
@@ -681,7 +709,8 @@ const cosmicZoom = (() => {
       // If the model has not finished making its stars (see galaxy.js), none are drawn this
       // frame and another frame is asked for: better than stopping the page while it finishes.
       if(!m.ready)wake();
-      else if(!discDots.draw(ctx,w,h,sunX,sunY,r0,r1,r2,d0,d1,d2,grain,gap)){
+      else if(discDots.draw(ctx,w,h,sunX,sunY,r0,r1,r2,d0,d1,d2,grain,gap)){if(twinkle&&!twinkling)twinkleLater()}
+      else{
         ctx.save();let kind=-1;const few=Math.min(m.few,plain.shown||m.few),larger=Math.sqrt(m.count/few),from=performance.now();
         for(let i=0;i<few;i++){
           const near=m.near[i];if(near<=gap)continue;
@@ -740,13 +769,15 @@ const cosmicZoom = (() => {
       const soft=.5*edge,faintest=limit(edge/1.25),reference=Math.min(faintest,16),shrink=clamp(far*zl/300,.34,1);
       // Sizes run from the faintest star drawn to about the most luminous one this close,
       // so each scale has a few large stars among many small ones.
-      // From far enough out that the arms show, a cataloged star is one more star of the disc:
-      // its glow closes down to a point of about the size of the model's stars (most 0.3 to 0.5
-      // of a pixel, see galaxy.js), a little larger for the most luminous. Left at a nearby
-      // star's size, the few hundred nearest the Sun stood in the galaxy as a patch of big
-      // bright stars with nothing like it anywhere else in the disc.
-      const settled=ease(Math.log(edge/3500)/Math.log(3));
-      const range=reference-clamp(2-2.9*Math.log10(edge/8),-7.5,2),sized=m=>{const size=(.95+4.6*Math.min(1.1,(reference-m)/range)**1.8)*shrink;return size+(Math.min(size,.36+.07*size)-size)*settled};
+      // The stars round the Sun keep their own look far out into the galaxy, then close down
+      // until each is one pixel on the sharpest screens (a third of a CSS pixel on a 3× phone),
+      // the size of the model's own stars, and is one of them. Brandon, 2026-11-29, of the stars
+      // round the Sun: "i want them to stay even longer until they are pixels on the highest
+      // quality screens then they can blend in". They close down while the half-frame grows from
+      // 14,000 to 50,000 light-years, about the whole disc. (They once settled from 3,500 to
+      // 10,500, and before that from 5,500 to 16,500 to a larger dot.)
+      const settled=ease(Math.log(edge/14000)/Math.log(50000/14000));
+      const range=reference-clamp(2-2.9*Math.log10(edge/8),-7.5,2),sized=m=>{const size=(.95+4.6*Math.min(1.1,(reference-m)/range)**1.8)*shrink;return size+(Math.min(size,1/3)-size)*settled};
       const r0=right[0]*zl,r1=right[1]*zl,r2=right[2]*zl,d0=down[0]*zl,d1=down[1]*zl,d2=down[2]*zl;
       ctx.save();
       for(let i=0;i<count&&starDistance[i]<edge;i++){
@@ -759,7 +790,7 @@ const cosmicZoom = (() => {
         const alpha=starlight*Math.min(1,(faintest-magnitude)/1.5)*Math.min(1,(edge-starDistance[i])/soft);
         // A small star is a square at least three quarters of a pixel wide; once settled it may
         // be as small as the model's, at their strength.
-        if(size<1.75){const dot=Math.max(.75-.45*settled,size);ctx.globalAlpha=alpha*Math.min(.95,.42+.45*size+.4*settled);ctx.fillStyle=inks[starInk[i]];ctx.fillRect(x-dot/2,y-dot/2,dot,dot)}
+        if(size<1.75){const dot=Math.max(.75-(.75-1/3)*settled,size);ctx.globalAlpha=alpha*Math.min(.95,.42+.45*size+.4*settled);ctx.fillStyle=inks[starInk[i]];ctx.fillRect(x-dot/2,y-dot/2,dot,dot)}
         else{ctx.globalAlpha=alpha;ctx.drawImage(sprites[starInk[i]],x-size*2.3,y-size*2.3,size*4.6,size*4.6)}
       }
       // Name the nearest stars first, then the ones that are brightest in our sky.

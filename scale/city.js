@@ -581,6 +581,29 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     if (ship > .01) for (const [a, b, hw, z0, top, ink] of SHIP.parts) things.push({ kind: 'solid', u: -hw, v: SHIP.v0 + a, bw: 2 * hw, bh: b - a, z0, top, inks: SHIP.inks(ink), shade: ship, name: 'Titanic' });
     const hullCover = (u, v) => ship * ease((v - SHIP.v0 + 4) / 8) *
       ease((SHIP.v1 + 4 - v) / 8) * ease((SHIP.B + 2 - Math.abs(u)) / 4);
+    // Distant cars are drawn over the buildings' WebGL picture, and the ground the camera sees
+    // ends at a set distance. So each car farther than the painter can sort fades out as the
+    // line from the eye to it passes into a building, and fades in towards the far edge of the
+    // ground instead of appearing there (Brandon: "the lights of the cars peeks through the
+    // buildings and their lights pop in out of nowhere").
+    const groundFar = Math.max(2.4 * W, 2000), sortedDepth = 3.6 * F / 5.5 * .6;
+    const clearView = (u, v) => {
+      const du = u - cu, dv = v - cv, dist = Math.hypot(du, dv);
+      let seen = 1 - ease((dist - .78 * groundFar) / (.2 * groundFar));
+      if (seen <= .002 || localBuildings < .002 || at(u, v, 1)[2] < sortedDepth) return seen;
+      const n = Math.min(48, Math.ceil(dist / 14));
+      for (let k = 1; k < n && seen > .002; k++) {
+        const t = k / n, pu = cu + du * t, pv = cv + dv * t, pz = cam[2] + (1 - cam[2]) * t;
+        if (pz > 420) continue;
+        const i = Math.floor(pu / AVENUE), j = Math.floor(pv / STREET), plan = blockAt(i, j);
+        if (!plan) continue;
+        for (const q of plan.plots) {
+          const into = Math.min(pu - q.u, q.u + q.bw - pu, pv - q.v, q.v + q.bh - pv);
+          if (into > 0) { seen *= 1 - localBuildings * ease(into / 2.5) * ease((q.top - pz) / 4); break; }
+        }
+      }
+      return seen;
+    };
     if (traffic > .006) {
       const named = new Set();
       streetVehicles(time, activity.vehicles, {umin,umax,vmin,vmax}, car => {
@@ -588,7 +611,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         if (v > PARK[1] && u > PARK[0] && u < PARK[2]) return;
         // Street blocks (fixed keys) bound the island lookup cache while actors move.
         if (!onIsland(Math.round(u/40)*40, Math.round(v/40)*40)) return;
-        car.opacity *= 1 - hullCover(u,v);
+        car.opacity *= (1 - hullCover(u,v)) * clearView(u, v);
         if (car.opacity < .002) return;
         const type = redVehicles.pick(car.model);
         const ink = CAR_INKS[Math.floor(car.paint * CAR_INKS.length)];

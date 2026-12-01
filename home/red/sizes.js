@@ -1704,29 +1704,42 @@ const redSizes = (() => {
     // radial dimension and a tap target. Smaller and passing spheres keep their depth.
     const shortSide = view.S * view.px, marks = models ? explorerMarks(models) : MARKS;
     const subject = referenceAt(view.S, models, shortSide);
+    // In the explorer the hypotheses are passed by, not flown into (Brandon, 2026-11-30: "its
+    // ok to pass by those ... we just dont want them to be center"): each lies off the line
+    // the camera follows, in a direction of its own that turns with the view, at a distance
+    // that grows with its size, so it drifts out of the frame as the zoom goes past it. The
+    // measured lengths stay centred on the quark.
+    const aside = m => {
+      if (!models || m.kind !== 't') return [cx, cy];
+      // Golden-angle directions keep neighbouring hypotheses on different sides; 1.3 radii
+      // keeps the line of sight (the frame's centre) just outside each one.
+      const a = Math.log10(m.size) * 2.39996, r = m.size * px;
+      return [cx + Math.cos(a) * r * 1.3, cy + Math.sin(a) * r * 1.3 * .8];
+    };
     for (const m of marks) {
-      const r = m.size * px;
-      const alpha = show * sphereAlpha(r/shortSide,shortSide);
+      const r = m.size * px, [mx, my] = aside(m);
+      const alpha = show * (models && m.kind === 't' ? sphereAlpha(r/shortSide*.62,shortSide) : sphereAlpha(r/shortSide,shortSide));
       if (alpha < .012) continue;
       const ink = m.kind === 'p' ? '#e9c79a' : m.kind === 't' ? '#9fc3ff' : m.kind === 'r' ? '#88a9b3' : '#c4fa79';
       const faint = m.kind === 't', ruler = m.kind === 'r';
-      const body = ctx.createRadialGradient(cx - r * .35, cy - r * .4, r * .05, cx, cy, r);
+      const body = ctx.createRadialGradient(mx - r * .35, my - r * .4, r * .05, mx, my, r);
       body.addColorStop(0, ink + (ruler ? '1a' : '28')); body.addColorStop(.82, ink + (ruler ? '09' : '11')); body.addColorStop(1, ink + (ruler ? '2a' : '40'));
-      ctx.globalAlpha = alpha; ctx.fillStyle = body; ctx.beginPath(); ctx.arc(cx, cy, r, 0, TAU); ctx.fill();
-      if (drawTheory && faint) drawTheory(ctx, view, time, visitorTurn, m, alpha);
+      ctx.globalAlpha = alpha; ctx.fillStyle = body; ctx.beginPath(); ctx.arc(mx, my, r, 0, TAU); ctx.fill();
+      if (drawTheory && faint) drawTheory(ctx, { ...view, cx: mx, cy: my }, time, visitorTurn, m, alpha);
       ctx.globalAlpha = alpha * (ruler ? .58 : .9); ctx.strokeStyle = ink; ctx.lineWidth = m.kind === 'p' ? 1.5 : faint ? 1.35 : 1; ctx.setLineDash(faint ? [6,4] : ruler ? [2,3] : []);
-      ctx.beginPath(); ctx.arc(cx, cy, r, 0, TAU); ctx.stroke();
+      ctx.beginPath(); ctx.arc(mx, my, r, 0, TAU); ctx.stroke();
       ctx.globalAlpha *= .58; ctx.setLineDash([2,5]); ctx.beginPath();
-      for (const [i,v] of sphereMeridian.entries()) { const q = turn(v); i ? ctx.lineTo(cx+q[0]*r,cy+q[1]*r) : ctx.moveTo(cx+q[0]*r,cy+q[1]*r); }
+      for (const [i,v] of sphereMeridian.entries()) { const q = turn(v); i ? ctx.lineTo(mx+q[0]*r,my+q[1]*r) : ctx.moveTo(mx+q[0]*r,my+q[1]*r); }
       ctx.stroke(); ctx.setLineDash([]);
     }
     if (subject) {
-      const m = subject, r = m.size*px, alpha = show*sphereAlpha(r/shortSide,shortSide);
-      const e = [cx + r * .7071, cy - r * .7071];
-      dims.push({ a:[cx,cy], b:e, A:[cx,cy], B:e, text:m.figure, alpha, radius:true });
+      const m = subject, r = m.size*px, [mx, my] = aside(m);
+      const alpha = show * (models && m.kind === 't' ? sphereAlpha(r/shortSide*.62,shortSide) : sphereAlpha(r/shortSide,shortSide));
+      const e = [mx + r * .7071, my - r * .7071];
+      dims.push({ a:[mx,my], b:e, A:[mx,my], B:e, text:m.figure, alpha, radius:true });
       const label = m.kind === 't' && m.size === SIZES.gut && models ? ['Grand unification · model scale'] : m.name;
-      names.push({ at:[cx-r*.7071,cy+r*.7071], lines:label, alpha, leader:true });
-      names.push({ at:[cx,cy], lines:label, alpha, hitRadius:r, pickOnly:true });
+      names.push({ at:[mx-r*.7071,my+r*.7071], lines:label, alpha, leader:true });
+      names.push({ at:[mx,my], lines:label, alpha, hitRadius:r, pickOnly:true });
     }
     // Inside the proton, on the way down to one of its quarks: say where the frame is.
     const inside = show * ease(Math.log(THINGS[index.proton].span / 2 / W) / Math.log(2)) * (1 - ease(Math.log(THINGS[index.quark].span * 12 / W) / Math.log(3)));

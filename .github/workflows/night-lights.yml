@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: pip install pillow numpy tifffile
+      - run: pip install pillow numpy tifffile imagecodecs
       - run: |
           base=https://assets.science.nasa.gov/content/dam/science/esd/eo/images/imagerecords/144000/144897
           curl -fsSL -o BlackMarble_2016_3km_gray.jpg $base/BlackMarble_2016_3km_gray.jpg

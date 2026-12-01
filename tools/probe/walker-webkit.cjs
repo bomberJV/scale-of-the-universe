@@ -13,7 +13,7 @@ async function run(tag, url) {
   await p.getByRole('button', { name: 'Man walking the puppy', exact: true }).first().evaluate(e => e.click()); await p.waitForTimeout(3000);
   const v0 = +(await p.locator('#scale').inputValue());
   fs.mkdirSync('shots', { recursive: true });
-  for (const d of [-5, -13, -17, -21]) {
+  for (const d of [-13, -17]) {
     await p.locator('#scale').evaluate((el, x) => { el.value = x; el.dispatchEvent(new Event('input', { bubbles: true })); }, v0 + d);
     await p.waitForTimeout(900);
     for (let k = 0; k < 20; k++) { await p.locator('#view').screenshot({ path: `shots/${tag}-d${-d}-${String(k).padStart(2, '0')}.png` }); await p.waitForTimeout(60); }

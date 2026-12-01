@@ -14,7 +14,7 @@ import { streetAim } from "./surface-camera.js";
 import { BOUNDARIES } from "./boundaries.js";
 import { BOROUGH_ROUTES, drawBoroughMap } from "./boroughs.js";
 import { PERCH, REFUGE, createPigeon, drawRefuge, drawPerch, drawPigeon } from "./pigeon.js";
-import { dogWalk, drawWalker, drawDog, handPoint } from "./dog-walker.js";
+import { dogWalk, drawWalker, drawDog, handPoint, handFrame } from "./dog-walker.js";
 import { MATERIALS, wallTones, solidTones, landmarkMaterial, profileFor, makeBlock, writeBuildings, drawCrown, parcelView, roofEquipment, orderStreetScene } from "./architecture.js";
 import * as facadeArt from "./facades.js";
 import { drawBuildingField } from "./building-field.js";
@@ -294,6 +294,8 @@ const solid = (ink, k = 1) => [0, 1, 2, 3, 4].map(i => mixInk(ink, i === 4 ? '#f
 const NO_INK = new Proxy({}, { get: (o, k) => k in o ? o[k] : k === 'createRadialGradient' || k === 'createLinearGradient' || k === 'createPattern' ? () => ({ addColorStop() {} }) : k === 'measureText' ? () => ({ width: 0 }) : () => {}, set: (o, k, v) => { o[k] = v; return true; } });
 // The middle of the back of the walker's hand, east, north and up: where the explorer goes in.
 export function handTarget(time) { const [u, v, z] = handPoint(dogWalk(time).walker), [e, n] = en(u, v); return [e, n, z]; }
+// The way the back of his hand faces, east, north and up.
+export function handFacing(time) { const { n } = handFrame(dogWalk(time).walker), [e, no] = en(n[0], n[1]); return [e, no, n[2]]; }
 
 /** The city, W metres across the frame at the point the camera looks at. centre: east, north
  * and, optionally, the height looked at. layer: 'pair' draws only the walker and his dog (sharp,

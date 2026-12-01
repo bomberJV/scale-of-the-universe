@@ -26,11 +26,16 @@ const lerp = (a, b, k) => a + (b - a) * k;
 const spow = (x, p) => Math.sign(x) * Math.abs(x) ** p;
 const hash = (a, b = 0) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
 const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
-// Piecewise-linear profile through [x, value] pairs.
+// A smooth profile through [x, value] pairs (Catmull-Rom between them, flat beyond the ends).
 const profile = pts => x => {
+  const n = pts.length;
   if (x <= pts[0][0]) return pts[0][1];
-  for (let i = 1; i < pts.length; i++) if (x <= pts[i][0]) { const [x0, a] = pts[i - 1], [x1, b] = pts[i]; return a + (b - a) * (x - x0) / (x1 - x0); }
-  return pts[pts.length - 1][1];
+  if (x >= pts[n - 1][0]) return pts[n - 1][1];
+  let i = 1; while (pts[i][0] < x) i++;
+  const [x1, y1] = pts[i - 1], [x2, y2] = pts[i], t = (x - x1) / (x2 - x1);
+  const m1 = i > 1 ? (y2 - pts[i - 2][1]) / (x2 - pts[i - 2][0]) * (x2 - x1) : y2 - y1, m2 = i < n - 1 ? (pts[i + 1][1] - y1) / (pts[i + 1][0] - x1) * (x2 - x1) : y2 - y1;
+  const t2 = t * t, t3 = t2 * t;
+  return (2 * t3 - 3 * t2 + 1) * y1 + (t3 - 2 * t2 + t) * m1 + (-2 * t3 + 3 * t2) * y2 + (t3 - t2) * m2;
 };
 
 // ── the arm that holds the lead ─────────────────────────────────────────────────────────────
@@ -490,6 +495,12 @@ function handTubes(poseName, mirror) {
   }
   return tubes.get(key);
 }
+// Skin is never one flat colour: a faint, blotchy variation toward red and toward yellow, a
+// centimetre or so across.
+const mottle = (c, p) => {
+  const a = Math.sin(p[0] * 310 + p[1] * 170) * Math.sin(p[1] * 260 - p[2] * 190 + 1.3), b = Math.sin(p[0] * 520 - p[2] * 330 + 2.1) * Math.sin(p[1] * 410 + p[0] * 140);
+  return [c[0] * (1 + .025 * a), c[1] * (1 - .02 * a + .015 * b), c[2] * (1 - .03 * a - .02 * b)];
+};
 // Light is shut out where a finger lies against its neighbour, the thumb or the palm: darken the
 // skin there (ambient occlusion), from how close each point is to the other fingers' surfaces.
 const occCache = new Map();
@@ -509,13 +520,13 @@ function occluders(poseName, mirror) {
 function dorsumMesh(mirror, k, poseName) {
   return cached('dorsum' + poseName + mirror + k, () => {
     const occ = occluders(poseName, mirror);
-    const fn = mirror < 0 ? (s, t) => { const p = dorsumFn(s, t); return [p[0], -p[1], p[2]]; } : dorsumFn, nS = cut(30, k, 6);
-    const dorsum = grid(fn, nS, cut(36, k, 10), true, (s, t, p) => {
+    const fn = mirror < 0 ? (s, t) => { const p = dorsumFn(s, t); return [p[0], -p[1], p[2]]; } : dorsumFn, nS = cut(40, k, 6);
+    const dorsum = grid(fn, nS, cut(54, k, 12), true, (s, t, p) => {
       const y = p[1] * mirror, knuckle = FINGERS.reduce((a, f) => Math.max(a, Math.exp(-(((p[0] - f.x) / .009) ** 2) - (((y - f.y) / .008) ** 2))), 0);
       const palm = clamp(-Math.sin(t * TAU) * 1.4);
       // The furrows between the knuckles.
       const valley = ease((p[0] + .02) / .016) * FINGERS.slice(1).reduce((a, f, i) => Math.max(a, Math.exp(-(((y - (f.y + FINGERS[i].y) / 2) / .0035) ** 2))), 0) * (1 - palm);
-      return mul(mul(mix3(mix3(SKIN, SKIN_PALM, palm), SKIN_RED, .5 * knuckle * (1 - palm)), occ(p, -1)), 1 - .22 * valley);
+      return mottle(mul(mul(mix3(mix3(SKIN, SKIN_PALM, palm), SKIN_RED, .5 * knuckle * (1 - palm)), occ(p, -1)), 1 - .22 * valley), p);
     }, { E: Array.from({ length: nS + 1 }, () => [1, 0, 0]), flip: mirror < 0 });
     // Where the skin's furrows are painted: the back of the hand, fading at its sides and toward the wrist.
     dorsum.texMask = new Float64Array(dorsum.nS * dorsum.nT).map((_, q) => { const i = Math.floor(q / dorsum.nT), j = q % dorsum.nT, x = dorsumX((i + .5) / dorsum.nS), up = Math.sin((j + .5) / dorsum.nT * TAU);
@@ -527,10 +538,10 @@ function dorsumMesh(mirror, k, poseName) {
 }
 function handParts(pt, fr, poseName, mirror) {
   const tb = handTubes(poseName, mirror), lvl = (c, L, n) => partLevel(pt, fr, c, L, n);
-  const dorsum = dorsumMesh(mirror, lvl([-.05, 0, .01], .15, 30), poseName);
-  const occ = occluders(poseName, mirror), fingers = tb.fingers.map((t, i) => { const k = lvl(t.at(.4).c, .1, 26); return { tb: t, m: cached(poseName + mirror + 'f' + i + k, () => tubeMesh(t, cut(26, k, 5), cut(18, k, 6), (s, tt, p) => mul(fingerInk(t)(s, tt), occ(p, i)))) }; });
+  const dorsum = dorsumMesh(mirror, lvl([-.05, 0, .01], .15, 40), poseName);
+  const occ = occluders(poseName, mirror), fingers = tb.fingers.map((t, i) => { const k = lvl(t.at(.4).c, .1, 26); return { tb: t, m: cached(poseName + mirror + 'f' + i + k, () => tubeMesh(t, cut(26, k, 5), cut(26, k, 8), (s, tt, p) => mottle(mul(fingerInk(t)(s, tt), occ(p, i)), p))) }; });
   const tk = lvl(tb.thumb.at(.5).c, .1, 24);
-  const thumb = { tb: tb.thumb, m: cached(poseName + mirror + 'thumb' + tk, () => tubeMesh(tb.thumb, cut(24, tk, 5), cut(20, tk, 6), (s, t, p) => mul(mix3(SKIN, SKIN_PALM, clamp(-Math.sin(t * TAU)) * .7), occ(p, 4)))) };
+  const thumb = { tb: tb.thumb, m: cached(poseName + mirror + 'thumb' + tk, () => tubeMesh(tb.thumb, cut(24, tk, 5), cut(28, tk, 8), (s, t, p) => mottle(mul(mix3(SKIN, SKIN_PALM, clamp(-Math.sin(t * TAU)) * .7), occ(p, 4)), p))) };
   const sk = lvl([-.2, 0, 0], .26, 10);
   const sleeve = cached('sleeve' + sk, () => tubeMesh(tb.sleeve, cut(10, sk, 3), cut(12, sk, 10), s => s > .88 ? rgb('#2f4a5e') : rgb('#4b657a')));
   return { dorsum, fingers, thumb, sleeve };
@@ -876,6 +887,9 @@ function dogParts(k) {
 function paintDog(pt, t) {
   const f = dogFrame(t), fr = pt.frame(f.origin, f.X, f.Y, f.Z), P = dogPose(t), c = pt.cam(fr, [0, 0, .2]), px = pt.px(c, .4);
   if (px < 1.5) return null;
+  // Nothing to cut when the whole puppy (within 35 cm of his middle) is behind the lens or off the frame.
+  { const r = .35, far = c[2] + r, kx = pt.cx / pt.F, ky = pt.cy / pt.F;
+    if (far <= pt.near || Math.abs(c[0]) > kx * far + r * 1.5 || Math.abs(c[1]) > ky * far + r * 1.5) return null; }
   if (px < 20) { // a few pixels: strokes in the coat's colours
     const S = p => pt.cam(fr, p), seg = (a, b, wd, ink) => { const A = S(a), B = S(b); if (A[2] <= pt.near || B[2] <= pt.near) return; const z = (A[2] + B[2]) / 2, pa = pt.scr(A), pb = pt.scr(B);
       for (const q of [pa, pb]) { pt.box[0] = Math.min(pt.box[0], q[0]); pt.box[1] = Math.min(pt.box[1], q[1]); pt.box[2] = Math.max(pt.box[2], q[0]); pt.box[3] = Math.max(pt.box[3], q[1]); }

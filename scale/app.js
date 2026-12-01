@@ -3,7 +3,7 @@
 // drawn by small.js), New York and the globe (earth.js), the homepage's
 // pull back from the Earth to the Milky Way (cosmicZoom), then the galaxies beyond (far.js).
 import { globe, below, tag } from "./earth.js";
-import { city as street, cityViews, handTarget, TARGET } from "./city.js";
+import { city as street, cityViews, handTarget, handFacing, TARGET } from "./city.js";
 import { cityActivity } from "./city-activity.js";
 import { prepareBoroughMap } from "./boroughs.js";
 import { chromosomeFigure } from "./chromosome-figure.js";
@@ -210,9 +210,12 @@ function draw() {
     // goes into his skin (the shared zoom takes over once the skin fills the frame).
     const onHand = below(W, .45, 5), hand = onHand > 0 ? handTarget(clock) : null;
     const aim = c => onHand > 0 ? [c[0] + (hand[0] - c[0]) * onHand, c[1] + (hand[1] - c[1]) * onHand, TARGET[2] + (hand[2] - TARGET[2]) * onHand] : c;
+    // Close in, the camera keeps to the back of his hand, within 55° of facing it squarely, so a
+    // view turned earlier never carries it through his hand to the target on the far side.
+    const streetV = W < 1.5 ? onBack(camera.streetView(W), W) : V;
     if (W >= streetFocus && W <= REGIONAL_WIDTH) {
       const weight = mapWeight(W), centre = aim(cityViews.midtown.centre.map((v, i) => v + (mapCentre[i] - v) * weight));
-      cityFound = street(ctx, w, h, W, clock, 1, W < 1.5 ? camera.streetView(W) : V, streetLens, barking(), false, centre);
+      cityFound = street(ctx, w, h, W, clock, 1, streetV, streetLens, barking(), false, centre);
       seenPuppy = cityFound.puppy; listenToStreet = cityFound.listen;
     }
     else if (W < streetFocus) {
@@ -221,7 +224,7 @@ function draw() {
         const soft = clamp(Math.log10(streetFocus / W) * 4.5, 0, 14), s = clamp(1 / (1 + soft / 4), .3, 1), ow = Math.max(1, Math.round(w * s)), oh = Math.max(1, Math.round(h * s));
         back ??= document.createElement("canvas"); if (back.width !== ow || back.height !== oh) { back.width = ow; back.height = oh; }
         const b = back.getContext("2d"); b.setTransform(s, 0, 0, s, 0, 0); b.globalAlpha = 1; b.fillStyle = "#0c1512"; b.fillRect(0, 0, w, h);
-        const background = street(b, w, h, W, clock, 1, camera.streetView(W), streetLens, barking(), soft > 2, aim(cityViews.midtown.centre), 'nopair');
+        const background = street(b, w, h, W, clock, 1, streetV, streetLens, barking(), soft > 2, aim(cityViews.midtown.centre), 'nopair');
         cityFound = soft <= 2 ? background : null;
         seenPuppy = cityFound && cityFound.puppy; listenToStreet = background.listen;
         ctx.save(); ctx.globalAlpha = keep; if (soft > .5) ctx.filter = `blur(${(soft * s).toFixed(1)}px)`; ctx.drawImage(back, 0, 0, w, h); ctx.restore();
@@ -229,9 +232,20 @@ function draw() {
         ctx.save(); ctx.globalAlpha = keep * clamp(soft / 14, 0, .45); ctx.fillStyle = "#0a120f"; ctx.fillRect(0, 0, w, h); ctx.restore();
       }
       // The walker and his dog stay sharp: the lens is focused on his hand.
+      // While they fade into the skin below, they are drawn whole on a layer of their own and the
+      // layer fades, so their hidden sides never show through.
       const sharp = 1 - below(W, .016, .026);
       if (sharp > .01) {
-        const pair = street(ctx, w, h, W, clock, sharp, camera.streetView(W), streetLens, barking(), true, aim(cityViews.midtown.centre), 'pair');
+        let layer = ctx;
+        if (sharp < .995) {
+          const dpr = canvas.width / w;
+          pairLayer ??= document.createElement("canvas");
+          if (pairLayer.width !== canvas.width || pairLayer.height !== canvas.height) { pairLayer.width = canvas.width; pairLayer.height = canvas.height; }
+          const own = pairLayer.getContext("2d");
+          if (own) { layer = own; layer.setTransform(1, 0, 0, 1, 0, 0); layer.clearRect(0, 0, pairLayer.width, pairLayer.height); layer.setTransform(dpr, 0, 0, dpr, 0, 0); }
+        }
+        const pair = street(layer, w, h, W, clock, layer === ctx ? sharp : 1, streetV, streetLens, barking(), true, aim(cityViews.midtown.centre), 'pair');
+        if (layer !== ctx) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = sharp; ctx.drawImage(pairLayer, 0, 0); ctx.restore(); }
         if (pair.objects?.length) { const base = cityFound; cityFound = { ...pair, pick: (x, y) => pair.pick(x, y) || (base && base.pick(x, y)) }; seenPuppy = pair.puppy || seenPuppy; }
       }
     }
@@ -265,9 +279,26 @@ function draw() {
   settling = redInk.settling() || redSizes.busy();
   drawWaves();
 }
+// A street view turned, as the frame narrows from 60 to 15 cm, until its line of sight is within
+// 55° of looking straight onto the back of the walker's hand. Rows: right, down, ahead, in
+// east, south and down.
+function onBack(view, W) {
+  const k = below(W, .15, .6);
+  if (k <= 0) return view;
+  const [e, n, up] = handFacing(clock), into = [-e, n, up];          // into the back of the hand, in east, south, down
+  const f = view[2], cos = clamp(f[0] * into[0] + f[1] * into[1] + f[2] * into[2], -1, 1), angle = Math.acos(cos), most = 55 * Math.PI / 180;
+  if (angle <= most) return view;
+  // Turn the line of sight toward the hand by the excess, on the great circle between them.
+  const turn = (angle - most) * k, side = into.map((x, i) => x - cos * f[i]), sl = Math.hypot(...side);
+  if (sl < 1e-9) return view;
+  const ahead = f.map((x, i) => x * Math.cos(turn) + side[i] / sl * Math.sin(turn));
+  let right = [-ahead[1], ahead[0], 0]; const rl = Math.hypot(...right) || 1; right = right.map(x => x / rl);
+  const down = [ahead[1] * right[2] - ahead[2] * right[1], ahead[2] * right[0] - ahead[0] * right[2], ahead[0] * right[1] - ahead[1] * right[0]];
+  return [right, down, ahead];
+}
 // The wavelengths that fit this frame, in their strip.
 function drawWaves() { wavesMove = waves(sctx, w, stripTall, 10 ** lw, reduced ? 0 : clock); }
-let vignette = null, back = null, cityFound = null, wavesMove = false, settling = false, stripTall = 0;
+let vignette = null, back = null, pairLayer = null, cityFound = null, wavesMove = false, settling = false, stripTall = 0;
 // A ruler in the corner: a round length and how long it is at this width.
 function rule(W) {
   const want = W * Math.min(.22, 150 / w), e = 10 ** Math.floor(Math.log10(want)), len = [5, 2, 1].map(m => m * e).find(m => m <= want * 1.0001), px = len / W * w, x = 16, y = h - 18;

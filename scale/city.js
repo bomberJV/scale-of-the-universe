@@ -14,7 +14,7 @@ import { streetAim } from "./surface-camera.js";
 import { BOUNDARIES } from "./boundaries.js";
 import { BOROUGH_ROUTES, drawBoroughMap } from "./boroughs.js";
 import { PERCH, REFUGE, createPigeon, drawRefuge, drawPerch, drawPigeon } from "./pigeon.js";
-import { dogWalk, drawWalker, drawVolume, handPoint } from "./dog-walker.js";
+import { dogWalk, drawWalker, drawDog, handPoint, handFrame } from "./dog-walker.js";
 import { MATERIALS, wallTones, solidTones, landmarkMaterial, profileFor, makeBlock, writeBuildings, drawCrown, parcelView, roofEquipment, orderStreetScene } from "./architecture.js";
 import * as facadeArt from "./facades.js";
 import { drawBuildingField } from "./building-field.js";
@@ -294,6 +294,8 @@ const solid = (ink, k = 1) => [0, 1, 2, 3, 4].map(i => mixInk(ink, i === 4 ? '#f
 const NO_INK = new Proxy({}, { get: (o, k) => k in o ? o[k] : k === 'createRadialGradient' || k === 'createLinearGradient' || k === 'createPattern' ? () => ({ addColorStop() {} }) : k === 'measureText' ? () => ({ width: 0 }) : () => {}, set: (o, k, v) => { o[k] = v; return true; } });
 // The middle of the back of the walker's hand, east, north and up: where the explorer goes in.
 export function handTarget(time) { const [u, v, z] = handPoint(dogWalk(time).walker), [e, n] = en(u, v); return [e, n, z]; }
+// The way the back of his hand faces, east, north and up.
+export function handFacing(time) { const { n } = handFrame(dogWalk(time).walker), [e, no] = en(n[0], n[1]); return [e, no, n[2]]; }
 
 /** The city, W metres across the frame at the point the camera looks at. centre: east, north
  * and, optionally, the height looked at. layer: 'pair' draws only the walker and his dog (sharp,
@@ -610,7 +612,8 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         if (visible > .001) things.push({kind:'person',id,u:pu,v:pv,coat,phase:hash(u,v)*TAU,walking,opacity:visible});
       }
       const pair = dogWalk(time);
-      if (near > .01 && layer !== 'nopair') {
+      // Their shadows lie on the pavement, so they stay with the street when the pair is drawn apart.
+      if (near > .01) {
         ctx.save(); ctx.globalAlpha = near * alpha; ctx.fillStyle = '#20272452';
         for (const [t, ru, rv] of [[pair.walker,.25,.21],[pair.dog,.29,.13]]) {
           const shadow = [];
@@ -705,7 +708,11 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       continue;
     }
     if (t.kind === 'pigeon') {
-      ctx.globalAlpha = alpha * near;
+      // A bird flying past within half a metre of the lens fades rather than filling the frame
+      // (and hiding the walker the camera is closing on).
+      const eye = at(t.u, t.v, t.z), passing = t.spread > .05 ? ease((eye[2] - .3) / .45) : 1;
+      if (passing < .01) continue;
+      ctx.globalAlpha = alpha * near * passing;
       const box = drawPigeon(ctx, t, at, scr, NEAR, F, w, h);
       if (box) {
         objects.push([...box, 'Rock pigeon']);
@@ -1102,60 +1109,24 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     objects.push([Math.min(foot[0], head[0]) - r, Math.min(foot[1], head[1]) - r, Math.max(foot[0], head[0]) + r, Math.max(foot[1], head[1]) + r, FURNITURE_NAMES[what]]);
   }
 
-  // A puppy about 30 cm tall at the shoulder, on a leash: drawn from points in the street, so he
-  // is the right size and in the right place however the camera leans.
+  // A beagle puppy 28 cm tall at the shoulder (dog-walker.js), drawn from points in the street,
+  // so he is the right size and in the right place however the camera leans. His lead is drawn
+  // with the walker's hand.
   function dog(t) {
-    const way = t.way, P = (du, dv, z) => at(t.u + way*du - t.side*dv, t.v + t.side*du + way*dv, t.z + z), feet = P(0, 0, 0);
-    if (feet[2] - .6 < NEAR) return;
-    const k = F / feet[2]; if (k * .65 < 1.3) return;
-    const S = scr, wagA = Math.sin(time * 10) * .095, step = Math.min(.067, t.speed * .35), trot = Math.cos(t.gait * 2) * step * .28;
-    const noseDrop = t.sniff * .085, chin = .37 + trot - noseDrop;
-    ctx.save(); ctx.globalAlpha = alpha * detail; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    // The leash, sagging from the person's hand to his collar.
-    const hand = S(at(...t.hand)), collar = S(P(.19, 0, chin - .064));
-    const sag = S(at((t.hand[0] + t.u + way * .19) / 2, (t.hand[1] + t.v + t.side * .19) / 2, t.z + .30));
-    ctx.strokeStyle = '#de6852'; ctx.lineWidth = Math.max(.6, .014 * k); ctx.beginPath(); ctx.moveTo(...hand); ctx.quadraticCurveTo(sag[0], sag[1], ...collar); ctx.stroke();
-    // Legs, trotting.
-    ctx.strokeStyle = '#f2ece0'; ctx.lineWidth = Math.max(1, .05 * k);
-    const paws = [];
-    for (const [du, dv, ph] of [[.14, -.06, 0], [.14, .06, Math.PI], [-.15, -.06, Math.PI], [-.15, .06, 0]]) {
-      const top = S(P(du, dv, .2)), foot = S(P(du + Math.sin(t.gait + ph) * step, dv, Math.max(0,Math.cos(t.gait + ph)) * step * .5));
-      paws.push(foot); ctx.beginPath(); ctx.moveTo(...top); ctx.lineTo(...foot); ctx.stroke();
-    }
-    // Tail, wagging side to side.
-    const tb = S(P(-.22, 0, .25)), tt = S(P(-.32, wagA, .39));
-    ctx.strokeStyle = '#1e1a17'; ctx.lineWidth = Math.max(1, .04 * k); ctx.beginPath(); ctx.moveTo(...tb); ctx.lineTo(...tt); ctx.stroke(); ctx.fillStyle = '#f2ece0'; ctx.beginPath(); ctx.arc(tt[0], tt[1], Math.max(.8, .025 * k), 0, TAU); ctx.fill();
-    // Body: a capsule from rump to chest.
-    const rump = S(P(-.145, 0, .213 + trot)), chest = S(P(.131, 0, .213 + trot));
-    drawVolume(ctx,rump,chest,.089*k,'#dea568','#bc8050','#895833');
-    // The beagle's black saddle along his back.
-    const s0 = S(P(-.137, 0, .248 + trot)), s1 = S(P(.067, 0, .255 + trot));
-    drawVolume(ctx,s0,s1,.057*k,'#4c4440','#2f2825','#242120');
-    drawVolume(ctx,S(P(.12, 0, .199 + trot)),S(P(.19, 0, chin - .075)),.056*k,'#fffae8','#e7dcc4','#a5917b');
-    // Collar, head, ear, snout, nose, eye.
-    const cheek = (cu - t.u) * -t.side + (cv - t.v) * way >= 0 ? .053 : -.053;
-    const head = S(P(.25, 0, chin)), snout = S(P(.36, 0, chin - .032)), ear = S(P(.218, cheek, chin)), eye = S(P(.287, cheek, chin + .019));
-    const dot = (p, r, ink) => { ctx.fillStyle = ink; ctx.beginPath(); ctx.arc(p[0], p[1], Math.max(.6, r * k), 0, TAU); ctx.fill(); };
-    ctx.strokeStyle = '#cf4639'; ctx.lineWidth = Math.max(.7, .03 * k); ctx.beginPath(); ctx.moveTo(...S(P(.185, 0, chin - .09))); ctx.lineTo(...S(P(.208, 0, chin - .012))); ctx.stroke();
-    const nose = S(P(.405, 0, chin - .032));
-    drawVolume(ctx,head,S(P(.28,0,chin+.01)),.079*k,'#e8b377','#c98a4a','#8b542e');
-    drawVolume(ctx,S(P(.305,0,chin-.026)),snout,.043*k,'#fff8ea','#eddfcd','#bdac97');
-    dot(nose, .019, '#2a1d17');
-    drawVolume(ctx,ear,S(P(.187,cheek*1.22,chin-.095)),.042*k,'#a26a39','#87532f','#684129');
-    dot(eye, .012, '#1d1410');
-    // Barking.
-    if (bark > .02 && k * .3 > 10 && !quiet) {
-      ctx.globalAlpha = alpha * detail * bark; ctx.font = `700 ${Math.round(Math.min(14, 6 + k * .02))}px ui-monospace, Consolas, monospace`; ctx.fillStyle = '#fbf6ea'; ctx.textAlign = 'center';
-      ctx.fillText('WOOF', snout[0] + way * .25 * k, snout[1] - .2 * k);
-    }
-    ctx.restore();
-    const parts = [tt, rump, head, nose, ...paws], xs = parts.map(p => p[0]), ys = parts.map(p => p[1]);
-    const pad = Math.max(1.5,.055 * k), x0 = Math.min(...xs) - pad, y0 = Math.min(...ys) - pad, x1 = Math.max(...xs) + pad, y1 = Math.max(...ys) + pad;
+    t.bark = bark; t.time = time;
+    const d = drawDog(ctx, t, at, NEAR, F, w, h, alpha * detail);
+    if (!d) return;
+    const x0 = Math.max(-w, d.box[0]), y0 = Math.max(-h, d.box[1]), x1 = Math.min(2 * w, d.box[2]), y1 = Math.min(2 * h, d.box[3]);
     if (x1 < 0 || y1 < 0 || x0 > w || y0 > h) return;
-    found.puppy = [(x0 + x1) / 2, (y0 + y1) / 2, Math.max(x1-x0,y1-y0) * .63];
-    objects.push([x0,y0,x1,y1,'Beagle puppy']);
-    if (!quiet && x1-x0 > 12) redInk.take(x0-2,y0-2,x1-x0+4,y1-y0+4);
-    label(P(.13, 0, .43), w < 520 ? 'Beagle puppy' : 'Beagle puppy · 28 cm at the shoulder', below(W, 8, 19) * detail, true);
+    // Barking.
+    if (bark > .02 && d.k * .3 > 10 && !quiet && d.nose) {
+      ctx.save(); ctx.globalAlpha = alpha * detail * bark; ctx.font = `700 ${Math.round(Math.min(14, 6 + d.k * .02))}px ui-monospace, Consolas, monospace`; ctx.fillStyle = '#fbf6ea'; ctx.textAlign = 'center';
+      ctx.fillText('WOOF', d.nose[0], d.nose[1] - .14 * d.k); ctx.restore();
+    }
+    found.puppy = [(x0 + x1) / 2, (y0 + y1) / 2, Math.max(x1 - x0, y1 - y0) * .63];
+    objects.push([x0, y0, x1, y1, 'Beagle puppy']);
+    if (!quiet && x1 - x0 > 12) redInk.take(x0 - 2, y0 - 2, x1 - x0 + 4, y1 - y0 + 4);
+    label(at(t.u + t.way * .13, t.v + t.side * .13, t.z + .43), w < 520 ? 'Beagle puppy' : 'Beagle puppy · 28 cm at the shoulder', below(W, 8, 19) * detail, true);
   }
 
   function person(t) {

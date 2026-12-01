@@ -17,9 +17,17 @@ const top = () => { try { return execSync('ps -axo rss=,args= | sort -rn | head 
   const page = await browser.newPage({ ...devices['iPhone 13'] });
   let crashed = false; const errors = [];
   page.on('crash', () => { crashed = true; console.log('PAGE CRASHED'); });
-  page.on('pageerror', e => errors.push(e.message.slice(0, 300)));
-  await page.goto(url + (url.includes('?') ? '&' : '?') + 'time=2026-12-01T09:20:00Z');
-  await page.waitForFunction(() => document.querySelector('#here')?.textContent === 'Times Square', null, { timeout: 90000 });
+  page.on('pageerror', e => { errors.push(e.message.slice(0, 300)); console.log('PAGEERROR', e.message.slice(0, 300), (e.stack || '').split('\n').slice(0, 4).join(' | ').slice(0, 400)); });
+  page.on('console', m => m.type() === 'error' && console.log('CONSOLE', m.text().slice(0, 300)));
+  const time = process.env.SCALE_TIME;
+  await page.goto(time ? url + (url.includes('?') ? '&' : '?') + 'time=' + time : url);
+  for (let i = 0; i < 12; i++) {
+    const here = await page.evaluate(() => document.querySelector('#here')?.textContent).catch(e => 'ERR ' + e.message);
+    console.log('waiting', i, JSON.stringify(here), 'rss', rss());
+    if (here === 'Times Square') break;
+    await page.waitForTimeout(5000);
+  }
+  await page.waitForFunction(() => document.querySelector('#here')?.textContent === 'Times Square', null, { timeout: 5000 });
   const slider = page.locator('#scale');
   const set = v => slider.evaluate((el, x) => { el.value = x; el.dispatchEvent(new Event('input', { bubbles: true })); }, v);
   const stop = async name => { await page.getByRole('button', { name, exact: true }).first().evaluate(e => e.click()); await page.waitForTimeout(3500); return +(await slider.inputValue()); };

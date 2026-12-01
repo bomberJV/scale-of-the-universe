@@ -1,5 +1,5 @@
 {
- "polylines": 294630,
+ "polylines": 294637,
  "skipped_features": 2649,
  "lon_lat_box": [
   -75.194206,
@@ -12,14 +12,10 @@
   "Brooklyn Battery Tunl",
   "Holland Tunl",
   "Hugh L Carey Tunl",
+  "I- 495",
+  "I- 78",
   "Lincoln Tunnel (Toll Rd)",
-  "Lincoln Tunnel Expy",
-  "Queens Midtown Tunl",
-  "Tunnel Entrance St",
-  "Tunnel Exit St",
-  "Tunnel Rd",
-  "Tunnel St",
-  "Tunnell Rd"
+  "Queens Midtown Tunl"
  ],
  "manhattan_primary_names": [
   "59th Street Brg",
@@ -34,10 +30,10 @@
   "Henry Hudson Pkwy",
   "I- 278",
   "I- 478",
-  "I- 495",
   "I- 78",
   "I- 95",
   "Joe Dimaggio Hwy",
+  "Lincoln Tunnel Expy",
   "Queensboro Brg",
   "Robert F Kennedy Brg",
   "S Street Viaduct",
@@ -50,8 +46,8 @@
   "US Rte 9"
  ],
  "per_class": {
-  "0:0.42": 265904,
-  "2:1.0": 892,
+  "0:0.42": 265914,
+  "2:1.0": 889,
   "1:0.72": 4221,
   "0:0.25": 132,
   "1:0.8": 12965,
@@ -62,18 +58,18 @@
    2048,
    2048
   ],
-  "lossy_bytes": 1312492,
-  "lossless_bytes": 1577288
+  "lossy_bytes": 1312402,
+  "lossless_bytes": 1576624
  },
- "mid_clipped_share": 0.020778417587280273,
+ "mid_clipped_share": 0.02076888084411621,
  "mid_p999": 1.9887255430221558,
  "ny-streets-64m": {
   "size": [
    2048,
    2048
   ],
-  "lossy_bytes": 1250302,
-  "lossless_bytes": 1532366
+  "lossy_bytes": 1250282,
+  "lossless_bytes": 1532456
  },
  "land_bytes": 14928,
  "boxes": {

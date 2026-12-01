@@ -57,6 +57,8 @@ const below = (W, a, b) => 1 - ease(Math.log(W / a) / Math.log(b / a));
 // Old or small phones (the same test as the walker's QUALITY, dog-walker.js) draw at one pixel per
 // point and never decode the 8192 map (128 MB while it decodes). Safari does not report memory, so
 // a touch screen that does not say it has 4 GB or more keeps to the 4096 map too.
+// Diagnostic switch: ?off=lights leaves the night lights out (to find a freeze on a phone).
+const OFF = typeof location !== 'undefined' ? new Set((new URLSearchParams(location.search).get('off') || '').split(',')) : new Set();
 const NAV = typeof navigator !== 'undefined' ? navigator : {};
 const LOW = (NAV.deviceMemory ?? 4) < 3 || (NAV.hardwareConcurrency ?? 4) < 4;
 const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
@@ -363,6 +365,7 @@ const tone = pixelsPerKm => {
  * P turns the Earth's axes (as sun.js's earthVector) into the frame's (right, down, away).
  */
 export function drawNightSide(ctx, w, h, x, y, r, P, alpha = 1) {
+  if (OFF.has('lights')) return;
   if (alpha < .01 || r < 3) return;
   const sun = sunDirection(now());
   const x0 = Math.max(0, Math.floor(x - r - 1)), y0 = Math.max(0, Math.floor(y - r - 1)), x1 = Math.min(w, Math.ceil(x + r + 1)), y1 = Math.min(h, Math.ceil(y + r + 1));
@@ -417,6 +420,7 @@ function looks(W, mpp) {
  * as city.js builds them. veil darkens the chart on the night side; lit scales the lights.
  */
 export function drawGroundLights(ctx, w, h, W, cam, veil, lit, towers = 0) {
+  if (OFF.has('lights')) return;
   if (veil < .005 && lit < .005) return;
   const sun = sunDirection(now()), pxPerKm = 1000 * w / W, t = tone(pxPerKm);
   // The sharper maps take over once their pixels are at least about one screen point.

@@ -260,7 +260,10 @@ function upload(gl,blocks) {
 
 // Each section holds four by four blocks. A section is uploaded once; chunks
 // at a shoreline have the same reserved footprints as their near counterparts.
+// Diagnostic switch: ?off=field leaves the WebGL distant blocks out (the painter draws them).
+const OFF = typeof location !== 'undefined' ? new Set((new URLSearchParams(location.search).get('off') || '').split(',')) : new Set();
 export function drawBuildingField(ctx,w,h,frame,regions,alpha) {
+  if(OFF.has('field'))return false;
   if(failed || !regions.length || alpha<.001)return false;
   try {
     state ??= make();

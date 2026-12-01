@@ -1,0 +1,50 @@
+{
+ "polylines": 245916,
+ "skipped_features": 2241,
+ "lon_lat_box": [
+  -74.887778,
+  -71.857317,
+  40.07913,
+  41.681934
+ ],
+ "per_class": {
+  "0:0.42": 223266,
+  "2:1.0": 863,
+  "1:0.72": 3572,
+  "0:0.25": 83,
+  "1:0.8": 11595,
+  "0:0.3": 6537
+ },
+ "ny-streets-16m": {
+  "size": [
+   2048,
+   2048
+  ],
+  "lossy_bytes": 1312794,
+  "lossless_bytes": 1576776
+ },
+ "mid_clipped_share": 0.019589900970458984,
+ "mid_p999": 1.9862744808197021,
+ "ny-streets-64m": {
+  "size": [
+   2048,
+   2048
+  ],
+  "lossy_bytes": 1134352,
+  "lossless_bytes": 1414346
+ },
+ "ny-land-500m": {
+  "size": [
+   1024,
+   1024
+  ],
+  "lossy_bytes": 16544,
+  "lossless_bytes": 8488
+ },
+ "boxes": {
+  "ny-streets-16m": 16384,
+  "ny-streets-64m": 65536,
+  "ny-land-500m": 262144,
+  "mid_gain": 2
+ }
+}

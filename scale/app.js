@@ -255,13 +255,14 @@ function draw() {
     if (g) {
     const v = g.createRadialGradient(w / 2, h / 2, Math.min(w, h) * .45, w / 2, h / 2, Math.hypot(w, h) * .62); v.addColorStop(0, "#00000000"); v.addColorStop(1, "#00000070");
     g.fillStyle = v; g.fillRect(0, 0, w, h);
-    const corner = g.createRadialGradient(0, 0, 0, 0, 0, 260); corner.addColorStop(0, "#00000080"); corner.addColorStop(1, "#00000000"); g.fillStyle = corner; g.fillRect(0, 0, 260, 200);
+    const corner = g.createRadialGradient(0, 0, 0, 0, 0, 260); corner.addColorStop(0, "#00000080"); corner.addColorStop(1, "#00000000"); g.fillStyle = corner; g.fillRect(0, 0, 260, 260);
     }
     vignette = { w, h, c: g ? c : null };
   }
   if (vignette.c) ctx.drawImage(vignette.c, 0, 0, w, h);
   rule(W);
-  settling = redInk.settling();
+  // Fading labels, and skin tiles still being painted, keep the frame drawing.
+  settling = redInk.settling() || redSizes.busy();
   drawWaves();
 }
 // The wavelengths that fit this frame, in their strip.

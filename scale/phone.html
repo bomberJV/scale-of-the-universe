@@ -7035,7 +7035,7 @@ function uploadPalette(gl, texture) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 25, paletteRows, 0, gl.RGBA, gl.UNSIGNED_BYTE, values);
 }
-let state, failed = /nogl/.test(location.search);
+let state, failed = false;
 function make() {
     const canvas = document.createElement('canvas');
     const gl = canvas.getContext('webgl', { alpha: true, antialias: true, depth: true, premultipliedAlpha: true,

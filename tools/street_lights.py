@@ -50,14 +50,14 @@ TUNNELS = [((-74.0216, 40.7637), (-73.9965, 40.7606)), ((-74.0371, 40.7272), (-7
            ((-73.9750, 40.7466), (-73.9520, 40.7428)), ((-74.0145, 40.7036), (-74.0000, 40.6800))]
 def in_tunnel(pts):
     """For each step between two points: True where both ends are within 400 m of a tunnel's line and
-    the step runs within 30 degrees of it (the riverside drives that cross a tunnel stay)."""
+    the step runs within 45 degrees of it (the riverside drives that cross a tunnel stay)."""
     e, n = metres(pts[:, 0], pts[:, 1]); p = np.stack([e, n], 1); out = np.zeros(len(p) - 1, bool)
     for a, b in TUNNELS:
         a, b = np.array(metres(*a)), np.array(metres(*b)); ab = b - a
         t = np.clip(((p - a) @ ab) / (ab @ ab), 0, 1)
         near = np.hypot(*(p - (a + t[:, None] * ab)).T) < 400
         d = np.diff(p, axis=0); c = np.abs(d @ ab) / (np.hypot(*d.T) * np.hypot(*ab) + 1e-9)
-        out |= near[:-1] & near[1:] & (c > math.cos(math.radians(30)))
+        out |= near[:-1] & near[1:] & (c > math.cos(math.radians(45)))
     return out
 
 

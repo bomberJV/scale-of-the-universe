@@ -1,4 +1,4 @@
-name: WebKit memory along the bee path
+name: WebKit frame times zooming out
 on:
   push:
     branches: [probe/bee-memory]
@@ -7,7 +7,7 @@ permissions:
 jobs:
   probe:
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -15,22 +15,23 @@ jobs:
         with: { node-version: 22 }
       - run: npm install --no-save --package-lock=false playwright@1.56.1
       - run: npx playwright install webkit
-      - name: Serve the two previews locally
+      - name: Serve previews
         run: |
-          git fetch -q origin preview/iphone-orbit-cad015a preview/iphone-orbit-c60f997 || true
-          git worktree add -q /tmp/new 4c7163c7e651c0fb60385785c35ad4b005ea6aaa
-          git worktree add -q /tmp/old c9fc164fa23f09be370c81774d88bdc447ba0afc
-          (cd /tmp/new && nohup python3 -m http.server 8001 >/tmp/new.log 2>&1 &)
-          (cd /tmp/old && nohup python3 -m http.server 8002 >/tmp/old.log 2>&1 &)
-          sleep 2; curl -s -o /dev/null -w "%{http_code} %{size_download}\n" http://127.0.0.1:8001/scale/phone.html
-      - name: New preview, 4:20 am New York
-        env: { SCALE_TIME: 2026-12-01T09:20:00Z, SCALE_TEST_URL: "http://127.0.0.1:8001/scale/phone.html" }
-        run: node tests/browser/memory-path.cjs --webkit
-      - name: New preview, noon
+          git worktree add -q /tmp/new 3176cbbe65554ae4956175457feec8e24bdec180
+          git worktree add -q /tmp/old 4c7163c7e651c0fb60385785c35ad4b005ea6aaa
+          git worktree add -q /tmp/older c9fc164fa23f09be370c81774d88bdc447ba0afc
+          (cd /tmp/new && nohup python3 -m http.server 8001 >/dev/null 2>&1 &)
+          (cd /tmp/old && nohup python3 -m http.server 8002 >/dev/null 2>&1 &)
+          (cd /tmp/older && nohup python3 -m http.server 8003 >/dev/null 2>&1 &)
+          sleep 2
+      - name: Latest preview, evening
+        env: { SCALE_TIME: 2026-12-01T23:00:00Z, SCALE_TEST_URL: "http://127.0.0.1:8001/scale/phone.html" }
+        run: node tests/browser/zoom-out-frames.cjs --webkit
+      - name: Night-lights preview, evening
         if: always()
-        env: { SCALE_TIME: 2026-12-01T17:00:00Z, SCALE_TEST_URL: "http://127.0.0.1:8001/scale/phone.html" }
-        run: node tests/browser/memory-path.cjs --webkit
+        env: { SCALE_TIME: 2026-12-01T23:00:00Z, SCALE_TEST_URL: "http://127.0.0.1:8002/scale/phone.html" }
+        run: node tests/browser/zoom-out-frames.cjs --webkit
       - name: Before lights
         if: always()
-        env: { SCALE_TEST_URL: "http://127.0.0.1:8002/scale/phone.html" }
-        run: node tests/browser/memory-path.cjs --webkit
+        env: { SCALE_TEST_URL: "http://127.0.0.1:8003/scale/phone.html" }
+        run: node tests/browser/zoom-out-frames.cjs --webkit

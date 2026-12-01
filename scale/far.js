@@ -177,7 +177,7 @@ const TONES = new Float32Array(2049);
 function dots(ctx, w, h, right, down, px, ox, oy, W, alpha) {
   const s = Math.min(1.65, ctx.getTransform().a || 1, Math.sqrt(1.4e6 / (w * h))), bw = Math.max(2, Math.round(w * s)), bh = Math.max(2, Math.round(h * s));
   pane ??= document.createElement('canvas');
-  // The dots' two colours, faint and crowded, as the page's theme turns them: the site's theme
+  // The dots' two colors, faint and crowded, as the page's theme turns them: the site's theme
   // changes every colour a canvas is given (in light mode the sky is pale and the galaxies dark),
   // but these pixels are written directly, so the colours are passed through a context first.
   const pen = pane.getContext('2d'), inked = c => { pen.fillStyle = c; const v = String(pen.fillStyle); return /^#[0-9a-f]{6}$/i.test(v) ? v : c; };

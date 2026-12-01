@@ -203,7 +203,7 @@ const redSizes = (() => {
     };
     // A radius: from the centre c out to the edge point e.
     B.radius = (c, e, text, f = focus) => { if (f > .02) { const p = pl.s(c), q = pl.s(e); dims.push({ a: p, b: q, A: p, B: q, text, alpha: alpha * f, radius: true, size: SIZE }); } };
-    B.name = (c, text, o = {}) => { const f = o.focus ?? focus; if (f > .02) names.push({ at: pl.s(c), lines: linesOf(text), alpha: alpha * f, leader: o.leader, size: o.size ?? SIZE, priority: o.priority, hitRadius: o.hitRadius, pickOnly: o.pickOnly, caption: o.caption ?? 1 }); };
+    B.name = (c, text, o = {}) => { const f = o.focus ?? focus; if (f > .02) names.push({ at: pl.s(c), lines: linesOf(text), alpha: alpha * f, leader: o.leader, size: o.size ?? SIZE, priority: o.priority, hitRadius: o.hitRadius, pickOnly: o.pickOnly, caption: o.caption ?? 1, body: o.body && pl.s(o.body) }); };
     return B;
   }
   // A shaded ellipse.
@@ -603,7 +603,11 @@ const redSizes = (() => {
     }
     const c = at(x0 + 40);
     H.dim(add(c, times(across, R)), add(c, times(across, -R)), [1, 0, 0], x0 + 40, '100 µm');
-    H.name(add(at(x0 + 300), times(across, R * 1.7)), 'Human hair · about 100 µm across', { leader: true });
+    // Named along it from the point nearest the frame's middle on the screen. The point nearest the
+    // frame's centre in depth is off the frame where the hair passes far behind (at the grain of sand).
+    const qa = B.pl.s(at(x0 - reach / 2)), qb = B.pl.s(at(x0 + reach / 2)), ux = qb[0] - qa[0], uy = qb[1] - qa[1];
+    const xn = x0 + reach * (clamp(((view.w / 2 - qa[0]) * ux + (view.h / 2 - qa[1]) * uy) / (ux * ux + uy * uy || 1)) - .5);
+    H.name(add(at(xn + 300), times(across, R * 1.7)), 'Human hair · about 100 µm across', { leader: true, body: at(xn + 300) });
   }
 
   // ── the air: a droplet from a cough, pollen and dust ─────────────────────────────────────
@@ -626,7 +630,9 @@ const redSizes = (() => {
     // by the Wentworth scale); a grain of table salt, a cube about 0.3 mm; a grain of silt, 30 µm
     // (silt is 4 to 62 µm); a mushroom spore about 10 µm; a mould spore about 3 µm. Wind carries
     // all of them but the poppy seed and the salt, which are here for their size. Each is named
-    // from when the frame is about its size until it is some twenty times that.
+    // from when the frame is about its size until it is some twenty times that. The grain of sand
+    // sits by the middle of the frame where the zoom stops for it (the stop has no build of its own),
+    // in front of the skin of the walker's hand where the explorer dives into it.
     const near = size => (1 - ease((-Math.log(S / size) - .4) / .4)) * (1 - ease((Math.log(S / size) - 2.9) / .6));
     const speck = (c, radii, ink, size, name, figure, o = {}) => {
       const a = between(S, size * 60, size * 30, size * .8, size * .5); if (a < .01) return;
@@ -639,14 +645,14 @@ const redSizes = (() => {
       else { G.e(d, radii, ink, { q: rotZ(o.turn || 0) }); if (o.lump) G.e(add(d, o.lump), times(radii, .62), tone(ink, -.06)); }
       const f = near(size);
       G.dim([d[0] - radii[0], d[1], d[2]], [d[0] + radii[0], d[1], d[2]], [0, -1, 0], -(d[1] - radii[1] * 1.5), figure, { size: size * 1.6, focus: f });
-      G.name([d[0] + radii[0] * .7, d[1] + radii[1] * 1.1, d[2]], name, { size: size * 1.6, focus: f, leader: true });
+      G.name([d[0] + radii[0] * .7, d[1] + radii[1] * 1.1, d[2]], name, { size: size * 1.6, focus: f, leader: true, body: d });
     };
     speck([2100, -1500, 300], [520, 400, 360], '#59616e', 1e-3, 'Poppy seed · about 1 mm', '1 mm', { turn: .4 });
-    speck([-1150, 1050, -200], [255, 205, 190], '#d8c49a', 5e-4, 'Grain of sand · about 0.5 mm', '0.5 mm', { turn: -.3, lump: [70, -40, 60] });
+    speck([-560, -1010, 150], [255, 205, 190], '#d8c49a', 5e-4, 'Grain of sand · about 0.5 mm', '0.5 mm', { turn: -.3, lump: [70, -40, 60] });
     speck([760, -900, 150], [150, 150, 150], '#eef1f4', 3e-4, 'Grain of table salt · a cube about 0.3 mm', '0.3 mm', { cube: true });
     speck([172, -124, 40], [15, 12, 11], '#b7a488', 3e-5, 'Grain of silt · about 30 µm', '30 µm', { turn: .5, lump: [4, 3, 3] });
     speck([-131, 96, 20], [5, 3.6, 3.6], '#8a6248', 1e-5, 'Mushroom spore · about 10 µm', '10 µm', { turn: .7 });
-    speck([101, 99, -10], [1.5, 1.5, 1.5], '#86a37e', 3e-6, 'Mould spore · about 3 µm', '3 µm');
+    speck([101, 99, -10], [1.5, 1.5, 1.5], '#86a37e', 3e-6, 'Mold spore · about 3 µm', '3 µm');
     // Ragweed pollen: a ball about 20 µm across, covered in short spines.
     const pollen = between(S, 3.5e-3, 1.2e-3, 2.5e-5, 1.2e-5);
     if (pollen > .01) for (const [i, [x, y, z, k]] of GRAINS.entries()) {
@@ -654,7 +660,7 @@ const redSizes = (() => {
       P.e(c, [r, r, r], '#d9c46a');
       const spines = ease((r * B.px - 2.5) / 6);
       if (spines > .01) for (const d of SPINES) P.k(add(c, times(d, r * .96)), r * .11, add(c, times(d, r * 1.24)), r * .02, '#efe0a0', { alpha: spines });
-      if (!i) { P.dim([x - r, y, z], [x + r, y, z], [0, -1, 0], -(y - r - 9), '20 µm', { size: 3.6e-5 }); P.name([x + r * .8, y + r * 1.3, z], 'Ragweed pollen · about 20 µm', { size: 3.6e-5, leader: true }); }
+      if (!i) { P.dim([x - r, y, z], [x + r, y, z], [0, -1, 0], -(y - r - 9), '20 µm', { size: 3.6e-5 }); P.name([x + r * .8, y + r * 1.3, z], 'Ragweed pollen · about 20 µm', { size: 3.6e-5, leader: true, body: c }); }
     }
     // The droplet: a ball of water from a cough, 140 µm across; inside it, a faint tint.
     const drop = view.explorer ? 0 : narrowing(S, 4e-3, 1.5e-3) * (1 - narrowing(S, 2.5e-6, 1.2e-6)); if (drop < .01) return;
@@ -674,7 +680,7 @@ const redSizes = (() => {
     }, DROP_R * 3);
     const f = focusOf(index.droplet, S);
     B.dim([-DROP_R, 0, 0], [DROP_R, 0, 0], [0, -1, 0], DROP_R + 22, '140 µm', { focus: f });
-    B.name([DROP_R * .55, DROP_R * 1.05, 0], 'Droplet from a cough · about 140 µm', { focus: f, leader: true });
+    B.name([DROP_R * .55, DROP_R * 1.05, 0], 'Droplet from a cough · about 140 µm', { focus: f, leader: true, body: [0, 0, 0] });
   }
 
   // ── a cheek cell ─────────────────────────────────────────────────────────────────────────
@@ -1765,13 +1771,13 @@ const redSizes = (() => {
     { key: 'pigeon', title: 'Rock pigeon', note: 'About 32 cm long, wings 60 cm across', span: 1.1, travel: 14, hold: 8, unit: 1, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: pigeon, aside: true, fly: FLY.pigeon },
     { key: 'sparrow', title: 'House sparrow', note: 'About 16 cm long', span: .5, travel: 12, hold: 8, unit: 1, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: sparrow, aside: true, fly: FLY.sparrow, streetOffset: [.12, -.035, .008] },
     { key: 'leaf', title: 'Oak leaf', note: 'About 12 cm long', span: .3, travel: 12, hold: 8, unit: 1, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: leaf, aside: true, fly: FLY.leaf, streetOffset: [.058, -.028, -.015] },
-    { key: 'bee', title: 'Honey bee', note: 'A worker, 12 to 15 millimetres', span: 3.4e-2, travel: 14, unit: 1e-3, c: [0, 0, 0], d: [.004, HAND.aim + .012, .04], rot: BEE_ROT, build: bee, aside: true, fly: FLY.bee },
+    { key: 'bee', title: 'Honey bee', note: 'A worker, 12 to 15 millimeters', span: 3.4e-2, travel: 14, unit: 1e-3, c: [0, 0, 0], d: [.004, HAND.aim + .012, .04], rot: BEE_ROT, build: bee, aside: true, fly: FLY.bee },
     // A stop with nothing of its own to build: the grain is drawn with the droplet's air.
-    { key: 'sand', title: 'Grain of sand', note: 'About half a millimetre', span: 3e-3, travel: 12, unit: 1e-6, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null, aside: true },
-    { key: 'hair', title: 'Human hair', note: 'About 100 micrometres across', span: 5e-4, travel: 14, unit: 1e-6, c: [0, 0, 0], d: [-2.6e-3, -1.8e-3, -5e-3], rot: HAIR_ROT, build: hair, aside: true },
+    { key: 'sand', title: 'Grain of sand', note: 'About half a millimeter', span: 3e-3, travel: 12, unit: 1e-6, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null, aside: true },
+    { key: 'hair', title: 'Human hair', note: 'About 100 micrometers across', span: 5e-4, travel: 14, unit: 1e-6, c: [0, 0, 0], d: [-2.6e-3, -1.8e-3, -5e-3], rot: HAIR_ROT, build: hair, aside: true },
     { key: 'droplet', title: 'Cough droplet', note: 'With ragweed pollen and dust beside it', span: 3.4e-4, travel: 10, unit: 1e-6, c: [0, 0, 0], d: [230e-6, 120e-6, 160e-6], rot: I3, build: air },
     { key: 'cell', title: 'Cheek cell', note: 'With the bacteria of a mouth', span: 9e-5, travel: 14, unit: 1e-6, c: [3, 0, 0], d: [-14e-6, 9e-6, 6e-6], rot: CELL_ROT, build: cell },
-    { key: 'nucleus', title: 'Cell nucleus', note: 'About 8.5 micrometres', span: 1.6e-5, travel: 14, unit: 1e-6, c: NUC.c, d: [0, 0, 0], rot: CELL_ROT, build: null },
+    { key: 'nucleus', title: 'Cell nucleus', note: 'About 8.5 micrometers', span: 1.6e-5, travel: 14, unit: 1e-6, c: NUC.c, d: [0, 0, 0], rot: CELL_ROT, build: null },
     { key: 'pore', title: 'Nuclear pore', note: 'Viruses waiting at the nucleus', span: 5e-7, travel: 18, unit: 1e-9, c: [0, 0, 0], d: apply(CELL_ROT, times(T_ENV, 1e-6)), rot: ENV_ROT, build: envelope },
     { key: 'nucleosome', title: 'Nucleosome', note: 'DNA wound round eight histones', span: 3.6e-8, travel: 14, unit: 1e-9, c: [0, COIL.R, 0], d: under(60e-9), rot: CHAIN_ROT, build: chromatin },
     { key: 'dna', title: 'DNA', note: 'The double helix, 2 nm wide', span: 9e-9, travel: 10, unit: 1e-9, c: [0, 0, 0], d: [0, 0, 0], rot: CHAIN_ROT, build: dnaMarks },
@@ -1784,13 +1790,13 @@ const redSizes = (() => {
     { key: 'empty', title: 'Empty space', note: 'Between its electrons and its nucleus', span: 1e-11, travel: 12, unit: 1e-12, c: [0, 0, 0], d: [0, 0, 0], rot: PAIR_ROT, build: null },
     { key: 'nucleus14', title: 'Nitrogen-14 nucleus', note: 'Seven protons, seven neutrons', span: 1.3e-14, travel: 12, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: nucleus },
     { key: 'proton', title: 'Proton', note: 'Two up quarks and a down', span: 3.2e-15, travel: 10, unit: 1e-15, c: [0, 0, 0], d: null, rot: I3, build: null },
-    { key: 'quark', title: 'Up quark', note: 'No size found: under 0.43 × 10⁻¹⁸ metres', span: 2.5e-18, travel: 12, hold: 16, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
-    { key: 'ligo', title: 'LIGO’s smallest change', note: 'About 10⁻¹⁹ metres', span: 4e-19, travel: 8, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
+    { key: 'quark', title: 'Up quark', note: 'No size found: under 0.43 × 10⁻¹⁸ meters', span: 2.5e-18, travel: 12, hold: 16, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
+    { key: 'ligo', title: 'LIGO’s smallest change', note: 'About 10⁻¹⁹ meters', span: 4e-19, travel: 8, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
     { key: 'collider', title: 'Collider energy scale', note: 'A reference length from the LHC’s 13.6 TeV collision energy', span: 6e-20, travel: 8, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
-    { key: 'neutrino', title: 'A neutrino’s target', note: 'About 5 × 10⁻²² metres', span: 1.9e-21, travel: 8, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
-    { key: 'cosmic', title: 'Most energetic particle', note: 'Reduced wavelength, about 6 × 10⁻²⁸ metres', span: 2.4e-27, travel: 12, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
+    { key: 'neutrino', title: 'A neutrino’s target', note: 'About 5 × 10⁻²² meters', span: 1.9e-21, travel: 8, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
+    { key: 'cosmic', title: 'Most energetic particle', note: 'Reduced wavelength, about 6 × 10⁻²⁸ meters', span: 2.4e-27, travel: 12, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
     { key: 'gut', title: 'Grand unification', note: 'Hypothesis · Do the three gauge interactions have a common strength at high energy?', span: 8e-32, travel: 10, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
-    { key: 'planck', title: 'Planck length', note: '1.6 × 10⁻³⁵ metres', span: 4.2e-35, travel: 16, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
+    { key: 'planck', title: 'Planck length', note: '1.6 × 10⁻³⁵ meters', span: 4.2e-35, travel: 16, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
     // In the air with no stop of their own.
     { key: 'acorn', span: .07, unit: 1e-3, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: acorn, aside: true, fly: FLY.acorn, stop: false },
     { key: 'dandelion', span: 3e-2, unit: 1e-3, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: dandelion, aside: true, fly: FLY.dandelion, stop: false },
@@ -3109,7 +3115,7 @@ const redSizes = (() => {
   }
 
   // ── a frame ──────────────────────────────────────────────────────────────────────────────
-  // W: the frame's width in metres. turn: the viewer's turn, 3×3 row-major. o.street draws the
+  // W: the frame's width in meters. turn: the viewer's turn, 3×3 row-major. o.street draws the
   // street's own things (the puppy and the grid on the sidewalk; red's homepage has no other
   // street up close). o.centre, o.only (keys drawn) and o.measured (keys measured, all drawn
   // ones when absent) are for the still.
@@ -3202,16 +3208,27 @@ const redSizes = (() => {
     for (const d of dims) d.alpha *= dimShows(d,w,h);
     for (const n of names) {
       const [x,y] = n.at, onScreen = x >= 0 && x <= w && y >= 0 && y <= h;
+      n.strength = n.alpha;                                         // the thing's own, before its name fades at the frame's edge
       n.bodyVisible = n.hitRadius && n.alpha>.12 && x+n.hitRadius>=0 && x-n.hitRadius<=w && y+n.hitRadius>=0 && y-n.hitRadius<=h;
       if (!(n.priority && onScreen)) n.alpha *= nameShows(n, w, h);
     }
     // Every named thing in the frame can be pressed, whether or not its name is among the few written.
+    // That goes by the thing, not by its name: a name fades as its point nears the frame's edge, where
+    // it has no room, but the thing is still there (the grain of sand's hair and poppy seed, at its
+    // edges). A thing without a hit radius of its own is in the frame while a point inside it lies
+    // within about a third of its size of its middle (`body`; else the point its name starts from).
+    // The press, and the dot of one whose name is not written, go on the part of it inside the frame.
     picks = [];
     for (const n of names) {
       const caption = n.caption ?? 1;
-      if (!o.only && (n.bodyVisible || n.alpha>.15) && redInk.opens(n.lines[0])) {
-        const r = n.hitRadius ? Math.max(12,n.hitRadius) : clamp((n.size || S*.15)*view.px*.5,16,64);
-        picks.push({x:n.at[0],y:n.at[1],r,text:n.lines[0],marker:n.pickOnly ? 0 : caption});
+      if (!o.only && redInk.opens(n.lines[0])) {
+        const at = n.body || n.at, reach = n.hitRadius || (n.size || S * .15) * view.px * (at[3] || 1) * .3;
+        const x = clamp(at[0], 12, w - 12), y = clamp(at[1], bounds[0] - 16, h - bounds[1] + 16), off = Math.hypot(x - at[0], y - at[1]) / reach;
+        if (n.bodyVisible || n.alpha > .15 || (!n.hitRadius && n.strength > .15 && off <= 1)) {
+          const r = n.hitRadius ? Math.max(12,n.hitRadius) : clamp((n.size || S*.15)*view.px*.5,16,64);
+          const marker = (n.pickOnly ? 0 : caption) * (n.hitRadius ? 1 : ease((n.strength - .15) / .3)) * (1 - ease((off - .6) / .4));
+          picks.push({ x, y, r, text: n.lines[0], marker, at, reach });
+        }
       }
       n.alpha *= caption;
     }
@@ -3223,7 +3240,14 @@ const redSizes = (() => {
     for (const n of captions) { sized(n); if (label(ctx, n, w, h)) written.add(n.lines[0]); }
     redInk.scale(1);
     // A named thing whose name is not written is marked with the dot a name's leader starts from: pressing it opens its note.
-    // (With a dark edge, so it shows on a thing of its own colour.)
+    // (With a dark edge, so it shows on a thing of its own colour.) Off the words written, toward the frame's middle,
+    // while that is still on the thing.
+    for (const p of picks) if (p.marker > .04 && !written.has(p.text)) for (let k = 0, fx = p.x, fy = p.y; k < 12 && !redInk.free(fx - 7, fy - 7, 14, 14); k++) {
+      const dx = w / 2 - fx, dy = h / 2 - fy, d = Math.hypot(dx, dy); if (d < 12) break;
+      fx += dx / d * 12; fy += dy / d * 12;
+      if (Math.hypot(fx - p.at[0], fy - p.at[1]) > p.reach) break;
+      if (redInk.free(fx - 7, fy - 7, 14, 14)) { p.x = fx; p.y = fy; }
+    }
     if (PRESS) { ctx.save(); for (const p of picks) if (p.marker>.04 && !written.has(p.text)) { ctx.globalAlpha = .75*p.marker; ctx.fillStyle = redInk.PLATE; ctx.beginPath(); ctx.arc(p.x, p.y, 4.5, 0, TAU); ctx.fill(); redInk.dot(ctx, p.x, p.y, .9*p.marker); } ctx.restore(); }
     // The grid's square, in the corner.
     if (grid && grid.show > .05 && !o.only) redInk.note(ctx, 'Grid ' + lengthName(grid.step), w - redInk.margin(w), redInk.room.top + 10, grid.show * .8, 'right', redInk.DIM);

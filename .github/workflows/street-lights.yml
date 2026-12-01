@@ -13,10 +13,10 @@ jobs:
       - run: pip install numpy opencv-python-headless pillow
       - run: |
           set -e
+          curl -fsSL "https://www.diag.uniroma1.it/~challenge9/download.shtml" | grep -o 'href="[^"]*NY[^"]*"' || true
+          get() { for base in "https://www.diag.uniroma1.it/~challenge9/data" "http://www.diag.uniroma1.it/~challenge9/data" "https://www.diag.uniroma1.it/challenge9/data" "http://users.diag.uniroma1.it/challenge9/data"; do curl -fsSL -o "$2" "$base/$1" && return 0; done; return 1; }
           for f in USA-road-d/USA-road-d.NY.co USA-road-d/USA-road-d.NY.gr USA-road-t/USA-road-t.NY.gr; do
-            n=$(basename $f)
-            curl -fsSL -o $n.gz "http://www.diag.uniroma1.it/challenge9/data/$f.gz" || curl -fsSL -o $n.gz "https://www.diag.uniroma1.it/challenge9/data/$f.gz" || curl -fsSL -o $n.gz "http://www.dis.uniroma1.it/challenge9/data/$f.gz"
-            gunzip -f $n.gz
+            n=$(basename $f); get $f.gz $n.gz; gunzip -f $n.gz
           done
           ls -la
           python tools/street_lights.py

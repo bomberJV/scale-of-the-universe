@@ -15,7 +15,8 @@
 #   ny-streets-16m.webp   2048 px, 16 m a pixel (32.8 km): each road's share of the pixel times its
 #                         class weight (drawn 16 m wide, arterials 24 m, expressways 32 m).
 #   ny-streets-64m.webp   2048 px, 64 m a pixel (131 km): the same, averaged, times MID_GAIN.
-#   ny-land-500m.webp     1024 px, 512 m a pixel (524 km): land (Census 2023 states, 1:500,000).
+#   ny-land-500m.webp     1024 px, 512 m a pixel (524 km), lossless: red is land (Census 2023 states,
+#                         1:500,000); green is where these roads are known (3 km inside their edge).
 #   street-lights.json    extents, counts.
 import json, math, sys
 from pathlib import Path
@@ -32,11 +33,12 @@ def metres(lon, lat):
     return (lon + 73.9855) * M_LON, (lat - 40.758) * 111200
 
 
-# New York: the five boroughs, Nassau, Westchester, Rockland, Suffolk, Putnam, Orange. New Jersey:
-# Bergen, Essex, Hudson, Middlesex, Monmouth, Morris, Passaic, Somerset, Union. Connecticut's
+# New York: the five boroughs, Nassau, Westchester, Rockland, Suffolk, Putnam, Orange, Dutchess.
+# New Jersey: Bergen, Essex, Hudson, Hunterdon, Mercer, Middlesex, Monmouth, Morris, Ocean, Passaic,
+# Somerset, Sussex, Union. Connecticut's
 # Western and Greater Bridgeport planning regions (the 2023 files' county equivalents).
-COUNTIES = ('36005 36047 36061 36081 36085 36059 36119 36087 36103 36079 36071 '
-            '34003 34013 34017 34023 34025 34027 34031 34035 34039 09190 09120').split()
+COUNTIES = ('36005 36047 36061 36081 36085 36059 36119 36087 36103 36079 36071 36027 '
+            '34003 34013 34017 34019 34021 34023 34025 34027 34029 34031 34035 34037 34039 09190 09120').split()
 CLASS = {'S1100': (2, 1.0), 'S1200': (1, .72), 'S1630': (1, .8), 'S1400': (0, .42), 'S1640': (0, .42),
          'S1740': (0, .3), 'S1780': (0, .3), 'S1730': (0, .25)}
 
@@ -96,7 +98,7 @@ def save(arr, name):
 
 def land():
     s = json.loads((ROOT / 'scale/boundaries.js').read_text(encoding='utf8').split('export const BOUNDARIES = ')[1].strip().rstrip(';'))
-    half, mpp, size = 262144, 512, 1024
+    half, mpp, size = 262144, 512, 1024  # 524 km
     sup = 4
     mask = np.zeros((size * sup, size * sup), np.uint8)
     for st in s['states']:
@@ -118,7 +120,16 @@ def main():
     out['mid_clipped_share'] = float((mid > 1).mean())
     out['mid_p999'] = float(np.percentile(mid, 99.9))
     save(mid, 'ny-streets-64m')
-    save(land(), 'ny-land-500m')
+    # Where the roads are known: any road within 5 km, closed over, then 3 km in from that edge.
+    full = down(mid, 8)                               # 512 m a pixel, the middle 256 of the land map's 1024
+    known = np.zeros((1024, 1024), np.uint8)
+    known[384:640, 384:640] = np.uint8(full > 0) * 255
+    known = cv2.dilate(known, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (21, 21)))
+    known = cv2.erode(known, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (33, 33)))
+    known = cv2.GaussianBlur(known.astype(np.float32) / 255, (0, 0), 3)
+    rgb = np.dstack([land(), known, np.zeros_like(known)])
+    Image.fromarray(np.uint8(np.clip(np.round(rgb * 255), 0, 255))).save('ny-land-500m.webp', lossless=True, quality=100, method=6)
+    out['land_bytes'] = Path('ny-land-500m.webp').stat().st_size
     out['boxes'] = {'ny-streets-16m': 16384, 'ny-streets-64m': 65536, 'ny-land-500m': 262144, 'mid_gain': MID_GAIN}
     json.dump(out, open('street-lights.json', 'w'), indent=1, default=str)
     print(json.dumps(out, indent=1, default=str))

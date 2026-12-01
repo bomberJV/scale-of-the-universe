@@ -13,7 +13,7 @@ jobs:
       - run: pip install numpy opencv-python-headless pillow pyshp
       - run: |
           set -e
-          for c in 36005 36047 36061 36081 36085 36059 36119 36087 36103 36079 36071 34003 34013 34017 34023 34025 34027 34031 34035 34039 09190 09120; do
+          for c in 36005 36047 36061 36081 36085 36059 36119 36087 36103 36079 36071 36027 34003 34013 34017 34019 34021 34023 34025 34027 34029 34031 34035 34037 34039 09190 09120; do
             curl -fsSL --retry 3 -o tl_2023_${c}_roads.zip https://www2.census.gov/geo/tiger/TIGER2023/ROADS/tl_2023_${c}_roads.zip || echo "no $c"
           done
           ls -la

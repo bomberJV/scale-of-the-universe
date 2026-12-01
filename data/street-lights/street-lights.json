@@ -1,5 +1,5 @@
 {
- "polylines": 294637,
+ "polylines": 294559,
  "skipped_features": 2649,
  "lon_lat_box": [
   -75.194206,
@@ -8,14 +8,34 @@
   42.080607
  ],
  "tunnels_left_out": [
+  "(unnamed)",
+  "12th Ave",
   "1st Avenue Tunl",
+  "Battery Park Viaduct",
   "Brooklyn Battery Tunl",
+  "Brooklyn Queens Expy",
+  "F D R Dr",
+  "Gowanus Expy",
   "Holland Tunl",
   "Hugh L Carey Tunl",
+  "I- 278",
+  "I- 478",
   "I- 495",
   "I- 78",
+  "Jackson Ave",
+  "Lincoln Hwy",
   "Lincoln Tunnel (Toll Rd)",
-  "Queens Midtown Tunl"
+  "Lincoln Tunnel Expy",
+  "Long Island Expy",
+  "Queens Midtown Expy",
+  "Queens Midtown Tunl",
+  "S Street Viaduct",
+  "State Hwy 25",
+  "State Hwy 25 Alt",
+  "State Hwy 25A",
+  "State Rte 495",
+  "State Rte 9a",
+  "West St"
  ],
  "manhattan_primary_names": [
   "59th Street Brg",
@@ -30,6 +50,7 @@
   "Henry Hudson Pkwy",
   "I- 278",
   "I- 478",
+  "I- 495",
   "I- 78",
   "I- 95",
   "Joe Dimaggio Hwy",
@@ -47,10 +68,10 @@
  ],
  "per_class": {
   "0:0.42": 265914,
-  "2:1.0": 889,
-  "1:0.72": 4221,
+  "2:1.0": 875,
+  "1:0.72": 4228,
   "0:0.25": 132,
-  "1:0.8": 12965,
+  "1:0.8": 12894,
   "0:0.3": 10516
  },
  "ny-streets-16m": {
@@ -58,18 +79,18 @@
    2048,
    2048
   ],
-  "lossy_bytes": 1312402,
-  "lossless_bytes": 1576624
+  "lossy_bytes": 1309858,
+  "lossless_bytes": 1573962
  },
- "mid_clipped_share": 0.02076888084411621,
- "mid_p999": 1.9887255430221558,
+ "mid_clipped_share": 0.020681142807006836,
+ "mid_p999": 1.9887254238128662,
  "ny-streets-64m": {
   "size": [
    2048,
    2048
   ],
-  "lossy_bytes": 1250282,
-  "lossless_bytes": 1532456
+  "lossy_bytes": 1249906,
+  "lossless_bytes": 1531980
  },
  "land_bytes": 14928,
  "boxes": {

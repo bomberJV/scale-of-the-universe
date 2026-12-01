@@ -1,4 +1,4 @@
-// Every name the zoom below 8 m writes, and every wave in the strip, must open a note when
+// Every name the zoom below 24 m writes, and every wave in the strip, must open a note when
 // pressed: a thing with a name and nothing behind it reads as broken (Brandon, 2026-11-25:
 // "things like the nuclear pore and the virus are unlabled and have no info").
 import { test } from 'node:test';
@@ -36,14 +36,19 @@ function names() {
   const seen = new Set(), ctx = any();
   sizes.layout({ chrome: 0, press: true });
   for (const [w, h] of [[920, 610], [350, 520]]) {
-    for (let l = Math.log10(8); l > -34.8; l -= .04) {
-      for (const time of [0, 3.7, 11.3]) { ink.begin(); sizes.zoom(ctx, w, h, 10 ** l, time, null); for (const n of sizes.named()) seen.add(n); }
+    for (let l = Math.log10(24); l > -34.8; l -= .04) {
+      for (const time of [0,3.7,11.3]) {
+        for (const poreFocus of l < -5 && l > -8 ? [0,1] : [0]) {
+          ink.begin(); sizes.zoom(ctx,w,h,10**l,time,null,{explorer:true,poreFocus});
+          for (const n of sizes.named()) seen.add(n);
+        }
+      }
     }
   }
   return [...seen];
 }
 
-test('every name in the zoom below 8 m opens a note', () => {
+test('every name in the zoom below 24 m opens a note', () => {
   const all = names();
   assert.ok(all.length > 60, `only ${all.length} names found`);
   for (const must of ['Nuclear pore', 'Adenovirus', 'Influenza virus', 'SARS-CoV-2', 'Rhinovirus', 'Ribosome']) assert.ok(all.some((n) => n.startsWith(must)), `${must} is never named`);
@@ -66,4 +71,149 @@ test('a named thing in the frame can be pressed, whether or not its name is writ
   assert.ok(found.size >= 4, `only ${[...found].join(', ')} can be pressed`);
   assert.ok(![...found].some((n) => !/[A-Za-z]{3}/.test(n)), 'a bare figure is offered to press');
   assert.equal(sizes.pick(-500, -500), null);
+});
+
+// Draw one subject at a time with the real projection and materials but no labels.
+function subject(key, width, turn = null) {
+  const data = { fill: 0, rim: 0 };
+  let aperture = false;
+  const ctx = new Proxy({ globalAlpha: 1 }, {
+    get: (obj, k) => {
+      if (k === 'beginPath') return () => { aperture = false; };
+      if (k === 'arc') return (x, y, r) => { aperture = x === 0 && y === 0 && r > .45 && r < 1; };
+      if (k === 'fill') return () => { data.fill = Math.max(data.fill, obj.globalAlpha); };
+      if (k === 'stroke') return () => { if (aperture) data.rim = Math.max(data.rim, obj.globalAlpha); };
+      return obj[k] ?? any();
+    }
+  });
+  sizes.layout({ chrome: 0 }); ink.begin();
+  data.bee = sizes.zoom(ctx, 920, 610, width, 0, turn, { explorer: true, only: [key], measured: [], poreFocus:key==='pore'?1:0 });
+  return data;
+}
+
+test('the explorer draws no sparrow and leaves the pigeon to the street camera', () => {
+  for (const width of [24, 20, 12, 4, 1.4, .6, .3]) {
+    assert.equal(subject('sparrow', width).fill, 0);
+    assert.equal(subject('pigeon', width).fill, 0);
+  }
+  assert.ok(!sizes.explorerStops.some(s => s.key === 'sparrow'), 'no sparrow stop in the explorer');
+});
+
+test('the projected pore rim persists as individual subunits resolve', () => {
+  let previous = null;
+  for (let pixels = 16; pixels <= 38; pixels += 2) {
+    const rim = subject('pore', 920 * 120e-9 / pixels).rim;
+    assert.ok(rim > .2, 'missing aperture at ' + pixels + ' px');
+    if (previous !== null) assert.ok(Math.abs(rim - previous) < .14, 'abrupt rim change at ' + pixels + ' px');
+    previous = rim;
+  }
+});
+
+test('the main path follows chromosome 2 and the pore is a separate view at the same width', () => {
+  const sequence = sizes.explorerStops.map(s => s.key);
+  assert.deepEqual(sequence.slice(sequence.indexOf('mitosis'), sequence.indexOf('dna') + 1),
+    ['mitosis','chromosome','chromatid','loop','pore','chromatin','nucleosome','dna']);
+  assert.ok(!sizes.STOPS.some(s => s.key === 'chromosome' || s.key === 'chromatin'));
+  const ctx = any();
+  sizes.layout({ chrome: 0, press: true });
+  for (const [w,h] of [[920,610],[350,520]]) {
+    const atStop = (key,poreFocus=0) => {
+      const {span} = sizes.explorerStops.find(s => s.key === key);
+      ink.begin(); sizes.zoom(ctx,w,h,span*w/sizes.short(w,h),0,null,{explorer:true,poreFocus});
+    };
+    atStop('chromosome');
+    assert.equal(noteFor(sizes.pick(w/2,h/2),[]).key,'chromosome');
+    assert.ok(sizes.named().includes('Chromosome 2 · metaphase'));
+    atStop('chromatid');
+    assert.equal(noteFor(sizes.pick(w/2,h/2),[]).key,'sister chromatid');
+    atStop('loop');
+    assert.equal(noteFor(sizes.pick(w/2,h/2),[]).key,'chromatin loop');
+    assert.ok(!sizes.named().some(n => n.startsWith('Nuclear pore')));
+    atStop('pore',1);
+    const picked = new Set();
+    for(let x=6;x<w;x+=6)for(let y=6;y<h;y+=6)picked.add(sizes.pick(x,y)?.split(' · ')[0]);
+    for (const name of ['Adenovirus','Influenza virus','SARS-CoV-2','Rhinovirus']) {
+      assert.ok(picked.has(name),name+' body cannot be pressed at '+w+' px');
+      assert.ok(opens(name));
+    }
+    atStop('chromatin');
+    assert.ok(sizes.named().some(n => n.startsWith('Chromatin')));
+    assert.equal(noteFor(sizes.pick(w/2,h/2),[]).key,'chromatin');
+    atStop('nucleosome');
+    assert.equal(noteFor(sizes.pick(w/2,h/2),[]).key,'nucleosome');
+  }
+});
+
+test('both ends of the selected chromosome loop meet its molecular chain through zoom and rotation', () => {
+  const distance = (a,b) => Math.hypot(a[0]-b[0],a[1]-b[1]);
+  for (const [w,h,turn] of [[920,610,null],[350,520,[0,0,1,0,1,0,-1,0,0]]]) {
+    const sample = span => {
+      let path = [];
+      const joins = [], chains = [];
+      const ctx = new Proxy({}, {get:(obj,k) => {
+        if(k==='beginPath') return () => {path=[];};
+        if(k==='moveTo' || k==='lineTo') return (x,y) => path.push([x,y]);
+        if(k==='stroke') return () => {
+          if(obj.strokeStyle==='#ffce82') joins.push(path);
+          if(obj.strokeStyle==='#ffdd97') chains.push(path);
+        };
+        return obj[k]??any();
+      }});
+      ink.begin(); sizes.zoom(ctx,w,h,span*w/sizes.short(w,h),0,turn,{explorer:true});
+      assert.equal(joins.length,2);
+      assert.equal(chains.length,1);
+      const chain=chains[0], ends=[joins[0][0],joins[0].at(-1),joins[1][0],joins[1].at(-1)];
+      for(const p of [chain[0],chain.at(-1)]) assert.ok(ends.some(e=>distance(p,e)<.0001),'a loop end moved away from its DNA');
+      return chain[0];
+    };
+    const widths=Array.from({length:22},(_,i)=>1.7e-6*.93**i);
+    const out=widths.map(sample), back=widths.toReversed().map(sample);
+    for(let i=0;i<out.length;i++) {
+      assert.ok(distance(out[i],back[out.length-i-1])<.0001);
+      if(i) assert.ok(distance(out[i],out[i-1])<Math.min(w,h)*.065,'the tracked loop jumped while zooming');
+    }
+  }
+});
+
+test('chromosome 2 and the spindle stay inside the dividing cell through zoom and rotation', () => {
+  sizes.layout({chrome:0});
+  for (const [w,h] of [[920,610],[350,520]]) {
+    for (const turn of [null,[0,0,1,0,1,0,-1,0,0],[1,0,0,0,0,-1,0,1,0]]) {
+      function sample(span) {
+        let cell = null, caps = [];
+        const outline = [];
+        // The cell's outline (a circle stroked in the membrane's colour), the discs of every
+        // chromatid's outline (filled in the chromatids' rim tones: chromosome 2's sisters and
+        // the others) and the two round ends of every rod drawn (the centrioles).
+        const RIMS = ['#141b4a','#4a2f1f','#5b3313'];
+        const ctx = new Proxy({}, {
+          get:(obj,k)=>{
+            if (k==='beginPath') return ()=>{caps=[];};
+            if (k==='arc') return (x,y,r)=>{ caps.push([x,y,r]); };
+            if (k==='stroke') return ()=>{ if (obj.strokeStyle==='#f0c8d6' && caps.length===1) cell=caps[0]; };
+            if (k==='fill') return ()=>{ if (RIMS.includes(obj.fillStyle)) outline.push(...caps); };
+            if (k==='createLinearGradient') return ()=>({addColorStop:at=>{ if (at===.42 && caps.length===2) outline.push(...caps); }});
+            return obj[k]??any();
+          }});
+        const width=span*w/sizes.short(w,h);
+        ink.begin(); sizes.zoom(ctx,w,h,width,0,turn,{explorer:true,only:['mitosis','nucleosome'],measured:[]});
+        assert.ok(cell,'missing dividing cell at '+span);
+        assert.ok(outline.length>=40,'missing chromosomes at '+span);
+        for (const [x,y,r] of outline) assert.ok(Math.hypot(x-cell[0],y-cell[1])+r<cell[2]*1.02,'a chromosome left the cell at '+span);
+        return [(outline[0][0]-cell[0])/cell[2],(outline[0][1]-cell[1])/cell[2]];
+      }
+      const spans=[24e-6,16e-6,11e-6,8.2e-6,6.4e-6];
+      const inward=spans.map(s=>sample(s)), outward=spans.toReversed().map(s=>sample(s)).reverse();
+      assert.deepEqual(inward,outward);
+    }
+  }
+});
+
+test('the bee sound source follows the visible model through zoom and rotation', () => {
+  const bee = subject('bee', .06).bee, far = subject('bee', .3).bee;
+  const reversed = subject('bee', .06, [-1, 0, 0, 0, 1, 0, 0, 0, -1]).bee;
+  assert.ok(bee.level > .8 && bee.pan > .1);
+  assert.ok(far.depth > bee.depth && Math.abs(far.pan) < Math.abs(bee.pan));
+  assert.ok(reversed.pan < -.1);
+  assert.equal(subject('bee', 2).bee, null);
 });

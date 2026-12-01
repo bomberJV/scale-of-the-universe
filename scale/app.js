@@ -2,11 +2,17 @@
 // width picks the scene: the small things (the zoom shared with red's homepage, /home/red/sizes.js,
 // drawn by small.js), New York and the globe (earth.js), the homepage's
 // pull back from the Earth to the Milky Way (cosmicZoom), then the galaxies beyond (far.js).
-import { globe, below } from "./earth.js";
-import { city as street } from "./city.js";
+import { globe, below, tag } from "./earth.js";
+import { city as street, cityViews, handTarget, handFacing, TARGET } from "./city.js";
+import { cityActivity } from "./city-activity.js";
+import { prepareBoroughMap } from "./boroughs.js";
+import { chromosomeFigure } from "./chromosome-figure.js";
+import { WheelZoom, wheelTravel } from "./wheel-zoom.js";
+import { SurfaceCamera, globeFrame, REGIONAL_WIDTH } from "./surface-camera.js";
 import { sound } from "./sound.js";
 import { NOTES, STOP_NOTES, noteFor } from "./notes.js";
 import { air } from "./small.js";
+import { THEORY_STOPS, theoryCompanion, theoryFigure } from "./theory.js";
 import { waves, waveNote, waveRoom, waveAt } from "./waves.js";
 import { giants } from "./giants.js";
 // The shared zoom's words keep clear of this frame's edges; it has no header or rail over it.
@@ -14,7 +20,7 @@ redInk.links(t => { const n = waveNote(t) || noteFor(t, cosmicZoom.galaxies || [
 redSizes.layout({ chrome: 0, press: true }); redInk.fit(40, 40);                 // names keep off the frame's top line and the ruler at its foot (the readout is taken in draw)
 import * as far from "./far.js";
 
-const Z = cosmicZoom, AU = 1.495978707e11, LY = far.LY, EARTH = 6.378137e6, PLANCK = 1.616255e-35;
+const Z = cosmicZoom, AU = far.AU, LY = far.LY, EARTH = 6.378137e6, PLANCK = 1.616255e-35;
 // The pull back draws the Earth through this; here the Earth is always this page's globe.
 globalThis.worldAtlas = { fold(ctx, w, h, { x, y, r }) { globe(ctx, w, h, x, y, r, 1, V); } };
 
@@ -24,76 +30,56 @@ const canvas = $("#view"), ctx = canvas.getContext("2d"), slider = $("#scale"), 
 const strip = $("#waves") || canvas.insertAdjacentElement("afterend", Object.assign(document.createElement("canvas"), { id: "waves" })), sctx = strip.getContext("2d");
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
-// The visitor's turn of the scene: a rotation in the frame's own axes (x right, y down, z away),
-// applied about the middle of the frame (about the Milky Way, past it).
-let R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], V = R, turnedView = false;
-const times = (A, B) => A.map(row => [0, 1, 2].map(j => row[0] * B[0][j] + row[1] * B[1][j] + row[2] * B[2][j]));
+const mapPicker = $("#city-location"), cityTools = $("#city-tools"), cityTime = $("#city-time");
+const localTime = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+function updateCityTime() {
+  const date = new Date(), activity = cityActivity(date);
+  const level = activity.boroughs[mapView.name || "Manhattan"];
+  const traffic = level < .43 ? "light traffic" : level < .76 ? "moderate traffic" : "heavy traffic";
+  cityTime.textContent = localTime.format(date);
+  $("#city-pattern").textContent = "Typically " + traffic;
+  dirty = true;
+}
+let mapView = cityViews.midtown, mapCentre = [...mapView.centre];
+// The regional map and the close street view share a continuous camera move into the crossing.
+const mapWeight = W => (1 - below(W, 1300, 14000)) * below(W, 1.2e5, 4e5);
+function chooseMap(view) {
+  mapView = view;
+  updateCityTime();
+  if (reduced) mapCentre = [...view.centre];
+  lastWidth = null; dirty = true;
+}
+const camera = new SurfaceCamera();
+let V = camera.orbit, turnedView = false;
 function turnBy(dx, dy) {
-  if (city(10 ** lw) > .5) { lean = clamp(leanAt(10 ** lw) + dy * .005, .15, 1.42); setTurned(true); return; }
-  const a = dx * .008, b = dy * .008, ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b);
-  // Near things follow the pointer: about the frame's vertical axis, then its horizontal one.
-  R = times([[1, 0, 0], [0, cb, -sb], [0, sb, cb]], times([[ca, 0, -sa], [0, 1, 0], [sa, 0, ca]], R));
-  // Keep it a rotation: rebuild the axes at right angles.
-  const n = v => { const l = Math.hypot(...v); return v.map(c => c / l); }, x = n(R[0]), d = x[0] * R[1][0] + x[1] * R[1][1] + x[2] * R[1][2], y = n(R[1].map((c, i) => c - d * x[i]));
-  R = [x, y, [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]]];
-  limit(10 ** lw); setTurned(true); dirty = true;
+  camera.turn(dx, dy, 10 ** lw);
+  setTurned(true);
 }
-function setTurned(on) { turnedView = on; $("#level").hidden = !on; if (!on) { R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]; lean = LEAN; } dirty = true; }
-// Over the city the camera is locked: it looks up the avenue, so every building's height runs
-// straight up the frame beside the street and none can come between the camera and the crossing.
-// A drag there only leans it back or forward. Above the city and among the atoms it turns freely.
-const GRID = 29 * Math.PI / 180, LEAN = 58 * Math.PI / 180;
-let lean = LEAN;
-const city = W => below(W, 3e3, 3e4) * (1 - below(W, .2, 1.5));
-// Close in, the camera is lower than Midtown's roofs, so it may not look too steeply down: it
-// would sit among the towers. Above about 900 m it is over every roof and can look straight down.
-const leanAt = W => Math.max(lean, .15 + .67 * below(W, 350, 900));
-function cityPose(W = 10 ** lw) {
-  // Below a few metres the camera comes down to eye level and looks up the avenue, so the towers
-  // stay in view, out of focus, behind the small things.
-  const eye = below(W, 1.2, 9), l = leanAt(W) * (1 - eye) + 1.36 * eye, c = Math.cos(l), s = Math.sin(l), g = -GRID;
-  return times([[1, 0, 0], [0, c, s], [0, -s, c]], [[Math.cos(g), -Math.sin(g), 0], [Math.sin(g), Math.cos(g), 0], [0, 0, 1]]);
+function setTurned(on) {
+  if (!on) camera.reset();
+  turnedView = on;
+  $("#level").hidden = !on;
+  dirty = true;
 }
-// Rotations as quaternions, to blend the visitor's turn into the locked view.
-function quat(m) {
-  const t = m[0][0] + m[1][1] + m[2][2];
-  let q;
-  if (t > 0) { const s = Math.sqrt(t + 1) * 2; q = [.25 * s, (m[2][1] - m[1][2]) / s, (m[0][2] - m[2][0]) / s, (m[1][0] - m[0][1]) / s]; }
-  else if (m[0][0] > m[1][1] && m[0][0] > m[2][2]) { const s = Math.sqrt(1 + m[0][0] - m[1][1] - m[2][2]) * 2; q = [(m[2][1] - m[1][2]) / s, .25 * s, (m[0][1] + m[1][0]) / s, (m[0][2] + m[2][0]) / s]; }
-  else if (m[1][1] > m[2][2]) { const s = Math.sqrt(1 + m[1][1] - m[0][0] - m[2][2]) * 2; q = [(m[0][2] - m[2][0]) / s, (m[0][1] + m[1][0]) / s, .25 * s, (m[1][2] + m[2][1]) / s]; }
-  else { const s = Math.sqrt(1 + m[2][2] - m[0][0] - m[1][1]) * 2; q = [(m[1][0] - m[0][1]) / s, (m[0][2] + m[2][0]) / s, (m[1][2] + m[2][1]) / s, .25 * s]; }
-  return q;
+let w = 0, h = 0, range = null, lw = Math.log10(90), playing = false, dirty = true, last = 0, clock = 0, seenPuppy = null;
+let flight = null, gestureTarget = null, gestureRate = 18;
+const wheelZoom = new WheelZoom();
+let listenToStreet = null;
+const field = { view: V, bee: null, stars: [], particles: [] };
+function hearSource(id, x, y, depth, level) {
+  if (x < 0 || x > w || y < 0 || y > h || level < .025) return;
+  field.stars.push({ id, pan: 2 * x / w - 1, depth: clamp(depth, 0, 1), level: clamp(level, 0, 1) });
 }
-function matrix([w, x, y, z]) {
-  return [[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)], [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)], [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]];
-}
-function blend(A, B, k) {
-  if (k <= 0) return A; if (k >= 1) return B;
-  const a = quat(A), b = quat(B); let d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
-  if (d < 0) { b.forEach((v, i) => b[i] = -v); d = -d; }
-  const t = Math.acos(Math.min(1, d)), s = Math.sin(t), wa = s < 1e-5 ? 1 - k : Math.sin((1 - k) * t) / s, wb = s < 1e-5 ? k : Math.sin(k * t) / s;
-  const q = a.map((v, i) => v * wa + b[i] * wb), n = Math.hypot(...q);
-  return matrix(q.map(v => v / n));
-}
-// Nobody goes through the Earth. From space and among the atoms the view turns any way round; while
-// there is ground in the frame, the ground at Times Square never leans more than 74 degrees from
-// the viewer. Zooming in on the far side of the globe turns New York to the front on the way down.
-function limit(W) {
-  const most = (Math.PI - (Math.PI - 1.29) * below(W, 1.2e6, 1.4e7) - (1.29 - .55) * below(W, 1e5, 6e5)) * (1 - below(W, .04, .6)) + Math.PI * below(W, .04, .6), tilt = Math.acos(clamp(R[2][2], -1, 1));
-  if (tilt <= most) return;
-  let ax = R[1][2], ay = -R[0][2]; const l = Math.hypot(ax, ay);
-  if (l < 1e-6) { ax = 1; ay = 0; } else { ax /= l; ay /= l; }
-  const d = tilt - most, c = Math.cos(d), n = Math.sin(d), t = 1 - c;
-  R = times([[c + t * ax * ax, t * ax * ay, n * ay], [t * ax * ay, c + t * ay * ay, -n * ax], [-n * ay, n * ax, c]], R);
-}
-let w = 0, h = 0, range = null, lw = Math.log10(90), target = null, pace = 2, playing = false, dirty = true, last = 0, clock = 0, speed = 0, seenPuppy = null, honkIn = 6;
 
 // Where the frame stops on the way: a name, the frame's width in metres, and what is in it.
 // The small ones are the shared zoom's own stops (smallest first); their widths are set for the
 // frame's shape in measure().
-const SMALL = redSizes.STOPS.filter(s => s.title).reverse();
+const SMALL = [...redSizes.explorerStops, ...THEORY_STOPS].filter(s => s.title).sort((a, b) => a.span - b.span);
 const STOPS = [
-  ...SMALL.map(s => [s.title, null, s.note]), ["Cars", 22, "A yellow cab, a sedan, an SUV and a pickup, 4.6 to 5.9 m"],
+  ...SMALL.map(s => [s.title, null, s.note]),
+  ["Beagle puppy", 3.6, "A beagle on a lead at the Times Square crossing"],
+  ["Man walking the puppy", 7, "The dog and his walker on the pedestrian refuge"],
+  ["Cars", 22, "A yellow cab, a sedan, an SUV and a pickup, 4.6 to 5.9 m"],
   ["Trucks and buses", 55, "A van, box, garbage and tractor-trailer trucks, and buses, 6 to 18.5 m"], ["Times Square", 90, "Broadway at Seventh Avenue"], ["Titanic", 520, "269 m long, set down on Seventh Avenue for scale"], ["Midtown’s towers", 3200, "The Empire State Building, 443 m, and its tall neighbours"],
   ["Manhattan", 2.6e4, "The grid and Central Park"], ["New York", 7e4, "The five boroughs"], ["Earth", 3.2e7, "12,742 km across"],
   ["Moon", 1.3e9, "384,400 km away"], ["Giant stars", 3.2e12, "Betelgeuse and the largest star known, set where the Sun is"], ["Planets", 1.1e13, "Out to Neptune and Pluto"], ["Nearest stars", 3e17, "Within about 15 light-years"],
@@ -103,10 +89,18 @@ const STOPS = [
 ].map(([name, width, note]) => ({ name, width, note }));
 
 const list = $("#stops");
-STOPS.forEach((s, i) => {
+let poreSelected = false, poreFocus = 0;
+STOPS.forEach(s => {
   const li = document.createElement("li"), b = document.createElement("button");
   b.type = "button"; b.dataset.stop = s.name.toLowerCase().replace(/[^a-z]+/g, "-"); b.textContent = s.name;
-  b.addEventListener("click", () => travel(Math.log10(STOPS[i].width)));
+  s.button = b;
+  b.addEventListener("click", () => {
+    poreSelected = s.name === "Nuclear pore";
+    if (reduced) poreFocus = Number(poreSelected);
+    lastWidth = null;
+    if (mapView !== cityViews.midtown) { mapPicker.value = "midtown"; chooseMap(cityViews.midtown); }
+    travel(s.logWidth);
+  });
   li.append(b); list.prepend(li);
 });
 
@@ -140,6 +134,7 @@ function measure() {
   // The shared zoom stops when the frame's shorter side is a stop's span.
   SMALL.forEach((s, i) => { STOPS[i].width = s.span * w / redSizes.short(w, h); });
   STOPS[0].width = Math.max(STOPS[0].width, 10 ** range.min);
+  for (const stop of STOPS) stop.logWidth = Math.log10(stop.width);
   slider.min = 0; slider.max = 1000;
 }
 function qFor(l) {
@@ -165,7 +160,12 @@ let texts = [];
 }
 // What is at a point of the frame: a name or description written there, a thing in the street,
 // or, in the zoom below 8 m, a named thing itself.
-const thingAt = (x, y) => textAt(x, y) || (cityFound && cityFound.pick ? cityFound.pick(x, y) : null) || (lw < Math.log10(8) ? redSizes.pick(x, y) : null);
+function thingAt(x, y) {
+  if (lw >= Math.log10(24)) return textAt(x, y) || cityFound?.pick?.(x, y);
+  const streetObject = cityFound?.pick?.(x, y);
+  if (streetObject === "Beagle puppy" || streetObject === "Man walking the puppy") return streetObject;
+  return textAt(x, y) || redSizes.pick(x, y) || streetObject;
+}
 // The text at a point: the whole name for either line of one written on two (red/ink.js).
 function textAt(x, y) {
   for (let i = texts.length - 1; i >= 0; i--) { const r = texts[i]; if (x > r.x0 - 6 && x < r.x1 + 6 && y > r.y0 - 6 && y < r.y1 + 6) return redInk.whole(r.t); }
@@ -174,60 +174,123 @@ function textAt(x, y) {
 
 function draw() {
   const W = 10 ** lw;
+  // Safari can lose and restore the canvas under memory pressure, which resets its transform:
+  // set the device scale every frame, so a restored canvas never draws small in its corner.
+  ctx.setTransform(canvas.width / w, 0, 0, canvas.height / h, 0, 0);
+  if (W >= 1200 && W <= REGIONAL_WIDTH) prepareBoroughMap(wakeFrame);
   texts = []; redInk.begin(); redInk.take(0, 0, 220, 86);       // names keep off the frame-width readout
-  limit(W); V = blend(R, cityPose(), city(W));
+  V = camera.view(W);
+  field.view = V; field.bee = null; field.stars.length = field.particles.length = 0;
+  const source = sound.active ? hearSource : null;
   // The surveys' galaxies are fetched once the frame is out past the Earth, before they are needed.
   if (lw > range.globe) far.load(() => { dirty = true; });
   // Each scene leaves the context as it found it; the frame always starts opaque.
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over"; ctx.fillStyle = "#0c1512"; ctx.fillRect(0, 0, w, h);
   ctx.save();
-  seenPuppy = null; cityFound = null;
+  seenPuppy = null; cityFound = null; listenToStreet = null;
   if (lw < range.globe) {
     // Water round the city, down to where the frame is all street.
     const water = 1 - below(W, 40, 400);
     if (water > .01) { ctx.globalAlpha = water; ctx.fillStyle = "#0a1826"; ctx.fillRect(0, 0, w, h); ctx.globalAlpha = 1; }
     const earth = 1 - below(W, 6e4, 3e5);
     if (earth > .01) {
-      // Close in, the globe turns about Times Square, which stays in the middle of the frame; far out, about its own centre.
-      const r = EARTH / W * w, pin = below(W, 1.2e6, 1.4e7);
-      ctx.save(); ctx.globalAlpha = earth; studioScenes.field(ctx, w, h, "#10121c"); ctx.restore(); globe(ctx, w, h, w / 2 + pin * r * V[0][2], h / 2 + pin * r * V[1][2], r, earth, V);
+      const r = EARTH / W * w, frame = globeFrame(w, h, W, r, V);
+      ctx.save(); ctx.globalAlpha = earth; studioScenes.field(ctx, w, h, "#10121c"); ctx.restore();
+      globe(ctx, w, h, frame.x, frame.y, r, earth, V);
+      if (W > REGIONAL_WIDTH) {
+        const visible = below(W, 6e6, 1.2e7) * frame.visible;
+        if (visible > .01) {
+          ctx.save(); ctx.globalAlpha = visible; ctx.fillStyle = "#c4fa79"; ctx.beginPath();
+          ctx.arc(frame.cityX, frame.cityY, 2.4, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+          tag(ctx, frame.cityX, frame.cityY, "New York City", visible, w);
+        }
+      }
     }
     // The street stays behind the small things, going out of focus the way it would behind a
     // macro lens, until it fades between a hair's width and a virus's.
-    const locked = below(W, 3e3, 3e4), Vc = blend(R, cityPose(), locked);
-    if (W >= 2) { cityFound = street(ctx, w, h, W, clock, 1, Vc, locked, barking()); seenPuppy = cityFound.puppy; }
-    else {
+    const streetLens = below(W, 3e3, 3e4), streetFocus = .65;
+    // Below a few metres the camera closes on the back of the walker's hand, where the explorer
+    // goes into his skin (the shared zoom takes over once the skin fills the frame).
+    const onHand = below(W, .45, 5), hand = onHand > 0 ? handTarget(clock) : null;
+    const aim = c => onHand > 0 ? [c[0] + (hand[0] - c[0]) * onHand, c[1] + (hand[1] - c[1]) * onHand, TARGET[2] + (hand[2] - TARGET[2]) * onHand] : c;
+    // Close in, the camera keeps to the back of his hand, within 55° of facing it squarely, so a
+    // view turned earlier never carries it through his hand to the target on the far side.
+    const streetV = W < 1.5 ? onBack(camera.streetView(W), W) : V;
+    if (W >= streetFocus && W <= REGIONAL_WIDTH) {
+      const weight = mapWeight(W), centre = aim(cityViews.midtown.centre.map((v, i) => v + (mapCentre[i] - v) * weight));
+      cityFound = street(ctx, w, h, W, clock, 1, streetV, streetLens, barking(), false, centre);
+      seenPuppy = cityFound.puppy; listenToStreet = cityFound.listen;
+    }
+    else if (W < streetFocus) {
       const keep = 1 - below(W, 5e-6, 2e-3);
       if (keep > .01) {
-        const soft = clamp(Math.log10(2 / W) * 4.5, 0, 14), s = clamp(1 / (1 + soft / 4), .3, 1), ow = Math.max(1, Math.round(w * s)), oh = Math.max(1, Math.round(h * s));
+        const soft = clamp(Math.log10(streetFocus / W) * 4.5, 0, 14), s = clamp(1 / (1 + soft / 4), .3, 1), ow = Math.max(1, Math.round(w * s)), oh = Math.max(1, Math.round(h * s));
         back ??= document.createElement("canvas"); if (back.width !== ow || back.height !== oh) { back.width = ow; back.height = oh; }
         const b = back.getContext("2d"); b.setTransform(s, 0, 0, s, 0, 0); b.globalAlpha = 1; b.fillStyle = "#0c1512"; b.fillRect(0, 0, w, h);
-        const seen = street(b, w, h, W, clock, 1, Vc, locked, barking(), soft > 2).puppy;
-        seenPuppy = soft > 2 ? null : seen;
+        const background = street(b, w, h, W, clock, 1, streetV, streetLens, barking(), soft > 2, aim(cityViews.midtown.centre), 'nopair');
+        cityFound = soft <= 2 ? background : null;
+        seenPuppy = cityFound && cityFound.puppy; listenToStreet = background.listen;
         ctx.save(); ctx.globalAlpha = keep; if (soft > .5) ctx.filter = `blur(${(soft * s).toFixed(1)}px)`; ctx.drawImage(back, 0, 0, w, h); ctx.restore();
         // A veil, so what is in focus stands out.
         ctx.save(); ctx.globalAlpha = keep * clamp(soft / 14, 0, .45); ctx.fillStyle = "#0a120f"; ctx.fillRect(0, 0, w, h); ctx.restore();
       }
+      // The walker and his dog stay sharp: the lens is focused on his hand. They are drawn whole
+      // until the skin of his hand (drawn over them by the shared zoom, opaque from 2.4 cm on the
+      // frame's shorter side) covers the frame, then not at all: no fade, so no extra full-size
+      // layer for Safari to hold, and their hidden sides never show through.
+      if (W > .022) {
+        const pair = street(ctx, w, h, W, clock, 1, streetV, streetLens, barking(), true, aim(cityViews.midtown.centre), 'pair');
+        if (pair.objects?.length) { const base = cityFound; cityFound = { ...pair, pick: (x, y) => pair.pick(x, y) || (base && base.pick(x, y)) }; seenPuppy = pair.puppy || seenPuppy; }
+      }
     }
-    if (W < 8) { ctx.save(); air(ctx, w, h, W, clock, V); ctx.restore(); }
+    // Safari keeps a canvas's memory until it is resized; give the blur's back canvas up when unused.
+    if (back && W >= streetFocus) { back.width = back.height = 0; back = null; }
+    if (W < 24) { ctx.save(); field.bee = air(ctx, w, h, W, clock, V, sound.active ? field.particles : null, poreFocus); ctx.restore(); }
   } else if (lw <= range.galaxy) {
     studioScenes.field(ctx, w, h, "#10121c"); Z.beyond(0);
-    Z.draw(ctx, w, h, 0, qFor(lw), null, 0, 1, 0, null, turnedView ? V : null);
+    // Move the focus along the disc as it comes into view. Both scenes rotate
+    // about the core by the time the intergalactic view takes over.
+    const galaxyWidth = 10 ** range.galaxy, focus = 1 - below(W, galaxyWidth / 5, galaxyWidth * .9);
+    Z.draw(ctx, w, h, 0, qFor(lw), null, 0, 1, 0, null, turnedView ? V : null, 1, source, focus);
     giants(ctx, w, h, W);
-  } else far.draw(ctx, w, h, W / LY, V);
+  } else far.draw(ctx, w, h, W / LY, V, source);
+  if (field.stars.length > 16) {
+    field.stars.sort((a, b) => b.level - a.level);
+    field.stars.length = 16;
+  }
   ctx.restore();
   // A soft vignette, the same in every scene, and a shade behind the readout in the corner.
   if (!vignette || vignette.w !== w || vignette.h !== h) {
     const c = document.createElement("canvas"); c.width = Math.ceil(w); c.height = Math.ceil(h); const g = c.getContext("2d");
+    if (g) {
     const v = g.createRadialGradient(w / 2, h / 2, Math.min(w, h) * .45, w / 2, h / 2, Math.hypot(w, h) * .62); v.addColorStop(0, "#00000000"); v.addColorStop(1, "#00000070");
     g.fillStyle = v; g.fillRect(0, 0, w, h);
-    const corner = g.createRadialGradient(0, 0, 0, 0, 0, 260); corner.addColorStop(0, "#00000080"); corner.addColorStop(1, "#00000000"); g.fillStyle = corner; g.fillRect(0, 0, 260, 200);
-    vignette = { w, h, c };
+    const corner = g.createRadialGradient(0, 0, 0, 0, 0, 260); corner.addColorStop(0, "#00000080"); corner.addColorStop(1, "#00000000"); g.fillStyle = corner; g.fillRect(0, 0, 260, 260);
+    }
+    vignette = { w, h, c: g ? c : null };
   }
-  ctx.drawImage(vignette.c, 0, 0, w, h);
+  if (vignette.c) ctx.drawImage(vignette.c, 0, 0, w, h);
   rule(W);
-  settling = redInk.settling();
+  // Fading labels, and skin tiles still being painted, keep the frame drawing.
+  settling = redInk.settling() || redSizes.busy();
   drawWaves();
+}
+// A street view turned, as the frame narrows from 60 to 15 cm, until its line of sight is within
+// 55° of looking straight onto the back of the walker's hand. Rows: right, down, ahead, in
+// east, south and down.
+function onBack(view, W) {
+  const k = below(W, .15, .6);
+  if (k <= 0) return view;
+  const [e, n, up] = handFacing(clock), into = [-e, n, up];          // into the back of the hand, in east, south, down
+  const f = view[2], cos = clamp(f[0] * into[0] + f[1] * into[1] + f[2] * into[2], -1, 1), angle = Math.acos(cos), most = 55 * Math.PI / 180;
+  if (angle <= most) return view;
+  // Turn the line of sight toward the hand by the excess, on the great circle between them.
+  const turn = (angle - most) * k, side = into.map((x, i) => x - cos * f[i]), sl = Math.hypot(...side);
+  if (sl < 1e-9) return view;
+  const ahead = f.map((x, i) => x * Math.cos(turn) + side[i] / sl * Math.sin(turn));
+  let right = [-ahead[1], ahead[0], 0]; const rl = Math.hypot(...right) || 1; right = right.map(x => x / rl);
+  const down = [ahead[1] * right[2] - ahead[2] * right[1], ahead[2] * right[0] - ahead[0] * right[2], ahead[0] * right[1] - ahead[1] * right[0]];
+  return [right, down, ahead];
 }
 // The wavelengths that fit this frame, in their strip.
 function drawWaves() { wavesMove = waves(sctx, w, stripTall, 10 ** lw, reduced ? 0 : clock); }
@@ -240,93 +303,221 @@ function rule(W) {
   ctx.font = "10px ui-monospace, Consolas, monospace"; if ("letterSpacing" in ctx) ctx.letterSpacing = ".9px"; ctx.fillText(human(len).replace(/^1 (\w+)s$/, "1 $1").toUpperCase(), x + px + 8, y + 1); ctx.restore();
 }
 
+const widthText = $("#width"), powerText = document.createElement("sup"), here = $("#here"), hereNote = $("#here-note");
+$("#power").append("10", powerText, " metres");
+const companion = $("#theory-companion");
+let companionKey = null;
+function updateTheoryCompanion(width) {
+  const short = redSizes.short(w, h);
+  const key = theoryCompanion(width * short / w, short);
+  if (key === companionKey) {
+    companion.firstElementChild?.updateWidth(width);
+    return;
+  }
+  companionKey = key;
+  companion.replaceChildren();
+  companion.hidden = !key;
+  if (key) {
+    const more = document.createElement("button");
+    more.type = "button"; more.className = "more"; more.textContent = "About this diagram";
+    more.addEventListener("click", () => openNote(noteFor(key)));
+    companion.append(theoryFigure(key, width), more);
+  }
+}
+let lastWidth, lastRange, activeStop, railStop;
 function readout() {
+  const resized = lastRange !== range;
+  if (!resized && lw === lastWidth) return;
+  lastWidth = lw; lastRange = range;
   const W = 10 ** lw;
-  $("#width").textContent = human(W);
-  $("#power").innerHTML = `10<sup>${lw.toFixed(1).replace("-", "−")}</sup> metres`;
+  updateTheoryCompanion(W);
+  noteModelFigure?.updateWidth(W);
+  cityTools.hidden = W < 4 || W > 2e5;
+  if (!flight && mapView.name && (W <= 1300 || W >= 4e5)) {
+    mapPicker.value = "midtown";
+    chooseMap(cityViews.midtown);
+  }
+  const width = human(W), power = lw.toFixed(1).replace("-", "−");
+  if (widthText.textContent !== width) { widthText.textContent = width; slider.setAttribute("aria-valuetext", width + " across"); }
+  if (powerText.textContent !== power) powerText.textContent = power;
   slider.value = Math.round((lw - range.min) / (range.max - range.min) * 1000);
-  slider.setAttribute("aria-valuetext", human(W) + " across");
-  let best = 0;
-  STOPS.forEach((s, i) => { if (Math.abs(Math.log10(s.width) - lw) < Math.abs(Math.log10(STOPS[best].width) - lw)) best = i; });
-  // The list runs from the largest stop down to the smallest.
-  document.querySelectorAll("#stops button").forEach((b, i) => { if (STOPS.length - 1 - i === best) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current"); });
-  if ($("#here").textContent !== STOPS[best].name) {
-    if ($("#here").textContent) arrive(best);
-    $("#here").textContent = STOPS[best].name; $("#here-note").textContent = STOPS[best].note;
-    // On a narrow screen the stops are one scrolling row: keep the current one in view.
-    const b = list.querySelector("[aria-current]");
-    if (b && list.scrollWidth > list.clientWidth) list.scrollTo({ left: b.offsetLeft - (list.clientWidth - b.offsetWidth) / 2, behavior: reduced ? "auto" : "smooth" });
+  let best = STOPS[0];
+  for (const stop of STOPS) {
+    if ((stop.name === "Nuclear pore" && !poreSelected) || (stop.name === "Chromatin loop" && poreSelected)) continue;
+    if (Math.abs(stop.logWidth - lw) < Math.abs(best.logWidth - lw)) best = stop;
+  }
+  const returning = mapView.name && W < 14000 && W > 1300;
+  const borough = mapView.name && (mapWeight(W) > .6 || returning) ? mapView : null;
+  if (borough) best = STOPS.find(s => s.name === "New York");
+  if (best !== activeStop) {
+    activeStop?.button.removeAttribute("aria-current");
+    best.button.setAttribute("aria-current", "true");
+    activeStop = best;
+  }
+  const caption = borough || best;
+  if (here.textContent !== caption.name) here.textContent = caption.name;
+  const note = returning ? "The camera follows the route back toward the Times Square crossing." : caption.note;
+  if (hereNote.textContent !== note) hereNote.textContent = note;
+  if (!flight && (best !== railStop || resized)) {
+    railStop = best;
+    const b = best.button;
+    if (list.scrollWidth > list.clientWidth) {
+      const left = b.getBoundingClientRect().left - list.getBoundingClientRect().left - (list.clientWidth - b.offsetWidth) / 2;
+      list.scrollBy({ left, behavior: reduced ? "instant" : "smooth" });
+    }
   }
 }
 
-// Passing a stop: a note; a howl at the Moon.
-let howled = -60;
 const now = () => performance.now() / 1000;
-function arrive(i) {
-  sound.chime(i, STOPS.length);
-  const name = STOPS[i].name, t = now();
-  if (name === "Moon" && t - howled > 30) { howled = t; setTimeout(() => sound.howl(), 250); return; }
-  // The puppy barks only when pressed (or B): barks set off by passing stops and car horns came in
-  // at odd moments (Brandon, 2026-11-21: "it comes in awkwardly").
-}
-function bark(kind = "woof") { lastBark = now(); sound.bark({ count: kind === "yip" ? 1 : 2, pitch: kind === "yip" ? 1.25 : 1 }); dirty = true; }
+function bark() { lastBark = now(); sound.bark(); dirty = true; }
 // How open the puppy's mouth is, for the half second after a bark.
 let lastBark = -10;
 const barking = () => Math.max(0, 1 - (now() - lastBark) / .5);
 
 function set(l) { lw = clamp(l, range.min, range.max); dirty = true; }
-function travel(l) { target = clamp(l, range.min, range.max); pace = Math.max(1.6, Math.abs(target - lw) / 3.2); setPlaying(false); if (reduced) { set(target); target = null; } }
+function stopGesture() { gestureTarget = null; wheelZoom.clear(); }
+function travel(l) {
+  if (!range) return;
+  const to = clamp(l, range.min, range.max), distance = Math.abs(to - lw);
+  stopGesture(); flight = null; setPlaying(false);
+  if (reduced || distance < .002) { set(to); return; }
+  flight = { from: lw, to, elapsed: 0, duration: Math.min(3.5, .28 + .5 * Math.sqrt(distance)) };
+}
+function nudge(delta, rate, stepped = false, at = 0) {
+  if (!range || !delta || !Number.isFinite(delta)) return;
+  // Reversing direction catches the camera immediately, even during a long stop-to-stop trip.
+  const pending = gestureTarget !== null && (gestureTarget - lw) * delta > 0;
+  const to = clamp((pending ? gestureTarget : lw) + delta, range.min, range.max);
+  flight = null; setPlaying(false);
+  if (reduced) { stopGesture(); set(to); return; }
+  if (stepped) wheelZoom.retarget(lw, to, at, pending);
+  else wheelZoom.clear();
+  gestureTarget = to; gestureRate = rate;
+}
 function setPlaying(on) {
+  if (playing === on) return;
   playing = on; play.setAttribute("aria-pressed", String(on)); play.querySelector("span").textContent = on ? "Pause" : "Zoom out";
-  if (on) { target = null; if (lw > range.max - .05) set(range.min); }
+  if (on) { flight = null; stopGesture(); if (lw > range.max - .05) set(range.min); }
 }
 
+let lastCityDraw = 0;
+const stage = $("#stage");
+let failedFrame = null;
+function showStill() {
+  stage.classList.remove("has-frame");
+}
+// A canvas Safari takes back is usually restored within a moment: keep the last frame up, and
+// fall back to the stills only if it stays lost.
+let lostTimer = 0;
+canvas.addEventListener("contextlost", event => {
+  event.preventDefault();
+  clearTimeout(lostTimer); lostTimer = setTimeout(showStill, 1500);
+});
+canvas.addEventListener("contextrestored", () => { clearTimeout(lostTimer); failedFrame = null; w = 0; resize(); dirty = true; });
 function frame(now) {
-  const dt = Math.min(.05, (now - last) / 1000 || 0); last = now;
+  const elapsed = last ? clamp((now - last) / 1000, 0, .15) : 0, dt = Math.min(.05, elapsed); last = now;
   if (!reduced) clock += dt;
-  if (target !== null) {
-    const d = target - lw, step = clamp(d * (1 - Math.exp(-dt * 5)), -pace * dt, pace * dt);
-    if (Math.abs(d) < .002) { set(target); target = null; } else set(lw + step);
+  if (mapCentre.some((v, i) => v !== mapView.centre[i])) {
+    const k = -Math.expm1(-5 * elapsed);
+    mapCentre = mapCentre.map((v, i) => {
+      const target = mapView.centre[i];
+      return Math.abs(target - v) < 8 ? target : v + (target - v) * k;
+    });
+    dirty = true;
+  }
+  if (wheelZoom.target !== null) {
+    set(wheelZoom.sample(now));
+    if (wheelZoom.target === null) gestureTarget = null;
+  } else if (gestureTarget !== null) {
+    const d = gestureTarget - lw;
+    if (Math.abs(d) < .0003) { set(gestureTarget); gestureTarget = null; }
+    else set(lw + d * -Math.expm1(-gestureRate * elapsed));
+  } else if (flight) {
+    flight.elapsed += elapsed;
+    const t = Math.min(1, flight.elapsed / flight.duration);
+    if (t === 1) { set(flight.to); flight = null; }
+    else set(flight.from + (flight.to - flight.from) * t * t * (3 - 2 * t));
   } else if (playing) { set(lw + .42 * dt); if (lw >= range.max) setPlaying(false); }
-  const was = frame.lw ?? lw; speed += ((dt ? (lw - was) / dt : 0) - speed) * Math.min(1, dt * 8); frame.lw = lw;
-  const W = 10 ** lw, cityNow = city(W) * (1 - below(W, 4, 30));
-  sound.frame(lw);
-  // A car horn over Times Square now and then; sometimes the puppy answers.
-  if (cityNow > .3 && !reduced) { honkIn -= dt; if (honkIn < 0) { honkIn = 7 + Math.random() * 10; sound.honk(); } }
-  // The street and the air move by themselves; past them the frame changes only when the width does.
-  // Light's waves move too, in their own strip, which is drawn alone when nothing else changes.
-  const moving = !reduced && !document.hidden && lw < 3;
-  if (w && range && (dirty || moving)) { draw(); if (dirty) readout(); dirty = settling; }
-  else if (w && range && wavesMove && !reduced && !document.hidden) drawWaves();
+  // The pore and chromatin loop share a scale. The pore is a side trip to the
+  // nuclear envelope; free zoom follows the chromosome through its highlighted loop.
+  if (poreSelected && !flight && w) {
+    const span = 10 ** lw * redSizes.short(w, h) / w;
+    if (span < 70e-9 || span > 8e-6) { poreSelected = false; lastWidth = null; }
+  }
+  if (poreFocus !== Number(poreSelected)) {
+    const target = Number(poreSelected), follow = -Math.expm1(-12 * elapsed);
+    poreFocus = reduced || Math.abs(target - poreFocus) < .001 ? target : poreFocus + (target - poreFocus) * follow;
+    dirty = true;
+  }
+  // The street and the air move continuously. The galaxy requests frames as its stars load and twinkle.
+  const moving = !reduced && !document.hidden && (lw < 3 || (lw < 5.14 && now - lastCityDraw >= 80));
+  if (w && range && (dirty || moving) && !(failedFrame && failedFrame.lw === lw && failedFrame.w === w && failedFrame.h === h)) {
+    // draw() can request the next frame, including on the first jump to the Milky Way.
+    dirty = false;
+    try {
+      draw();
+      lastCityDraw = now;
+      readout();
+      failedFrame = null;
+      if (!ctx.isContextLost?.() && !stage.classList.contains("has-frame")) {
+        stage.classList.add("has-frame");
+      }
+    } catch (error) {
+      failedFrame = {lw, w, h};
+      showStill();
+      console.error("Scale scene could not draw", error);
+      requestAnimationFrame(frame);
+      return;
+    }
+    if (settling) dirty = true;
+  } else if (!failedFrame && w && range && wavesMove && !reduced && !document.hidden) drawWaves();
+  sound.frame(lw, listenToStreet, !reduced, field);
   requestAnimationFrame(frame);
 }
 
 function resize() {
   const r = canvas.getBoundingClientRect(), dpr = Math.min(1.65, devicePixelRatio || 1);
-  if (!r.width) return;
+  if (!r.width || !r.height) return;
+  if (r.width === w && r.height === h && canvas.width === Math.round(w*dpr) && canvas.height === Math.round(h*dpr)) return;
   w = r.width; h = r.height; canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   stripTall = waveRoom(w).tall; strip.style.height = stripTall + "px"; strip.width = Math.round(w * dpr); strip.height = Math.round(stripTall * dpr); sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   measure(); set(lw);
 }
 
 const soundButton = $("#sound");
-function showSound() { soundButton.setAttribute("aria-pressed", String(sound.on)); soundButton.querySelector("span").textContent = sound.on ? "Sound on" : "Sound off"; }
-soundButton.addEventListener("click", () => { sound.set(!sound.on); showSound(); if (sound.on) sound.pop(); });
+function showSound() {
+  soundButton.setAttribute("aria-pressed", String(Boolean(sound.active)));
+  soundButton.querySelector("span").textContent = sound.active ? "Sound on" : sound.on ? "Enable sound" : "Sound off";
+}
+soundButton.addEventListener("click", () => sound.set(!sound.active));
+sound.onChange(() => { showSound(); dirty = true; });
 showSound();
 // Sound may start only after the visitor clicks, taps or presses a key.
 // Phones need the sound to be unlocked inside a tap; try on every kind of press until it runs.
-for (const type of ["pointerdown", "pointerup", "touchend", "click", "keydown"]) addEventListener(type, () => sound.wake(), { passive: true, capture: true });
+for (const type of ["pointerup", "touchend", "click", "keydown"]) {
+  addEventListener(type, e => {
+    if (e.isTrusted && !soundButton.contains(e.target)) sound.wake();
+  }, { passive: true, capture: true });
+}
+document.addEventListener("visibilitychange", () => sound.visibility());
+addEventListener("pagehide", () => sound.hide());
+addEventListener("pageshow", () => sound.restore());
 
 // The side panel with a note.
 const panel = $("#note");
-let opener = null, noteShown = 0;
+let opener = null, noteShown = 0, noteModelFigure = null;
 function openNote(note, label = "") {
   if (!note) return;
   const shown = ++noteShown, photo = $("#note-photo");
-  if (typeof labelPhoto !== "undefined") labelPhoto.fill(photo, note, label, () => shown === noteShown && !panel.hidden); else photo.hidden = true;
+  const illustrated = note.key === "chromosome" || note.key === "reference radius" || note.kind.startsWith("Hypothesis") || note.kind === "Thought experiment";
+  if (!illustrated && typeof labelPhoto !== "undefined") labelPhoto.fill(photo, note, label, () => shown === noteShown && !panel.hidden);
+  else { photo.replaceChildren(); photo.hidden = true; }
   $("#note-kind").textContent = note.kind.toUpperCase();
   $("#note-title").textContent = note.title;
   const body = $("#note-body"); body.replaceChildren(...note.body.map(t => Object.assign(document.createElement("p"), { textContent: t })));
+  if (note.key === "chromosome") body.firstElementChild.after(chromosomeFigure());
+  noteModelFigure = theoryFigure(note.key, 10 ** lw);
+  if (noteModelFigure) body.firstElementChild.after(noteModelFigure);
   const facts = $("#note-facts"); facts.replaceChildren(...note.facts.flatMap(([k, v]) => [Object.assign(document.createElement("dt"), { textContent: k }), Object.assign(document.createElement("dd"), { textContent: v })]));
   facts.hidden = !note.facts.length;
   const read = $("#note-read"), list = read.querySelector("ul");
@@ -334,36 +525,47 @@ function openNote(note, label = "") {
   read.hidden = !note.read.length;
   if (panel.hidden) opener = document.activeElement;
   panel.hidden = false; requestAnimationFrame(() => panel.classList.add("open"));
-  panel.scrollTop = 0; $("#note-close").focus({ preventScroll: true }); sound.pop(1.3);
+  panel.scrollTop = 0; $("#note-close").focus({ preventScroll: true });
+  if (note.key === "moon" || note.title === "The Moon") sound.howl();
 }
 function closeNote() {
+  noteModelFigure = null;
   panel.classList.remove("open"); setTimeout(() => { if (!panel.classList.contains("open")) panel.hidden = true; }, 220);
-  (opener && opener.focus ? opener : canvas).focus({ preventScroll: true });
+  (opener?.isConnected ? opener : canvas).focus({ preventScroll: true });
 }
 $("#note-close").addEventListener("click", closeNote);
 addEventListener("keydown", e => { if (e.key === "Escape" && !panel.hidden) closeNote(); });
-$("#here-more").addEventListener("click", () => { const key = STOP_NOTES[$("#here").textContent]; if (key) openNote({ key, ...NOTES[key] }); });
+$("#here-more").addEventListener("click", () => { const name = here.textContent, key = STOP_NOTES[name] || name.toLowerCase(); if (NOTES[key]) openNote({ key, ...NOTES[key] }); });
+mapPicker.addEventListener("change", () => {
+  const view = cityViews[mapPicker.value];
+  chooseMap(view); travel(Math.log10(view.width));
+});
+updateCityTime();
+setInterval(updateCityTime, 30000);
 
-slider.addEventListener("input", () => { target = null; setPlaying(false); set(range.min + slider.value / 1000 * (range.max - range.min)); });
+slider.addEventListener("input", () => { flight = null; stopGesture(); setPlaying(false); set(range.min + slider.value / 1000 * (range.max - range.min)); });
 play.addEventListener("click", () => setPlaying(!playing));
-canvas.addEventListener("wheel", e => { e.preventDefault(); target = null; setPlaying(false); set(lw + clamp(e.deltaY, -120, 120) * .0016); }, { passive: false });
+canvas.addEventListener("wheel", e => {
+  e.preventDefault();
+  const at = performance.now(), stepped = wheelZoom.isStepped(e, at);
+  nudge(wheelTravel(e, h, stepped), e.ctrlKey ? 28 : 18, stepped, at);
+}, { passive: false });
 canvas.addEventListener("keydown", e => {
   const turn = { a: [-24, 0], d: [24, 0], w: [0, -24], s: [0, 24] }[e.key];
   if (turn) { turnBy(...turn); e.preventDefault(); return; }
   if (e.key === "0") { setTurned(false); e.preventDefault(); return; }
   if ((e.key === "b" || e.key === "B") && seenPuppy) { bark(); e.preventDefault(); return; }
   const step = { ArrowUp: -.15, "+": -.15, "=": -.15, ArrowDown: .15, "-": .15, PageUp: -1, PageDown: 1 }[e.key];
-  if (step) { target = null; setPlaying(false); set(lw + step); e.preventDefault(); }
+  if (step) { nudge(step, 20); e.preventDefault(); }
   else if (e.key === "Home") { travel(range.min); e.preventDefault(); } else if (e.key === "End") { travel(range.max); e.preventDefault(); }
 });
 // A drag turns the scene; two fingers pinch the frame. A double click or "Level view" undoes the turn.
 const touches = new Map(); let pinch = 0;
 let pressAt = null;
 canvas.addEventListener("pointerdown", e => {
-  canvas.setPointerCapture(e.pointerId); touches.set(e.pointerId, [e.clientX, e.clientY]); pinch = 0;
+  canvas.setPointerCapture(e.pointerId); touches.set(e.pointerId, [e.clientX, e.clientY]);
+  if (touches.size === 2) { const [a, b] = touches.values(); pinch = Math.hypot(a[0] - b[0], a[1] - b[1]); }
   pressAt = touches.size === 1 ? { x: e.clientX, y: e.clientY, t: performance.now() } : null;
-  // Pressing the puppy on the crosswalk makes him bark.
-  if (seenPuppy) { const r = canvas.getBoundingClientRect(), [x, y, size] = seenPuppy; if (Math.hypot(e.clientX - r.left - x, e.clientY - r.top - y) < Math.max(14, size * .8)) bark(); }
 });
 canvas.addEventListener("pointermove", e => {
   const was = touches.get(e.pointerId); if (!was) return;
@@ -371,7 +573,7 @@ canvas.addEventListener("pointermove", e => {
   if (touches.size === 1) { if (e.clientX !== was[0] || e.clientY !== was[1]) turnBy(e.clientX - was[0], e.clientY - was[1]); return; }
   if (touches.size !== 2) return;
   const [a, b] = [...touches.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
-  if (pinch) { target = null; setPlaying(false); set(lw + Math.log10(pinch / d)); }
+  if (pinch && d > 0) nudge(Math.log10(pinch / d), 32);
   pinch = d;
 });
 for (const type of ["pointerup", "pointercancel"]) canvas.addEventListener(type, e => {
@@ -379,7 +581,11 @@ for (const type of ["pointerup", "pointercancel"]) canvas.addEventListener(type,
   // A press that did not drag, on a name or a description, opens its note.
   if (type === "pointerup" && pressAt && Math.hypot(e.clientX - pressAt.x, e.clientY - pressAt.y) < 6 && performance.now() - pressAt.t < 600) {
     const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, hit = thingAt(x, y);
-    if (hit) openNote(waveNote(hit) || noteFor(hit, cosmicZoom.galaxies || []), hit);
+    if (hit) {
+      const note = waveNote(hit) || noteFor(hit, cosmicZoom.galaxies || []);
+      if (note?.key === "beagle puppy" && seenPuppy) bark();
+      openNote(note, hit);
+    }
   }
   pressAt = null;
 });
@@ -395,7 +601,14 @@ strip.addEventListener("click", e => { const hit = laneAt(e); if (hit) openNote(
 strip.addEventListener("pointermove", e => { strip.style.cursor = laneAt(e) ? "pointer" : ""; });
 $("#level").addEventListener("click", () => setTurned(false));
 
-Z.onFrame(() => { dirty = true; });
-if (typeof pageTheme !== "undefined") pageTheme.onChange(() => { dirty = true; });
-new ResizeObserver(resize).observe(canvas);
+function wakeFrame() { dirty = true; }
+Z.onFrame(wakeFrame);
+if (typeof pageTheme !== "undefined") pageTheme.onChange(() => {
+  companion.firstElementChild?.redraw();
+  noteModelFigure?.redraw();
+  dirty = true;
+});
+resize();
+if (typeof ResizeObserver !== "undefined") new ResizeObserver(resize).observe(canvas);
+else addEventListener("resize", resize);
 requestAnimationFrame(frame);

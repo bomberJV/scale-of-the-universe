@@ -52,14 +52,13 @@ export function globe(ctx, w, h, x, y, r, alpha = 1, R = IDENTITY) {
   if (alpha < .01 || r < .5) return;
   ctx.save(); ctx.globalAlpha = alpha;
   if (r < 3) { ctx.fillStyle = '#7fb48a'; ctx.beginPath(); ctx.arc(x, y, Math.max(1, r), 0, TAU); ctx.fill(); ctx.restore(); return; }
-  const covers = r > Math.hypot(w, h);
   // The part of the sphere on screen, as an angle from its middle, when the globe is larger than the frame.
   const reach = Math.hypot(Math.max(x, w - x), Math.max(y, h - y)), cap = reach < r ? Math.asin(reach / r) + .02 : Math.PI;
-  if (!covers) { const halo = ctx.createRadialGradient(x, y, r * .96, x, y, r * 1.16); halo.addColorStop(0, '#7fc79a55'); halo.addColorStop(1, '#7fc79a00'); ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(x, y, r * 1.16, 0, TAU); ctx.fill(); }
+  if (reach > r) { const halo = ctx.createRadialGradient(x, y, r * .96, x, y, r * 1.16); halo.addColorStop(0, '#7fc79a55'); halo.addColorStop(1, '#7fc79a00'); ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(x, y, r * 1.16, 0, TAU); ctx.fill(); }
   ctx.fillStyle = '#0f2a24'; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
   ctx.save(); ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.clip();
-  if (r > 40) {
-    ctx.strokeStyle = '#2b4a3f'; ctx.lineWidth = .7; ctx.globalAlpha = alpha * .6; ctx.beginPath();
+  if (r > 28) {
+    ctx.strokeStyle = '#2b4a3f'; ctx.lineWidth = .7; ctx.globalAlpha = alpha * .6 * ease((r - 28) / 22); ctx.beginPath();
     for (const line of GRATICULE) { let pen = false; for (const v of line) { if (A[2][0] * v[0] + A[2][1] * v[1] + A[2][2] * v[2] > 0) { pen = false; continue; } const sx = x + (A[0][0] * v[0] + A[0][1] * v[1] + A[0][2] * v[2]) * r, sy = y + (A[1][0] * v[0] + A[1][1] * v[1] + A[1][2] * v[2]) * r; if (pen) ctx.lineTo(sx, sy); else ctx.moveTo(sx, sy); pen = true; } }
     ctx.stroke(); ctx.globalAlpha = alpha;
   }
@@ -91,12 +90,13 @@ export function globe(ctx, w, h, x, y, r, alpha = 1, R = IDENTITY) {
     // so the whole disc is added once to turn it back.
     if (Math.round(swept / TAU) * ring.sense === FLIP) { ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, TAU); ctx.closePath(); }
   }
-  ctx.fill('evenodd'); if (r > 120) { ctx.globalAlpha = alpha * .5; ctx.stroke(); ctx.globalAlpha = alpha; }
-  if (!covers) {
-    // Daylight from the upper left, and a darker limb.
+  ctx.fill('evenodd'); if (r > 90) { ctx.globalAlpha = alpha * .5 * ease((r - 90) / 45); ctx.stroke(); ctx.globalAlpha = alpha; }
+  // Daylight from the upper left. Ease into the flat regional chart on descent.
+  const daylight = 1 - ease((r / Math.hypot(w, h) - .78) / .52);
+  if (daylight > 0) {
     const light = ctx.createRadialGradient(x - r * .45, y - r * .5, r * .1, x, y, r * 1.02);
     light.addColorStop(0, '#ffffff22'); light.addColorStop(.55, '#00000000'); light.addColorStop(1, '#000000a0');
-    ctx.fillStyle = light; ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
+    ctx.globalAlpha = alpha * daylight; ctx.fillStyle = light; ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
   }
   ctx.restore(); ctx.restore();
 }

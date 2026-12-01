@@ -29,6 +29,7 @@ Created by Brandon Frank Han-Chween Huang ([brandonfhuang.com](https://brandonfh
 - **Code** (scripts, styles, page markup, tests and tools): [Apache License 2.0](LICENSE). Keep the [NOTICE](NOTICE) file with any copy or derivative.
 - **Writing and figures** (the notes, descriptions and source lists): [CC BY 4.0](LICENSE-CC-BY-4.0.txt). Credit “Brandon Frank Han-Chween Huang” and link to https://brandonfhuang.com or this repository.
 - **Third-party data and files** keep their own terms:
+  - The street recordings have individual licenses and credits in [Audio credits](scale/audio/CREDITS.md).
   - The star catalogue in `home/stars.js` is an adapted subset of HYGLike v3.2 from the [AT-HYG database](https://github.com/astronexus/HYG-Database) (David Nash, astronexus), under CC BY-SA 4.0.
   - The land and places in `home/geography.js` are from Natural Earth, in the public domain.
   - The borough outlines in `home/red/newyork.js` are the NYC Department of City Planning's borough boundaries, as packaged by Code for America's Click That Hood (MIT).

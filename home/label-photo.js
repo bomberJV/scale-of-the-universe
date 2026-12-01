@@ -5,6 +5,9 @@
 // The browser asks Wikipedia itself; nothing about the visitor is sent.
 const labelPhoto = (() => {
   'use strict';
+  // Wikimedia serves thumbnails only at its standard widths (20–3840 px); since 2026 other
+  // widths are rate-limited (HTTP 429). 500 px fills the note panel; 960 px on sharp screens.
+  const THUMB = String((globalThis.devicePixelRatio || 1) > 1.5 ? 960 : 500);
   const API = 'https://en.wikipedia.org/w/api.php';
   // Chosen pictures, by note key. [Commons file, caption]
   const CHOSEN = {
@@ -36,7 +39,7 @@ const labelPhoto = (() => {
     return page ? { file: page.pageimage, article: page.title } : null;
   }
   async function fileInfo(file) {
-    const data = await ask({ titles: 'File:' + file, prop: 'imageinfo', iiprop: 'url|extmetadata|mime', iiurlwidth: '640', iiextmetadatafilter: 'Artist|Credit|LicenseShortName|LicenseUrl' });
+    const data = await ask({ titles: 'File:' + file, prop: 'imageinfo', iiprop: 'url|extmetadata|mime', iiurlwidth: THUMB, iiextmetadatafilter: 'Artist|Credit|LicenseShortName|LicenseUrl' });
     const info = data?.query?.pages?.[0]?.imageinfo?.[0];
     if (!info || !/^image\/(jpeg|png|webp|gif|svg\+xml)$/.test(info.mime)) return null;
     if (!/^https:\/\/upload\.wikimedia\.org\//.test(info.thumburl || '') || !/^https:\/\/(commons|en)\.wikipedia\.org\/|^https:\/\/commons\.wikimedia\.org\//.test(info.descriptionurl || '')) return null;

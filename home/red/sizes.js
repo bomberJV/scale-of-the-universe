@@ -1712,20 +1712,37 @@ const redSizes = (() => {
   const depthPoint = (d, x = 0, y = 0) => add(SKIN.P0, add(times(SKIN.U, -d * 1e-6), add(times(SKIN.T1, x * 1e-6), times(SKIN.T2, y * 1e-6))));
   // A plane d µm down: gone once the focus is a few micrometres below it, dimmer the deeper it is.
   const inFocus = (d, focal, depth = 16) => d < focal ? 1 - ease((focal - d - 1.5) / 5) : Math.exp(-(d - focal) / depth);
-  // Cells about s across near (cx, cy): hexagons whose shared corners move together, so the
-  // walls between cells meet as they do in tissue.
-  function sheetCells(cx, cy, R, s, seed) {
-    const out = [], rr = s / Math.sqrt(3), h = s * .866, j0 = Math.floor((cy - R) / h), j1 = Math.ceil((cy + R) / h);
-    const corner = (x, y) => { const kx = Math.round(x * 997 / s), ky = Math.round(y * 997 / s); return [x + (hash(kx, ky, seed) - .5) * .55 * rr, y + (hash(ky, kx, seed + 1) - .5) * .55 * rr]; };
-    for (let j = j0; j <= j1; j++) {
-      const off = (j & 1) * s / 2, i0 = Math.floor((cx - R - off) / s), i1 = Math.ceil((cx + R - off) / s);
-      for (let i = i0; i <= i1; i++) {
-        const x = i * s + off, y = j * h; if (Math.hypot(x - cx, y - cy) > R) continue;
-        const pts = []; for (let k = 0; k < 6; k++) { const a = (30 + 60 * k) * Math.PI / 180; pts.push(corner(x + rr * Math.cos(a), y + rr * Math.sin(a))); }
-        out.push({ i, j, c: pts.reduce((t, p) => [t[0] + p[0] / 6, t[1] + p[1] / 6], [0, 0]), pts, r: hash(i, j, seed + 2), q: hash(j, i, seed + 3) });
-      }
-    }
-    return out;
+  // ── how the skin is drawn ──
+  // The surface is painted once into small tiles (cached, finer ones as the zoom closes in) and
+  // laid on its plane; what stands off it (hairs, lifting flakes, bacteria) is drawn in 3D. The
+  // living layers below are seen the way in-vivo multiphoton and confocal microscopes see them:
+  // one plane at a time, glowing in the dark (keratin and NAD(P)H in the cells fluoresce, melanin
+  // brightly, nuclei hardly at all; collagen shows by second-harmonic light), planes below the
+  // focus dim and soft, planes above it gone. The colors stand for those signals; they are drawn.
+  const PAINT = typeof document !== 'undefined' && typeof HTMLCanvasElement !== 'undefined';
+  const canvasOf = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+  const rgb = (c, k = 1) => `rgb(${Math.round(Math.min(255, c[0] * k))},${Math.round(Math.min(255, c[1] * k))},${Math.round(Math.min(255, c[2] * k))})`;
+  const rgba = (c, a) => `rgba(${Math.round(c[0])},${Math.round(c[1])},${Math.round(c[2])},${Math.max(0, Math.min(1, a)).toFixed(3)})`;
+  const vnoise = (x, y, s) => { const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+    const a = hash(i, j, s), b = hash(i + 1, j, s), c = hash(i, j + 1, s), d = hash(i + 1, j + 1, s); return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v; };
+  // The plane z (local µm) as a map from its (x, y) to the screen, [a, b, c, d, e, f] as for
+  // ctx.transform (the frame is micrometers across seen from meters away: no perspective to speak of).
+  function planeMap(B, z) { const o = B.pl.s([0, 0, z]), X = B.pl.s([1, 0, z]), Y = B.pl.s([0, 1, z]); return [X[0] - o[0], X[1] - o[1], Y[0] - o[0], Y[1] - o[1], o[0], o[1]]; }
+  const unmap = (M, x, y) => { const det = M[0] * M[3] - M[1] * M[2] || 1e-12, X = x - M[4], Y = y - M[5]; return [(M[3] * X - M[2] * Y) / det, (M[0] * Y - M[1] * X) / det]; };
+  // The part of the plane the frame shows, as a box in (x, y), kept within `cap` of where the line of sight meets it.
+  function planeBox(M, view, sight, cap) {
+    const m = 8, pts = [[-m, -m], [view.w + m, -m], [-m, view.h + m], [view.w + m, view.h + m]].map(([x, y]) => unmap(M, x, y));
+    const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+    return [Math.max(Math.min(...xs), sight.x - cap), Math.max(Math.min(...ys), sight.y - cap), Math.min(Math.max(...xs), sight.x + cap), Math.min(Math.max(...ys), sight.y + cap)];
+  }
+  // Light, as a direction in the skin's plane: the one that comes from the upper left of the
+  // screen in the zoom's own view half way down the surface (tiles are painted once, so it is fixed).
+  let LIGHT2 = null;
+  function light2() {
+    if (LIGHT2) return LIGHT2;
+    const R = baseView(6e-4, true), X = apply(R, SKIN.T1), Y = apply(R, SKIN.T2), a = X[0], b = -X[1], c = Y[0], d = -Y[1], det = a * d - b * c || 1;
+    const u = (-.55 * d + .83 * c) / det, v = (-.83 * a + .55 * b) / det, n = Math.hypot(u, v) || 1;
+    return (LIGHT2 = [u / n, v / n]);
   }
   // Where the line of sight through the frame's middle meets the plane z = z0 (local), and how
   // far round it the frame reaches.
@@ -1733,136 +1750,670 @@ const redSizes = (() => {
     const c = B.pl.local(view.C), e = B.eye(), k = Math.abs(e[2]) < .05 ? 0 : (c[2] - z0) / e[2];
     return { x: c[0] - e[0] * k, y: c[1] - e[1] * k, R: .62 * Math.hypot(view.W, view.W * view.h / view.w) / B.pl.k / Math.max(.45, Math.abs(e[2])) };
   }
-  // ── the surface: skin, its furrows, fine hairs, pores, corneocytes and bacteria ──
-  const VELLUS = Array.from({ length: 40 }, (_, i) => { const x = (hash(i, 401) - .5) * 9000, y = (hash(i, 402) - .5) * 9000, a = 2.2 + (hash(i, 403) - .5) * .7, len = 1400 + 1600 * hash(i, 404);
-    return { x, y, pts: Array.from({ length: 9 }, (_, k) => { const t = k / 8; return [x + Math.cos(a) * len * t, y + Math.sin(a) * len * t + Math.sin(t * 3 + i) * 60 * t, 18 + 240 * t * t]; }), w: 22 + 14 * hash(i, 405) }; });
-  const SKIN_STAPH = (() => { const out = [], random = seeded(4242);
-    for (const [cx, cy, n] of [[-9, 6, 12], [14, -11, 9], [-22, -17, 7], [27, 15, 10], [3, 24, 6], [-30, 19, 8]]) {
-      const cluster = [];
-      for (let k = 0; k < n; k++) { const a = k * 2.4 + random(), d = .55 * Math.sqrt(k + random() * .6); cluster.push([cx + Math.cos(a) * d * 1.05, cy + Math.sin(a) * d * 1.05, .52 + (k % 3) * .32 + random() * .2]); }
-      out.push(cluster);
+  // How opaque the surface is: fading in over the walker's drawn hand, out as the focus goes under it.
+  const surfaceOn = (S, focal) => narrowing(S, 4.2e-2, 2.4e-2) * (1 - ease((focal - 1.5) / 11));
+
+  // ── the surface: the microrelief of the back of a hand ──
+  // Measured: the skin's surface is cut into polygonal plateaus by crossing furrows, the primary
+  // ones 20 to 100 µm deep (up to 200), the secondary shallower (Piérard and others, "From skin
+  // microrelief to wrinkles", Skin Res. Technol. 2007); on the back of the hand mostly rhombs and
+  // triangles a few tenths of a millimeter across, with hairs leaving at the crossings of the
+  // primary lines. Vellus hairs are under 30 µm thick (Wikipedia: Vellus hair, after Blume and
+  // others); hair follicles on the forearm about 18 to the square centimeter (Otberg and others,
+  // J. Invest. Dermatol. 2004); eccrine sweat glands on the back of the hand some 150 to 200 to the
+  // square centimeter (Taylor and Machado-Moreira, Extreme Physiol. Med. 2013). Corneocytes are
+  // 30 to 40 µm across and under 1 µm thick (Wikipedia: Corneocyte). The lattice, its jitter, the
+  // furrows' widths and the colors are drawn.
+  const RELIEF = (() => {
+    const s = 560, t1 = .85, t2 = t1 + 1.15, a1 = [Math.cos(t1) * s, Math.sin(t1) * s], a2 = [Math.cos(t2) * s * .9, Math.sin(t2) * s * .9];
+    const det = a1[0] * a2[1] - a1[1] * a2[0];
+    const raw = (i, j) => [i * a1[0] + j * a2[0] + (hash(i, j, 61) - .5) * .26 * s, i * a1[1] + j * a2[1] + (hash(j, i, 62) - .5) * .26 * s];
+    // The middle of the frame lies on a plateau, a little off its center, so a furrow passes near.
+    const c0 = [raw(0, 0), raw(1, 0), raw(1, 1)].reduce((t, p) => [t[0] + p[0] / 3, t[1] + p[1] / 3], [0, 0]), O = [c0[0] - 10, c0[1] + 10];
+    const node = (i, j) => { const p = raw(i, j); return [p[0] - O[0], p[1] - O[1]]; };
+    const toLat = (x, y) => { x += O[0]; y += O[1]; return [(x * a2[1] - y * a2[0]) / det, (a1[0] * y - a1[1] * x) / det]; };
+    // Which diagonal splits each lattice cell into triangles (none leaves a rhomb).
+    const diag = (i, j) => i === 0 && j === 0 ? 1 : (h => h < .32 ? 1 : h < .5 ? 2 : 0)(hash(i, j, 63));
+    // How deep each furrow is, 0 to 1: lines in the two main directions keep their depth for a
+    // while, so they read as long primary lines; the diagonals and short lines are secondary.
+    const row = (i, j) => (.18 + .62 * hash(j, 71) ** 1.3) * (.55 + .45 * Math.sin(i * .45 + hash(j, 72) * 6.3));
+    const col = (i, j) => (.18 + .62 * hash(i, 73) ** 1.3) * (.55 + .45 * Math.sin(j * .5 + hash(i, 74) * 6.3));
+    const cross = (i, j) => .05 + .2 * hash(i, j, 75);
+    const bent = (a, b, key) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, k = (hash(key, 77) - .5) * .08 * l; return [(a[0] + b[0]) / 2 + (a[1] - b[1]) / l * k, (a[1] + b[1]) / 2 + (b[0] - a[0]) / l * k]; };
+    // Every furrow in lattice cells i0..i1, j0..j1: [from, middle, to, depth 0 to 1].
+    function furrows(i0, i1, j0, j1) {
+      const out = [], memo = new Map(), at = (i, j) => { const k = i * 8192 + j; let p = memo.get(k); if (!p) memo.set(k, p = node(i, j)); return p; };
+      for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+        const a = at(i, j), b = at(i + 1, j), c = at(i, j + 1), dg = diag(i, j);
+        out.push([a, bent(a, b, i * 7.3 + j * 13.1), b, row(i, j)], [a, bent(a, c, i * 11.7 + j * 5.3), c, col(i, j)]);
+        if (dg === 1) { const d = at(i + 1, j + 1); out.push([a, bent(a, d, i * 3.1 + j * 17.9), d, cross(i, j)]); }
+        if (dg === 2) out.push([b, bent(b, c, i * 19.3 + j * 3.7), c, cross(i, j)]);
+        if (hash(i, j, 76) < .4) { const u = .3 + .4 * hash(i, j, 78), e = [b[0] + (c[0] - b[0]) * u, b[1] + (c[1] - b[1]) * u], v = .3 + .35 * hash(j, i, 79), f = [e[0] + (a[0] - e[0]) * v, e[1] + (a[1] - e[1]) * v];
+          out.push([e, [(e[0] + f[0]) / 2, (e[1] + f[1]) / 2], f, .04 + .07 * hash(i, j, 80)]); }
+      }
+      return out;
     }
-    return out; })();
-  function skinSurface(B, t, view) {
-    const S = view.S, focal = depthOf(view.C), on = narrowing(S, 4.2e-2, 2.4e-2) * inFocus(0, focal);
-    if (on < .01) return;
-    const K = B.as(B.alpha * on), { x: mx, y: my, R } = sightAt(B, view, 0), base = '#cf9d7e';
-    // The skin itself, a soft-edged sheet across the frame.
-    K.disc([mx, my, 0], [1, 0, 0], [0, 1, 0], R * 1.5, ctx => { const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1); g.addColorStop(0, '#d6a585'); g.addColorStop(.7, base); g.addColorStop(1, '#b9876a'); ctx.globalAlpha = K.alpha; ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 1, 0, TAU); ctx.fill(); }, K.pl.s([mx, my, -40])[2]);
-    // The microrelief: primary furrows about 400 µm apart in three directions, secondary lines between.
-    const fams = [[0, 380, 30, .5], [1.08, 420, 28, .45], [2.13, 400, 26, .4], [.5, 140, 10, .22], [1.6, 150, 9, .2]];
-    for (const [f, [ang, gap, wid, a0]] of fams.entries()) {
-      const show = ease((gap * K.px - 10) / 30) * (1 - ease((gap * K.px - 2400) / 2000)); if (show < .01) continue;
-      const dx = Math.cos(ang), dy = Math.sin(ang), nx = -dy, ny = dx, o0 = mx * nx + my * ny, along0 = mx * dx + my * dy;
-      for (let k = Math.ceil((o0 - R) / gap); k <= Math.floor((o0 + R) / gap); k++) {
-        const off = k * gap, half = Math.sqrt(Math.max(0, R * R - (off - o0) ** 2)); if (half < gap * .3) continue;
-        const pts = [], rim = [];
-        for (let s = along0 - half; s <= along0 + half; s += gap / 4) {
-          const wob = gap * (.1 * Math.sin(s / gap * 1.7 + k * 2.1 + f) + .06 * (hash(k, Math.round(s / gap * 4), f) - .5));
-          pts.push([dx * s + nx * (off + wob), dy * s + ny * (off + wob), -wid * .3]);
-          rim.push([dx * s + nx * (off + wob + wid * .55), dy * s + ny * (off + wob + wid * .55), 0]);
+    const HERO = (() => { let best = null; for (let i = -6; i <= 6; i++) for (let j = -6; j <= 6; j++) { const p = node(i, j), d = Math.hypot(p[0] + 820, p[1] - 420); if (!best || d < best[2]) best = [i, j, d]; } return best; })();
+    const hairAt = (i, j) => (i === HERO[0] && j === HERO[1]) || (hash(i, j, 91) < .3 && Math.hypot(...node(i, j)) > 650);
+    const poreAt = (i, j) => hash(i, j, 81) < .4 ? (() => { const u = .25 + .5 * hash(i, j, 82), v = .25 + .5 * hash(i, j, 83), a = node(i, j), b = node(i + 1, j), c = node(i, j + 1), d = node(i + 1, j + 1);
+      return [a[0] * (1 - u) * (1 - v) + b[0] * u * (1 - v) + c[0] * (1 - u) * v + d[0] * u * v, a[1] * (1 - u) * (1 - v) + b[1] * u * (1 - v) + c[1] * (1 - u) * v + d[1] * u * v]; })() : null;
+    // The pore and the furrow that are named: near the middle, where the zoom passes.
+    const near = (f, at) => { let best = null; for (let i = -5; i <= 5; i++) for (let j = -5; j <= 5; j++) { const p = f(i, j); if (!p) continue; const d = Math.hypot(p[0] - at[0], p[1] - at[1]); if (!best || d < best[1]) best = [p, d]; } return best[0]; };
+    const PORE = near(poreAt, [420, -300]);
+    const FURROW = near((i, j) => row(i, j) > .55 ? bent(node(i, j), node(i + 1, j), i * 7.3 + j * 13.1) : null, [-300, -500]);
+    return { s, node, toLat, furrows, hairAt, poreAt, HERO, PORE, FURROW };
+  })();
+  // The skin's color: a little lighter and darker, warmer and cooler, over millimeters, and a few faint freckles.
+  function skinColor(x, y) {
+    const n = vnoise(x / 2400, y / 2400, 1) * .6 + vnoise(x / 800, y / 800, 2) * .4 - .5, warm = vnoise(x / 6500, y / 6500, 3) - .5;
+    let f = 0; const fi = Math.floor(x / 3000), fj = Math.floor(y / 3000);
+    for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) {
+      const a = fi + di, b = fj + dj; if (hash(a, b, 9) > .2) continue;
+      const cx = (a + hash(a, b, 10)) * 3000, cy = (b + hash(a, b, 11)) * 3000, r = 260 + 520 * hash(a, b, 12), d2 = ((x - cx) ** 2 + (y - cy) ** 2) / (r * r);
+      if (d2 < 1) f += (1 - d2) ** 2 * (.45 + .55 * hash(a, b, 13));
+    }
+    const L = 1 + n * .09 - f * .09;
+    return [(212 + warm * 6 - f * 6) * L, (163 - warm * 4 - f * 15) * L, (131 - warm * 3 - f * 17) * L];
+  }
+  // How a bit of skin facing `n` is lit, 1 where it faces straight out; and its sheen.
+  const EL = .72, lit3 = () => { const L = light2(); return [L[0] * Math.cos(EL), L[1] * Math.cos(EL), Math.sin(EL)]; };
+  const shadeOf = (n, L3) => (.42 + .58 * Math.max(0, n[0] * L3[0] + n[1] * L3[1] + n[2] * L3[2])) / (.42 + .58 * L3[2]);
+  // Corneocytes: a jittered hexagonal tessellation (each corner shared by three flakes, so they
+  // fit), each flake then a little larger than its share, so they overlap like shingles, laid in an
+  // order of their own. A few near the middle are lifting off.
+  const FLAKE = 36, FLAKE_ROW = FLAKE * .866, FLAKE_R = FLAKE / Math.sqrt(3), LIFT_R = 150;
+  const flakeCorner = (x, y) => { const kx = Math.round(x * 4 / FLAKE_R), ky = Math.round(y * 4 / FLAKE_R); return [x + (hash(kx, ky, 211) - .5) * .72 * FLAKE_R, y + (hash(ky, kx, 212) - .5) * .72 * FLAKE_R]; };
+  function flakeAt(i, j) {
+    const x = i * FLAKE + (j & 1) * FLAKE / 2, y = j * FLAKE_ROW, cell = [];
+    for (let k = 0; k < 6; k++) { const a = (30 + 60 * k) * Math.PI / 180; cell.push(flakeCorner(x + FLAKE_R * Math.cos(a), y + FLAKE_R * Math.sin(a))); }
+    const cx = cell.reduce((t, p) => t + p[0], 0) / 6, cy = cell.reduce((t, p) => t + p[1], 0) / 6, grow = 2.2 + 1.6 * hash(i, j, 208);
+    const out = cell.map(([px, py]) => { const l = Math.hypot(px - cx, py - cy) || 1; return [px + (px - cx) / l * grow, py + (py - cy) / l * grow]; }), pts = [];
+    // Their edges are not quite straight.
+    for (let k = 0; k < 6; k++) { const a = out[k], b = out[(k + 1) % 6], ex = b[0] - a[0], ey = b[1] - a[1], l = Math.hypot(ex, ey) || 1;
+      pts.push(a); for (const u of [.33, .67]) { const o = (hash(Math.round((a[0] + b[0]) * 3), Math.round((a[1] + b[1]) * 3), u * 9) - .5) * .9; pts.push([a[0] + ex * u - ey / l * o, a[1] + ey * u + ex / l * o]); } }
+    return { i, j, x: cx, y: cy, cell, pts, order: hash(i, j, 205), lifted: hash(i, j, 206) < .07 && cx * cx + cy * cy < LIFT_R * LIFT_R, tilt: hash(i, j, 207) - .5 };
+  }
+  function flakesIn(x0, y0, x1, y1) {
+    const out = [], j0 = Math.floor((y0 - FLAKE) / FLAKE_ROW), j1 = Math.ceil((y1 + FLAKE) / FLAKE_ROW);
+    for (let j = j0; j <= j1; j++) for (let i = Math.floor((x0 - FLAKE) / FLAKE) - 1, i1 = Math.ceil((x1 + FLAKE) / FLAKE); i <= i1; i++) out.push(flakeAt(i, j));
+    return out.sort((a, b) => a.order - b.order);
+  }
+  // Grain on the flakes' faces, close in.
+  let GRAIN = null;
+  const grainOf = g => { if (!GRAIN) { const N = 128, c = canvasOf(N, N), x = c.getContext('2d'), im = x.createImageData(N, N), r = seeded(77); for (let k = 0; k < N * N; k++) { const v = 128 + (r() + r() - 1) * 70; im.data[k * 4] = im.data[k * 4 + 1] = im.data[k * 4 + 2] = v; im.data[k * 4 + 3] = 255; } x.putImageData(im, 0, 0); GRAIN = c; } return g.createPattern(GRAIN, 'repeat'); };
+  // A tile of the surface, `size` µm square from (x0, y0), `texel` µm a pixel. The relief is a
+  // height field (furrows as troughs of their depth, pores and follicles as pits, plateaus domed
+  // at their edges), worked out on a coarse grid, lit, and laid under crisp lines where the grid
+  // is too coarse for them.
+  let SCRATCH = null;
+  const CREASE = [.17, .25, .23], SHEEN = [255, 245, 235];
+  function paintRelief(g, x0, y0, size, texel) {
+    const N = 96, step = size / N, x1 = x0 + size, y1 = y0 + size, L = light2(), L3 = lit3(), H = unit([L3[0], L3[1], L3[2] + 1]);
+    const blur = step * 1.35, domeOn = step < 140, reach = 3 * Math.hypot(45, blur) + 40;
+    const q = [[x0 - reach, y0 - reach], [x1 + reach, y0 - reach], [x0 - reach, y1 + reach], [x1 + reach, y1 + reach]].map(p => RELIEF.toLat(...p));
+    const i0 = Math.floor(Math.min(...q.map(p => p[0]))) - 1, i1 = Math.ceil(Math.max(...q.map(p => p[0]))), j0 = Math.floor(Math.min(...q.map(p => p[1]))) - 1, j1 = Math.ceil(Math.max(...q.map(p => p[1])));
+    // Troughs as segments (ax, ay, bx, by, depth, width, strength), widened to the grid's spacing.
+    const segs = [];
+    for (const [a, m, b, st] of RELIEF.furrows(i0, i1, j0, j1)) { const w = 9 + 36 * st, we = Math.hypot(w, blur), D = (6 + 52 * st) * Math.sqrt(w / we); segs.push(a[0], a[1], m[0], m[1], D, we, st, m[0], m[1], b[0], b[1], D, we, st); }
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+      const p = RELIEF.poreAt(i, j); if (p) { const we = Math.hypot(9, blur); segs.push(p[0], p[1], p[0], p[1], 14 * 9 / we, we, -1); }
+      if (RELIEF.hairAt(i, j)) { const n = RELIEF.node(i, j), we = Math.hypot(20, blur); segs.push(n[0], n[1], n[0], n[1], 30 * 20 / we, we, -1); }
+    }
+    const S7 = Float64Array.from(segs), NS = S7.length / 7;
+    // Buckets, so each point of the grid looks only at the troughs near it.
+    const NB = clamp(Math.round(size / 250), 8, 48), bw = (size + 2 * step) / NB, buckets = Array.from({ length: NB * NB }, () => []);
+    for (let n = 0; n < NS; n++) {
+      const o = n * 7, r = Math.max(S7[o + 5] * 2.7, domeOn && S7[o + 6] > .1 ? 3.5 * (40 + 40 * S7[o + 6]) : 0);
+      const bx0 = Math.max(0, Math.floor((Math.min(S7[o], S7[o + 2]) - r - x0 + step) / bw)), bx1 = Math.min(NB - 1, Math.floor((Math.max(S7[o], S7[o + 2]) + r - x0 + step) / bw));
+      const by0 = Math.max(0, Math.floor((Math.min(S7[o + 1], S7[o + 3]) - r - y0 + step) / bw)), by1 = Math.min(NB - 1, Math.floor((Math.max(S7[o + 1], S7[o + 3]) + r - y0 + step) / bw));
+      for (let bx = bx0; bx <= bx1; bx++) for (let by = by0; by <= by1; by++) buckets[by * NB + bx].push(o);
+    }
+    const M = N + 3, hgt = new Float32Array(M * M), crease = new Float32Array(M * M);
+    for (let b = 0; b < M; b++) for (let a = 0; a < M; a++) {
+      const x = x0 + (a - 1) * step, y = y0 + (b - 1) * step, list = buckets[clamp(Math.floor((y - y0 + step) / bw), 0, NB - 1) * NB + clamp(Math.floor((x - x0 + step) / bw), 0, NB - 1)];
+      let h = 0, near = 0;
+      for (let n = 0; n < list.length; n++) {
+        const o = list[n], ax = S7[o], ay = S7[o + 1], ex = S7[o + 2] - ax, ey = S7[o + 3] - ay, w = S7[o + 5], st = S7[o + 6], l2 = ex * ex + ey * ey;
+        let t = l2 > 0 ? ((x - ax) * ex + (y - ay) * ey) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const dx = x - ax - ex * t, dy = y - ay - ey * t, d2 = dx * dx + dy * dy;
+        if (d2 < w * w * 6.8) h -= S7[o + 4] * Math.exp(-d2 / (w * w));
+        if (domeOn && st > .1) { const lam = 40 + 40 * st, d = Math.sqrt(d2), v = d / (3.5 * lam); if (v < 1) near += Math.exp(-d / lam) * (.3 + st) * (1 - v * v * (3 - 2 * v)); }
+      }
+      h = -80 * (1 - Math.exp(h / 80));
+      crease[b * M + a] = h;
+      hgt[b * M + a] = h - 10 * (1 - Math.exp(-near * 1.6));
+    }
+    // The color changes slowly: worked out on a coarse grid and blended between.
+    const CG = 8, col = new Float32Array((CG + 1) * (CG + 1) * 3);
+    for (let b = 0; b <= CG; b++) for (let a = 0; a <= CG; a++) { const c = skinColor(x0 + a * size / CG, y0 + b * size / CG), o = (b * (CG + 1) + a) * 3; col[o] = c[0]; col[o + 1] = c[1]; col[o + 2] = c[2]; }
+    SCRATCH ??= canvasOf(N + 1, N + 1);
+    const sc = SCRATCH.getContext('2d'), im = sc.createImageData(N + 1, N + 1), dd = im.data, i2s = 1 / (2 * step), amb = .55, dif = .45, norm = 1 / (amb + dif * L3[2]);
+    for (let b = 0; b <= N; b++) {
+      const fy = b / N * CG, cy = Math.min(CG - 1, Math.floor(fy)), ty = fy - cy;
+      for (let a = 0; a <= N; a++) {
+        const k = (b + 1) * M + a + 1, gx = (hgt[k + 1] - hgt[k - 1]) * i2s, gy = (hgt[k + M] - hgt[k - M]) * i2s, inv = 1 / Math.sqrt(gx * gx + gy * gy + 1), nx = -gx * inv, ny = -gy * inv, nz = inv;
+        const ld = nx * L3[0] + ny * L3[1] + nz * L3[2], sh = (amb + dif * (ld > 0 ? ld : 0)) * norm, hd = nx * H[0] + ny * H[1] + nz * H[2], sp = hd > 0 ? .09 * hd ** 28 : 0;
+        let f = -crease[k] / 38; f = f > 1 ? 1 : f;
+        const fx = a / N * CG, cx = Math.min(CG - 1, Math.floor(fx)), tx = fx - cx, o0 = (cy * (CG + 1) + cx) * 3, o1 = o0 + (CG + 1) * 3, o = (b * (N + 1) + a) * 4;
+        for (let ch = 0; ch < 3; ch++) {
+          const c = (col[o0 + ch] * (1 - tx) + col[o0 + 3 + ch] * tx) * (1 - ty) + (col[o1 + ch] * (1 - tx) + col[o1 + 3 + ch] * tx) * ty;
+          dd[o + ch] = c * sh * (1 - CREASE[ch] * f) + SHEEN[ch] * sp;
         }
-        K.l(pts, wid, '#9c6a52', { alpha: a0 * show, min: .6 });
-        K.l(rim, wid * .35, '#ecc3a6', { alpha: a0 * .6 * show, min: .5, bias: .2 });
+        dd[o + 3] = 255;
       }
     }
-    const lens = (size, lo = 6, hi = 2200) => ease((size * K.px - lo) / (lo * 2)) * (1 - ease((size * K.px - hi) / hi));
-    // Fine (vellus) hairs, lying low over the skin, each from its follicle.
-    const hairs = lens(30, 1, 900);
-    if (hairs > .01) for (const [i, v] of VELLUS.entries()) {
-      if (Math.hypot(v.x - mx, v.y - my) > R * 1.3 + 3000) continue;
-      K.e([v.x, v.y, 0], [v.w * 1.4, v.w * 1.1, 4], '#6e4535', { alpha: hairs * .7, flat: true });
-      K.chain(v.pts, v.pts.map((_, k) => v.w * .5 * (1 - k / 11)), '#ead6bd', { alpha: hairs * .8 });
-      if (!i) K.name(v.pts[5], 'Vellus hair · fine body hair', { focus: lens(30, 2, 300) * focusAt(4e-3, S), leader: true, size: 2e-3 });
-    }
-    // Sweat pores open on the surface.
-    const pores = lens(40, 3, 1500);
-    if (pores > .01) for (let k = 0; k < 30; k++) {
-      const x = (hash(k, 431) - .5) * 7000, y = (hash(k, 432) - .5) * 7000; if (Math.hypot(x - mx, y - my) > R * 1.2) continue;
-      K.e([x, y, 0], [26, 24, 3], '#7b4a3b', { alpha: pores * .75, flat: true });
-      if (k === 3) K.name([x, y, 0], 'Sweat pore', { focus: pores * focusAt(4e-3, S), leader: true, size: 1.6e-3 });
-    }
-    // Corneocytes: dead, flattened cells about 30 µm across, the top of the stratum corneum.
-    const flakes = lens(30, 7, 4000);
-    if (flakes > .01) {
-      const F = K.as(K.alpha * flakes);
-      for (const c of sheetCells(mx, my, Math.min(R, 900), 31, 7)) {
-        const lift = c.r > .9 ? 1.6 : 0;
-        F.p(c.pts.map(p => [p[0], p[1], lift]), tone(base, (c.q - .5) * .12 + (lift ? .08 : 0)), { plain: true, edge: lift ? '#f3d3bb' : '#a7735c', edgeAlpha: lift ? .8 : .55, edgeWidth: Math.min(1.6, .9 + .02 * K.px * 31), bias: lift ? 1 : .5 });
+    sc.putImageData(im, 0, 0); g.imageSmoothingEnabled = true; g.drawImage(SCRATCH, .5, .5, N, N, x0, y0, size, size);
+    g.lineCap = 'round'; g.lineJoin = 'round';
+    // Corneocytes, once they are a few pixels across.
+    const fp = FLAKE / texel;
+    if (fp > 7) {
+      const fl = flakesIn(x0, y0, x1, y1), edgeA = ease((fp - 7) / 14), full = ease((fp - 18) / 14);
+      if (full < 1) {
+        // Their outlines: each flake owns three of its six sides.
+        const p = new Path2D(); for (const f of fl) { p.moveTo(...f.cell[5]); for (let k = 0; k < 3; k++) p.lineTo(...f.cell[k]); }
+        g.lineWidth = Math.max(.5, texel * .7);
+        g.strokeStyle = `rgba(105,58,40,${(.1 * edgeA * (1 - full)).toFixed(3)})`; g.stroke(p);
+        g.save(); g.translate(L[0] * texel * .8, L[1] * texel * .8); g.strokeStyle = `rgba(255,238,224,${(.07 * edgeA * (1 - full)).toFixed(3)})`; g.stroke(p); g.restore();
       }
-      F.name([mx + 9, my - 13, 1], 'Corneocytes · dead skin cells, about 30 µm', { focus: lens(30, 25, 900) * focusAt(8e-5, S), leader: true, size: 6e-5 });
-      F.dim([mx - 15.5, my + 20, 1], [mx + 15.5, my + 20, 1], [0, 1, 0], my + 34, '30 µm', { focus: lens(30, 40, 700) * focusAt(8e-5, S) });
+      if (full > 0) {
+        const lit = new Path2D(), dark = new Path2D(), cast = new Path2D();
+        for (const f of fl) {
+          if (f.lifted && fp > 16) continue;
+          const n = f.pts.length;
+          for (let k = 0; k < n; k++) {
+            const a = f.pts[k], b = f.pts[(k + 1) % n], nx = b[1] - a[1], ny = a[0] - b[0], l = Math.hypot(nx, ny) || 1, out = nx * ((a[0] + b[0]) / 2 - f.x) + ny * ((a[1] + b[1]) / 2 - f.y) > 0 ? 1 : -1;
+            if ((nx * L[0] + ny * L[1]) * out > 0) { lit.moveTo(...a); lit.lineTo(...b); }
+            else { dark.moveTo(...a); dark.lineTo(...b); const ox = nx / l * out * 1.1, oy = ny / l * out * 1.1; cast.moveTo(a[0] + ox, a[1] + oy); cast.lineTo(b[0] + ox, b[1] + oy); }
+          }
+        }
+        g.lineWidth = 3.6; g.strokeStyle = `rgba(70,30,18,${(.05 * full).toFixed(3)})`; g.stroke(cast);
+        g.lineWidth = 1.5; g.strokeStyle = `rgba(70,30,18,${(.08 * full).toFixed(3)})`; g.stroke(cast);
+        // Each flake tilted and cupped a little its own way: lighter toward the light at its raised
+        // rim, darker away from it, over whatever lies under it.
+        g.globalCompositeOperation = 'soft-light';
+        for (const f of fl) {
+          if (f.lifted && fp > 16) continue;
+          const v = 128 + f.tilt * 36, r = FLAKE * .55, gr = g.createLinearGradient(f.x + L[0] * r, f.y + L[1] * r, f.x - L[0] * r, f.y - L[1] * r);
+          gr.addColorStop(0, `rgb(${Math.round(v + 22)},${Math.round(v + 22)},${Math.round(v + 22)})`); gr.addColorStop(.35, `rgb(${Math.round(v)},${Math.round(v)},${Math.round(v)})`); gr.addColorStop(1, `rgb(${Math.round(v - 20)},${Math.round(v - 20)},${Math.round(v - 20)})`);
+          g.globalAlpha = full * .7; g.fillStyle = gr; g.beginPath(); f.pts.forEach((p, k) => k ? g.lineTo(...p) : g.moveTo(...p)); g.closePath(); g.fill();
+        }
+        if (fp > 50) { const pat = grainOf(g); pat.setTransform?.(new DOMMatrix().scale(.35)); g.globalAlpha = .55 * ease((fp - 50) / 60); g.fillStyle = pat; g.fillRect(x0, y0, size, size); }
+        g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
+        g.lineWidth = Math.max(.3, texel * .8); g.strokeStyle = `rgba(100,52,34,${(.26 * full).toFixed(3)})`; g.stroke(dark);
+        g.lineWidth = Math.max(.38, texel * .9); g.strokeStyle = `rgba(255,243,232,${(.22 * full).toFixed(3)})`; g.stroke(lit);
+      }
     }
-    // Staphylococcus epidermidis, in grape-like clusters on the corneocytes.
-    const bugs = lens(1, 1.6, 400);
-    if (bugs > .01) for (const [n, cluster] of SKIN_STAPH.entries()) {
-      for (const c of cluster) K.e(c, [.5, .5, .5], '#e6dcae', { alpha: bugs });
-      if (!n) K.name(add(cluster[0], [0, 0, 1]), 'Staphylococcus epidermidis · about 1 µm', { focus: bugs * focusAt(8e-5, S), leader: true, size: 1.2e-5, priority: true });
+    // Where the grid is too coarse for a furrow, its floor is drawn as a line.
+    const bands = Array.from({ length: 6 }, () => new Path2D()), used = new Set();
+    for (let o = 0; o < S7.length; o += 7) {
+      const st = S7[o + 6]; if (st < 0) continue; const w = 9 + 36 * st; if (w > step * .9) continue;
+      const k = Math.min(5, Math.floor(st * 6)); bands[k].moveTo(S7[o], S7[o + 1]); bands[k].lineTo(S7[o + 2], S7[o + 3]); used.add(k);
+    }
+    for (const k of used) { const st = (k + .5) / 6, w = 9 + 36 * st; g.lineWidth = Math.max(texel * .8, w * .55); g.strokeStyle = `rgba(96,48,32,${((.04 + .16 * st) * Math.min(1, w * .55 / texel) * (1 - ease((w / step - .3) / .6))).toFixed(3)})`; g.stroke(bands[k]); }
+    // The openings of pores and follicles, when they are big enough to see into.
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+      const p = RELIEF.poreAt(i, j), h = RELIEF.hairAt(i, j) ? RELIEF.node(i, j) : null;
+      for (const [c, r] of [[p, 4.5], [h, 11]]) if (c && r > texel * .6 && c[0] > x0 - 30 && c[0] < x1 + 30 && c[1] > y0 - 30 && c[1] < y1 + 30) {
+        const gr = g.createRadialGradient(c[0] + L[0] * r * .3, c[1] + L[1] * r * .3, 0, c[0], c[1], r * 1.6);
+        gr.addColorStop(0, 'rgba(48,18,12,.75)'); gr.addColorStop(.55, 'rgba(70,30,20,.4)'); gr.addColorStop(1, 'rgba(90,45,30,0)');
+        g.fillStyle = gr; g.beginPath(); g.arc(c[0], c[1], r * 1.6, 0, TAU); g.fill();
+      }
     }
   }
-  // ── the living layers below it, each as the plane in focus passes ──
+  // The tiles: level L is 2^L tiles across 32.8 mm, each 256 pixels with a gutter.
+  const TILE = 256, GUT = 3, T0 = 32768, TILES = new Map(), POOL = [];
+  let tileFrame = 0, pending = [], LAYER = null, warm = null;
+  const tileKey = (L, i, j) => L * 1e8 + (i + 5000) * 1e4 + (j + 5000);
+  function makeTile(L, i, j) {
+    const T = T0 / 2 ** L, sc = TILE / T, c = POOL.pop() || canvasOf(TILE + 2 * GUT, TILE + 2 * GUT), g = c.getContext('2d');
+    g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.fillStyle = '#d1a080'; g.fillRect(0, 0, c.width, c.height);
+    g.setTransform(sc, 0, 0, sc, GUT - i * T * sc, GUT - j * T * sc);
+    paintRelief(g, i * T - GUT / sc, j * T - GUT / sc, T + 2 * GUT / sc, 1 / sc);
+    const t = { c, L, i, j, T, born: performance.now(), used: tileFrame };
+    TILES.set(tileKey(L, i, j), t);
+    if (TILES.size > (innerWidth < 700 ? 100 : 150)) {
+      const old = [...TILES.values()].filter(x => x.used < tileFrame - 1).sort((a, b) => a.used - b.used);
+      for (const x of old.slice(0, TILES.size - (innerWidth < 700 ? 90 : 135))) { TILES.delete(tileKey(x.L, x.i, x.j)); if (POOL.length < 12) POOL.push(x.c); }
+    }
+    return t;
+  }
+  // Paint waiting tiles for up to `ms` (at least one).
+  function paintSome(ms) {
+    const until = performance.now() + ms;
+    while (pending.length) { const [L, i, j] = pending.shift(); if (!TILES.has(tileKey(L, i, j))) makeTile(L, i, j); if (performance.now() > until) break; }
+  }
+  // Before the zoom reaches the skin, the coarse tiles round the middle are painted a few at a time.
+  function warmUp() {
+    if (!PAINT) return;
+    warm ??= [2, 3, 4, 5].flatMap(L => { const T = T0 / 2 ** L, r = [26e3, 11e3, 5e3, 2.4e3][L - 2], n = Math.ceil(r / T), out = []; for (let i = -n - 1; i <= n; i++) for (let j = -n - 1; j <= n; j++) { const d = Math.hypot((i + .5) * T, (j + .5) * T); if (d < r + T) out.push([L, i, j, d]); } return out.sort((a, b) => a[3] - b[3]); });
+    const until = performance.now() + 3;
+    while (warm.length && performance.now() < until) { const [L, i, j] = warm.shift(); if (!TILES.has(tileKey(L, i, j))) makeTile(L, i, j); }
+  }
+  // Lay the tiles that cover `box` on the plane mapped by M, at `alpha`, onto ctx.
+  function drawSurface(ctx, M, box, sight, cap, alpha) {
+    if (!PAINT) return;
+    tileFrame++;
+    const m = ctx.getTransform(), dev = Math.hypot(m.a, m.b) || 1, k = Math.max(Math.hypot(M[0], M[1]), Math.hypot(M[2], M[3]));
+    let L = clamp(Math.ceil(Math.log2(T0 * k * dev / TILE) - .45), 1, 16);
+    const span = L => { const T = T0 / 2 ** L; return [Math.floor(box[0] / T), Math.floor(box[1] / T), Math.floor(box[2] / T), Math.floor(box[3] / T)]; };
+    while (L > 1) { const s = span(L); if ((s[2] - s[0] + 1) * (s[3] - s[1] + 1) <= 90) break; L--; }
+    let g = ctx;
+    if (alpha < .995) {
+      LAYER ??= canvasOf(1, 1);
+      if (LAYER.width !== ctx.canvas.width || LAYER.height !== ctx.canvas.height) { LAYER.width = ctx.canvas.width; LAYER.height = ctx.canvas.height; }
+      g = LAYER.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, LAYER.width, LAYER.height); g.setTransform(m);
+    }
+    g.save(); g.transform(...M);
+    g.beginPath(); g.arc(sight.x, sight.y, cap, 0, TAU); g.clip();
+    g.globalAlpha = 1; g.fillStyle = '#d1a080'; g.fillRect(box[0], box[1], box[2] - box[0], box[3] - box[1]);
+    g.imageSmoothingEnabled = true;
+    const now = performance.now(), T = T0 / 2 ** L, [a0, b0, a1, b1] = span(L), want = [], cx = (box[0] + box[2]) / 2, cy = (box[1] + box[3]) / 2;
+    const blit = (t, sx, sy, sw, x, y, w) => { const e = sw / TILE * .8; g.drawImage(t.c, GUT + sx - e, GUT + sy - e, sw + 2 * e, sw + 2 * e, x - w * e / sw, y - w * e / sw, w + 2 * w * e / sw, w + 2 * w * e / sw); };
+    for (let i = a0; i <= a1; i++) for (let j = b0; j <= b1; j++) {
+      const t = TILES.get(tileKey(L, i, j)), fade = t ? clamp((now - t.born) / 220) : 0;
+      if (fade < 1) {
+        // A coarser tile stands in until this one is painted.
+        for (let up = 1; up <= 6 && L - up >= 0; up++) {
+          const A = TILES.get(tileKey(L - up, i >> up, j >> up)); if (!A) continue;
+          const n = 2 ** up, sw = TILE / n; A.used = tileFrame; g.globalAlpha = 1;
+          blit(A, (i - (i >> up) * n) * sw, (j - (j >> up) * n) * sw, sw, i * T, j * T, T); break;
+        }
+        if (!t) { const d = Math.hypot((i + .5) * T - cx, (j + .5) * T - cy); want.push([d, L, i, j]); if (L > 2) want.push([d + 1e9, Math.max(2, L - 3), i >> Math.min(3, L - 2), j >> Math.min(3, L - 2)]); }
+      }
+      if (t) { t.used = tileFrame; g.globalAlpha = fade; blit(t, 0, 0, TILE, i * T, j * T, T); }
+    }
+    g.restore();
+    if (g !== ctx) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = alpha; ctx.drawImage(LAYER, 0, 0); ctx.restore(); }
+    // Tiles still to paint: the coarse stand-ins first where nothing stands in, then the nearest.
+    const seen = new Set(); pending = want.sort((a, b) => a[0] - b[0]).map(w => w.slice(1)).filter(w => { const k = tileKey(...w); if (seen.has(k) || TILES.has(k)) return false; seen.add(k); return true; });
+    pending.sort((a, b) => (TILES.has(tileKey(a[0] - 3, a[1] >> 3, a[2] >> 3)) ? 1 : 0) - (TILES.has(tileKey(b[0] - 3, b[1] >> 3, b[2] >> 3)) ? 1 : 0));
+    paintSome(innerWidth < 700 ? 6 : 9);
+    // Fading tiles keep the frame drawing.
+    FADING = pending.length > 0 || [...TILES.values()].some(t => t.used === tileFrame && now - t.born < 240);
+  }
+  let FADING = false;
+  const busy = () => FADING;
+
+  // Fine (vellus) hairs, from the follicles at the crossings of the primary lines. They rise at a
+  // low angle and arch over; each casts a soft shadow.
+  function hairOf(i, j) {
+    const p = RELIEF.node(i, j), hero = i === RELIEF.HERO[0] && j === RELIEF.HERO[1];
+    const a = 2.5 + (hash(i, j, 92) - .5) * .8, len = hero ? 2100 : 900 + 1400 * hash(i, j, 93), w = hero ? 26 : 16 + 13 * hash(i, j, 94), rise = .36 + .22 * hash(i, j, 95), bend = (hash(i, j, 96) - .5) * .5;
+    const pts = []; for (let k = 0; k <= 9; k++) { const t = k / 9, along = len * t, side = len * bend * Math.sin(Math.PI * t) * .3, z = -12 + len * t * Math.tan(rise) * (1 - .62 * t);
+      pts.push([p[0] + Math.cos(a) * along - Math.sin(a) * side, p[1] + Math.sin(a) * along + Math.cos(a) * side, z]); }
+    return { pts, w, hero };
+  }
+  function drawHairs(B, K, box, S, fade) {
+    const k = B.px, wpx = 22 * k; if (wpx < .12 || fade < .01) return;
+    const q = [[box[0] - 2600, box[1] - 2600], [box[2] + 2600, box[1] - 2600], [box[0] - 2600, box[3] + 2600], [box[2] + 2600, box[3] + 2600]].map(p => RELIEF.toLat(...p));
+    const i0 = Math.floor(Math.min(...q.map(p => p[0]))), i1 = Math.ceil(Math.max(...q.map(p => p[0]))), j0 = Math.floor(Math.min(...q.map(p => p[1]))), j1 = Math.ceil(Math.max(...q.map(p => p[1])));
+    if ((i1 - i0) * (j1 - j0) > 40000) return;
+    const hairs = []; for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) if (RELIEF.hairAt(i, j)) hairs.push(hairOf(i, j));
+    const L = light2(), sh = [-L[0] * .8, -L[1] * .8], a = fade * ease((wpx - .12) / .6);
+    if (wpx < 1.4) {
+      // Thin hairs, all in one stroke each for their shadows and for themselves.
+      const sp = hairs.map(h => h.pts.map(p => K.pl.s([p[0] + p[2] * sh[0], p[1] + p[2] * sh[1], .5]))), hp = hairs.map(h => h.pts.map(K.pl.s));
+      const line = (ctx, list, upto) => { ctx.beginPath(); for (const pts of list) for (let n = 0; n <= upto; n++) n ? ctx.lineTo(pts[n][0], pts[n][1]) : ctx.moveTo(pts[n][0], pts[n][1]); };
+      K.f([box[0], box[1], .5], ctx => { ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.globalAlpha = K.alpha * a * .2; ctx.strokeStyle = '#4a2416'; ctx.lineWidth = Math.max(.5, wpx * 1.4); line(ctx, sp, 1); ctx.stroke(); });
+      K.f([box[0], box[1], 60], ctx => { ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.globalAlpha = K.alpha * a * .75; ctx.strokeStyle = '#cdb38f'; ctx.lineWidth = Math.max(.35, wpx); line(ctx, hp, 7); ctx.stroke();
+        ctx.lineWidth = Math.max(.3, wpx * .6); line(ctx, hp.map(p => p.slice(6)), 3); ctx.stroke(); });
+      return;
+    }
+    for (const h of hairs) {
+      const sp = h.pts.map(p => K.pl.s([p[0] + p[2] * sh[0], p[1] + p[2] * sh[1], .5])), hp = h.pts.map(K.pl.s), W = h.w * k;
+      // The shadow lies on the skin; the hair is drawn above it, at its own height.
+      // Under skylight the shadow is sharp only where the hair is close to the skin: it widens and fades as the hair rises.
+      K.f([h.pts[0][0], h.pts[0][1], .5], ctx => { ctx.strokeStyle = '#4a2416'; ctx.lineCap = 'round';
+        for (let n = 1; n < sp.length; n++) { const z = Math.max(0, (h.pts[n][2] + h.pts[n - 1][2]) / 2), al = .22 * Math.exp(-z / h.w); if (al < .015) break;
+          ctx.globalAlpha = K.alpha * a * al; ctx.lineWidth = Math.max(.6, W * (1.2 + z / h.w * .3)); ctx.beginPath(); ctx.moveTo(sp[n - 1][0], sp[n - 1][1]); ctx.lineTo(sp[n][0], sp[n][1]); ctx.stroke(); } });
+      K.f(h.pts[5], ctx => {
+        ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        const seg = (from, to, wk, ink, al) => { ctx.globalAlpha = K.alpha * a * al; ctx.strokeStyle = ink; ctx.lineWidth = Math.max(.35, W * wk); ctx.beginPath(); for (let n = from; n <= to; n++) n === from ? ctx.moveTo(hp[n][0], hp[n][1]) : ctx.lineTo(hp[n][0], hp[n][1]); ctx.stroke(); };
+        // Dark edges, the shaft, and a highlight along the side toward the light; thinner to the tip.
+        for (const [from, to, taper] of [[0, 6, 1], [6, 8, .72], [8, 9, .4]]) { seg(from, to, taper, '#8a6a4c', .55); seg(from, to, taper * .72, '#d8c09c', .8); }
+        if (W > 2.5) { ctx.save(); ctx.translate(L[0] * W * .18, L[1] * W * .18); seg(0, 7, .2, '#fff4e2', .5 * ease((W - 2.5) / 4)); ctx.restore(); }
+        // Close in, the overlapping scales of the cuticle, about 6 µm apart.
+        if (W > 14) { ctx.save(); ctx.setLineDash([.8 * k, 5.6 * k]); seg(0, 8, .8, '#6d5038', .22 * ease((W - 14) / 14)); ctx.restore(); }
+      }, h.w * 2);
+    }
+  }
+  // Staphylococcus epidermidis: cocci 0.5 to 1.5 µm (Microbe Online) in grape-like heaps on the
+  // flakes, most near their edges. Each heap grows by cells settling against the ones before.
+  const SKIN_STAPH = (() => { const out = [], random = seeded(4242);
+    for (const [cx, cy, n] of [[-12, 7, 24], [15, -11, 14], [-24, -18, 9], [28, 16, 18], [4, 26, 7], [-33, 21, 12], [38, -24, 10], [-6, -31, 16], [22, 36, 6]]) {
+      const cl = [[cx, cy, .5, .5]];
+      for (let k = 1; k < n; k++) for (let tries = 0; tries < 30; tries++) {
+        const b = cl[Math.floor(random() * cl.length)], r = .42 + .12 * random(), a = random() * TAU, u = .2 + .8 * random(), d = b[3] + r;
+        const p = [b[0] + Math.cos(a) * Math.sqrt(1 - u * u) * d, b[1] + Math.sin(a) * Math.sqrt(1 - u * u) * d, b[2] + u * d * .7];
+        if (p[2] - r < -.05 || cl.some(c => Math.hypot(c[0] - p[0], c[1] - p[1], c[2] - p[2]) < (c[3] + r) * .93)) continue;
+        if (p[2] - r > .2 && cl.filter(c => Math.hypot(c[0] - p[0], c[1] - p[1]) < c[3] + r && c[2] < p[2]).length < 1) continue;
+        cl.push([...p, r]); break;
+      }
+      out.push(cl);
+    }
+    return out; })();
+  // A few flakes near the middle lifting from one edge and curling a little.
+  function liftedFlake(f) {
+    const n = f.pts.length, side = Math.floor(hash(f.i, f.j, 230) * n), A = f.pts[side], Bv = f.pts[(side + 1) % n], h = 2.5 + 4.5 * hash(f.i, f.j, 231);
+    const ax = Bv[0] - A[0], ay = Bv[1] - A[1], al = Math.hypot(ax, ay), nx = -ay / al, ny = ax / al, far = Math.max(...f.pts.map(p => Math.abs((p[0] - A[0]) * nx + (p[1] - A[1]) * ny))) || 1;
+    return f.pts.map(p => { const t = Math.abs((p[0] - A[0]) * nx + (p[1] - A[1]) * ny) / far, pull = .1 * t * t; return [p[0] + (f.x - p[0]) * pull, p[1] + (f.y - p[1]) * pull, .3 + h * t ** 1.7]; });
+  }
+
+  function skinSurface(B, t, view) {
+    const S = view.S, focal = depthOf(view.C), on = surfaceOn(S, focal), M = planeMap(B, 0);
+    if (on < .01) { if (S < 2 && S > 4e-2) warmUp(); return; }
+    const sight = sightAt(B, view, 0), cap = sight.R * 2.4, box = planeBox(M, view, sight, cap), K = B.as(B.alpha * on), k = B.px;
+    B.f([sight.x, sight.y, 0], ctx => drawSurface(ctx, M, box, sight, cap, K.alpha), -.2);
+    // How strongly something `size` µm across shows: from `lo` pixels up, until it is `hi` pixels.
+    const lens = (size, lo, hi = 1e5) => ease((size * k - lo) / lo) * (1 - ease((size * k - hi) / hi));
+    drawHairs(B, K, box, S, 1);
+    const hero = hairOf(...RELIEF.HERO);
+    K.name(hero.pts[6], 'Vellus hair · fine body hair', { focus: lens(26, 1.2, 400) * focusAt(4e-3, S), leader: true, size: 2e-3 });
+    K.name([...RELIEF.FURROW, -10], 'Skin furrow · 20 to 100 µm deep', { focus: lens(60, 2, 800) * focusAt(3e-3, S), leader: true, size: 1.5e-3 });
+    K.name([...RELIEF.PORE, 0], 'Sweat pore', { focus: lens(40, 2.5, 600) * focusAt(2e-3, S), leader: true, size: 1e-3 });
+    // Flakes lifting off near the middle, in 3D, each with its shadow.
+    const fp = FLAKE * k, lift = ease((fp - 6) / 10);
+    if (lift > .01 && PAINT) {
+      const L = light2();
+      for (const f of flakesIn(-LIFT_R, -LIFT_R, LIFT_R, LIFT_R)) {
+        if (!f.lifted) continue;
+        const v = liftedFlake(f), sv = v.map(p => K.pl.s([p[0] - L[0] * p[2] * .9, p[1] - L[1] * p[2] * .9, .05])), pv = v.map(K.pl.s);
+        const hi = v.reduce((m, p, n) => p[2] > v[m][2] ? n : m, 0), lo = v.reduce((m, p, n) => p[2] < v[m][2] ? n : m, 0);
+        K.f([f.x, f.y, .1], ctx => { ctx.globalAlpha = K.alpha * lift * .3; ctx.fillStyle = '#5a2c1c'; ctx.beginPath(); sv.forEach((p, n) => n ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.fill(); });
+        K.f([f.x, f.y, 2], ctx => {
+          const c = skinColor(f.x, f.y), gr = ctx.createLinearGradient(pv[lo][0], pv[lo][1], pv[hi][0], pv[hi][1]);
+          gr.addColorStop(0, rgb(c, .93)); gr.addColorStop(.7, rgb(c, 1)); gr.addColorStop(1, rgb(c, 1.08));
+          ctx.globalAlpha = K.alpha * lift * .8; ctx.fillStyle = gr; ctx.beginPath(); pv.forEach((p, n) => n ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.fill();
+          ctx.lineJoin = 'round'; ctx.lineWidth = Math.max(.8, .9 * k); ctx.strokeStyle = '#fff1e2'; ctx.globalAlpha = K.alpha * lift * .7; ctx.beginPath();
+          // The raised edges catch the light.
+          for (let n = 0; n < v.length; n++) { const a = v[n], b = v[(n + 1) % v.length]; if (a[2] + b[2] > 1.2) { ctx.moveTo(pv[n][0], pv[n][1]); ctx.lineTo(pv[(n + 1) % v.length][0], pv[(n + 1) % v.length][1]); } }
+          ctx.stroke();
+          ctx.lineWidth = Math.max(.6, .5 * k); ctx.strokeStyle = '#8d5a40'; ctx.globalAlpha = K.alpha * lift * .45; ctx.beginPath(); pv.forEach((p, n) => n ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.stroke();
+        });
+      }
+    }
+    const named = flakeAt(0, -1);
+    K.name([named.x, named.y, 1], 'Corneocytes · dead skin cells, about 35 µm', { focus: lens(36, 18, 1200) * focusAt(1.6e-4, S), leader: true, size: 8e-5 });
+    K.dim([named.x - 18, named.y + 22, .5], [named.x + 18, named.y + 22, .5], [0, 1, 0], named.y + 34, '36 µm', { focus: lens(36, 40, 900) * focusAt(1.2e-4, S) });
+    // Staphylococcus epidermidis, each heap with the shade it casts.
+    const bugs = lens(1, 1.4, 500);
+    if (bugs > .01) for (const [n, cl] of SKIN_STAPH.entries()) {
+      const L = light2();
+      for (const [x, y, z, r] of cl) K.e([x - L[0] * (z + r) * .7, y - L[1] * (z + r) * .7, .02], [r * 1.15, r * 1.05, .05], '#6a3422', { alpha: bugs * .22 / (1 + z), flat: true });
+      for (const [x, y, z, r] of cl) K.e([x, y, z], [r, r * (1 + .25 * hash(x, y)), r], '#eee5d2', { alpha: bugs });
+      if (!n) K.name(add(cl[0], [0, 0, 1.4]), 'Staphylococcus epidermidis · about 1 µm', { focus: bugs * focusAt(8e-5, S), leader: true, size: 1.2e-5, priority: true });
+    }
+  }
+
+  // ── the living layers below it, one focal plane at a time ──
+  // Measured: the stratum corneum about 18 µm and the living epidermis about 57 µm thick on the
+  // back of the forearm (Sandby-Møller and others 2003). Seen en face by in-vivo confocal
+  // microscopy, granular cells are 25 to 35 µm across, spinous cells 15 to 25 µm and basal cells
+  // 7 to 12 µm, the basal ones bright with melanin and ringing the dark dermal papillae
+  // (Rajadhyaksha and others, J. Invest. Dermatol. 1999; Calzavara-Pinton and others, Photochem.
+  // Photobiol. 2008). The cells' outlines are a power diagram round jittered seeds; the colors,
+  // the granules and the number of planes are drawn.
   const LAYERS = [
-    [7, 30, 'corneum'], [13, 30, 'corneum'], [19, 29, 'corneum'], [23, 24, 'granular'], [28, 22, 'granular'],
-    [34, 13.5, 'spinous'], [42, 13, 'spinous'], [50, 12.5, 'spinous'], [58, 12, 'spinous'], [65, 11, 'spinous'], [72, 8.5, 'basal'],
+    [6, 34, 'corneum'], [12, 33, 'corneum'], [17, 31, 'corneum'], [22, 28, 'granular'], [27, 25, 'granular'],
+    [33, 20, 'spinous'], [40, 18, 'spinous'], [47, 16.5, 'spinous'], [54, 15, 'spinous'], [61, 13.5, 'spinous'], [67, 12, 'spinous'], [72, 9.6, 'basal'],
   ];
-  const INK = { corneum: ['#dcb79c', '#b38469'], granular: ['#c59683', '#8e5e55'], spinous: ['#b88690', '#7d5568'], basal: ['#a77689', '#6a4560'] };
-  // A dermal papilla beside the dividing cell, its capillary loop and the red blood cells in it.
-  const PAPILLA = [26, -14], LOOP = (() => { const pts = []; for (let k = 0; k <= 24; k++) { const a = Math.PI * k / 24; pts.push([PAPILLA[0] + Math.cos(a) * 7, PAPILLA[1] + Math.sin(a) * 2.5, -82 - 28 * (1 - Math.sin(a))]); } return pts; })();
+  // Fluorescence each plane gives: [cytoplasm, rim, detail].
+  const INK = { corneum: [[172, 134, 76], [236, 200, 140], [240, 210, 150]], granular: [[136, 104, 60], [206, 166, 108], [236, 196, 128]],
+    spinous: [[34, 98, 98], [96, 168, 160], [160, 220, 206]], basal: [[34, 88, 108], [90, 152, 176], [222, 150, 74]] };
+  // How strongly a plane d µm down shows: sharp at the focus, soon gone above it, fading below.
+  const planeOn = (d, focal) => d < focal ? Math.exp(-(((focal - d) / 3.4) ** 2)) : Math.exp(-(d - focal) / 5);
+  // Dermal papillae: the main one beside the dividing cell, with others about 60 to 90 µm off.
+  const PAPILLA = [-23, 2], PAPILLAE = [[-23, 2, 20], [-52, -44, 18], [-38, 52, 21], [74, 42, 19]];
+  const papillaAt = (p, d) => d < 62 ? 0 : p[2] * Math.sqrt(Math.min(1, (d - 62) / 18));
+  // The capillary loop in each papilla: up one limb, over and down the other, 7 µm across inside.
+  const loopOf = (p, n) => { const pts = [], a = hash(n, 41) * TAU, ux = Math.cos(a), uy = Math.sin(a);
+    for (let k = 0; k <= 32; k++) { const t = k / 32, th = Math.PI * t, x = Math.cos(th) * 4.6, rise = t < .3 ? t / .3 : t > .7 ? (1 - t) / .3 : 1, z = -98 + 30 * Math.sin(th) ** .55;
+      pts.push([p[0] + ux * x + Math.sin(t * 9 + n) * .5, p[1] + uy * x + Math.cos(t * 7 + n) * .5, z]); } return pts; };
+  const LOOP = loopOf(PAPILLAE[0], 0);
+  // The cells of each plane, made once: a power diagram, so that the dividing cell, its neighbor,
+  // the melanocyte and the papillae each have the room they need.
+  const MELANOCYTE = [12, -9];
+  // The neighbor's nucleus as it lies over the basal plane: its outline seen straight down.
+  const NEIGHBOR_NUCLEUS = (() => { const R = mul(T3(SKIN.rot), CELL_ROT), ax = [0, 1, 2].map(i => [R[i] * NUC.r[i], R[3 + i] * NUC.r[i]]);
+    const xx = ax.reduce((t, v) => t + v[0] * v[0], 0), xy = ax.reduce((t, v) => t + v[0] * v[1], 0), yy = ax.reduce((t, v) => t + v[1] * v[1], 0), m = (xx + yy) / 2, d = Math.sqrt(((xx - yy) / 2) ** 2 + xy * xy);
+    const c = times(apply(T3(SKIN.rot), sub(SKIN.neighbour, SKIN.P0)), 1e6);
+    return { x: c[0], y: c[1], r: Math.sqrt(m + d), e: Math.sqrt(Math.max(0, m - d)) / Math.sqrt(m + d), a: .5 * Math.atan2(2 * xy, xx - yy) }; })();
+  // Its dendrites: points [x, y, width] in the basal plane.
+  const MELANOCYTE_ARMS = (() => { const out = [], random = seeded(5151);
+    const grow = (x, y, a, w, l, depth) => { const pts = [[x, y, w]]; for (let m = 1; m <= 8; m++) { a += (random() - .5) * .45; x += Math.cos(a) * l / 8; y += Math.sin(a) * l / 8; pts.push([x, y, w * (1 - m / 9.5)]); if (depth && m === 4 && random() < .7) grow(x, y, a + (random() < .5 ? -1 : 1) * (.5 + .4 * random()), w * .5, l * .55, depth - 1); } out.push(pts); };
+    for (let n = 0; n < 5; n++) { const a = n * 1.27 + .5 + (random() - .5) * .5; grow(MELANOCYTE[0] + Math.cos(a) * 3, MELANOCYTE[1] + Math.sin(a) * 2.4, a, .55, 13 + 9 * random(), 1); }
+    return out; })();
+  function planeCells(d, s, kind) {
+    const R = kind === 'basal' ? 110 : kind === 'spinous' ? 140 : kind === 'granular' ? 170 : 200, seeds = [], holes = [], random = seeded(Math.round(d * 131 + 7));
+    if (kind === 'basal') holes.push([0, 0, 6.9, 'mitosis'], [0, 12, 6.2, 'neighbor'], [...MELANOCYTE, 4.2, 'melanocyte']);
+    if (kind !== 'basal' && Math.abs(d - 71) < 6) holes.push([0, 0, Math.sqrt(6.25 ** 2 - (d - 71) ** 2) + .6, 'mitosis']);
+    for (const p of PAPILLAE) { const r = papillaAt(p, d); if (r > 2) holes.push([p[0], p[1], r, 'papilla']); }
+    // Each hole: a seed weighted so its cell reaches out to the hole's radius, ringed by cells.
+    for (const [hx, hy, r, what] of holes) {
+      if (seeds.some(q => q.hole && Math.hypot(q.x - hx, q.y - hy) < 1)) continue;
+      const D = r + s * .5; seeds.push({ x: hx, y: hy, w: 2 * D * r - D * D, kind: what, hole: true });
+      const n = Math.max(5, Math.round(TAU * D / (s * .95))), a0 = random() * TAU;
+      for (let k = 0; k < n; k++) { const a = a0 + k * TAU / n, x = hx + Math.cos(a) * D, y = hy + Math.sin(a) * D;
+        if (holes.every(([ox, oy, or]) => (ox === hx && oy === hy) || Math.hypot(x - ox, y - oy) > or + s * .45) && !seeds.some(q => !q.hole && Math.hypot(q.x - x, q.y - y) < s * .6)) seeds.push({ x, y, w: 0, kind: 'cell' }); }
+    }
+    // Then the rest, wherever there is room.
+    const ring = seeds.filter(q => !q.hole);
+    for (let j = -Math.ceil(R / (s * .866)); j <= Math.ceil(R / (s * .866)); j++) for (let i = -Math.ceil(R / s) - 1; i <= Math.ceil(R / s); i++) {
+      const x = i * s + (j & 1) * s / 2 + (random() - .5) * .55 * s, y = j * s * .866 + (random() - .5) * .55 * s;
+      if (x * x + y * y < R * R && holes.every(([hx, hy, r]) => Math.hypot(x - hx, y - hy) > r + s * .5) && ring.every(q => Math.hypot(q.x - x, q.y - y) > s * .72)) seeds.push({ x, y, w: 0, kind: 'cell' });
+    }
+    // Each seed's cell: a big square cut by the half-planes of its neighbors.
+    const G = s * 1.5, grid = new Map(), keyOf = (x, y) => Math.floor(x / G) * 1e4 + Math.floor(y / G);
+    for (const q of seeds) if (!q.hole) { const k = keyOf(q.x, q.y); (grid.get(k) || grid.set(k, []).get(k)).push(q); }
+    const reach = 2, cells = [], big = seeds.filter(q => q.hole);
+    for (const p of seeds) {
+      let poly = [[p.x - 3 * s - 30, p.y - 3 * s - 30], [p.x + 3 * s + 30, p.y - 3 * s - 30], [p.x + 3 * s + 30, p.y + 3 * s + 30], [p.x - 3 * s - 30, p.y + 3 * s + 30]];
+      const gx = Math.floor(p.x / G), gy = Math.floor(p.y / G);
+      const near = big.filter(q => Math.hypot(q.x - p.x, q.y - p.y) < Math.sqrt(Math.max(0, q.w)) + s * 4);
+      for (let a = -reach; a <= reach; a++) for (let b = -reach; b <= reach + 1; b++) for (const q of b > reach ? (a ? [] : near) : grid.get((gx + a) * 1e4 + gy + b) || []) {
+        if (q === p) continue;
+        // Keep x where |x − p|² − wp ≤ |x − q|² − wq.
+        const nx = q.x - p.x, ny = q.y - p.y, c = (q.x * q.x + q.y * q.y - q.w - p.x * p.x - p.y * p.y + p.w) / 2, out = [];
+        for (let k = 0; k < poly.length; k++) {
+          const A = poly[k], Bp = poly[(k + 1) % poly.length], fa = A[0] * nx + A[1] * ny - c, fb = Bp[0] * nx + Bp[1] * ny - c;
+          if (fa <= 0) out.push(A);
+          if ((fa <= 0) !== (fb <= 0)) { const t = fa / (fa - fb); out.push([A[0] + (Bp[0] - A[0]) * t, A[1] + (Bp[1] - A[1]) * t]); }
+        }
+        poly = out; if (poly.length < 3) break;
+      }
+      if (poly.length < 3 || (!p.hole && Math.hypot(p.x, p.y) > R - s)) continue;
+      let ax = 0, ay = 0, area = 0;
+      for (let k = 0; k < poly.length; k++) { const A = poly[k], Bp = poly[(k + 1) % poly.length], cr = A[0] * Bp[1] - Bp[0] * A[1]; area += cr; ax += (A[0] + Bp[0]) * cr; ay += (A[1] + Bp[1]) * cr; }
+      const cx = ax / (3 * area), cy = ay / (3 * area), r = Math.sqrt(Math.abs(area) / 2 / Math.PI) * 1.0;
+      const inr = Math.min(...poly.map((A, k) => { const Bp = poly[(k + 1) % poly.length], ex = Bp[0] - A[0], ey = Bp[1] - A[1]; return Math.abs((cx - A[0]) * ey - (cy - A[1]) * ex) / (Math.hypot(ex, ey) || 1); }));
+      const nuc = kind === 'corneum' ? null : { r: Math.min(inr * .7, s * (kind === 'basal' ? .29 : kind === 'granular' ? .16 : .2)), e: kind === 'granular' ? .6 : .78 + .17 * random(), a: random() * Math.PI, dx: (random() - .5) * .1 * s, dy: (random() - .5) * .1 * s };
+      cells.push({ poly, cx, cy, r, inr, kind: p.kind, nuc, h: random(), h2: random() });
+    }
+    // The walls, each once, for the desmosomes along them.
+    const walls = [], seen = new Set(), round = v => Math.round(v * 20);
+    for (const c of cells) if (c.kind === 'cell') for (let k = 0; k < c.poly.length; k++) {
+      const A = c.poly[k], Bp = c.poly[(k + 1) % c.poly.length], key = [round(A[0]), round(A[1]), round(Bp[0]), round(Bp[1])], k1 = key.join(), k2 = [key[2], key[3], key[0], key[1]].join();
+      if (seen.has(k2) || Math.hypot(Bp[0] - A[0], Bp[1] - A[1]) < .8) continue; seen.add(k1); walls.push([A, Bp]);
+    }
+    // Desmosomes along each wall, about 0.4 to 0.9 µm apart (each some 0.2 to 0.5 µm across).
+    const rivets = [];
+    for (const [A, Bp] of walls) { const l = Math.hypot(Bp[0] - A[0], Bp[1] - A[1]), nx = (A[1] - Bp[1]) / l, ny = (Bp[0] - A[0]) / l; for (let u = .3 + .4 * random(); u < l - .3; u += .4 + .5 * random()) { const o = (random() - .5) * .16; rivets.push([A[0] + (Bp[0] - A[0]) * u / l + nx * o, A[1] + (Bp[1] - A[1]) * u / l + ny * o, .1 + .1 * random()]); } }
+    return { cells, walls, rivets };
+  }
+  const PLANES = new Map(), planeOf = (d, s, kind) => { let p = PLANES.get(d); if (!p) { p = planeCells(d, s, kind); PLANES.set(d, p); } return p; };
+  // A cell's outline drawn a little inside its wall, so the walls show as dark seams.
+  const inset = (c, g) => c.poly.map(([x, y]) => { const dx = x - c.cx, dy = y - c.cy, l = Math.hypot(dx, dy) || 1; return [x - dx / l * g, y - dy / l * g]; });
+  const tracePoly = (ctx, pts) => { pts.forEach((p, k) => k ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); };
+  const traceNucleus = (ctx, c, grow = 1) => { const n = c.nuc; ctx.moveTo(c.cx + n.dx + Math.cos(n.a) * n.r * grow, c.cy + n.dy + Math.sin(n.a) * n.r * grow); ctx.ellipse(c.cx + n.dx, c.cy + n.dy, n.r * grow, n.r * n.e * grow, n.a, 0, TAU, true); };
+  // Little granules within a cell, made once per cell: keratohyalin (granular) or melanin (basal, as a cap over the nucleus).
+  function granulesOf(c, kind) {
+    if (c.dots) return c.dots;
+    const out = [], random = seeded(Math.round(c.cx * 97 + c.cy * 31 + 5) >>> 0), n = c.nuc;
+    if (kind === 'granular') for (let k = 0; k < 90; k++) { const a = random() * TAU, d = Math.sqrt(random()) * c.inr * .92, x = c.cx + Math.cos(a) * d, y = c.cy + Math.sin(a) * d;
+      if (n && Math.hypot((x - c.cx - n.dx) / n.r, (y - c.cy - n.dy) / (n.r * n.e)) < 1.1) continue; out.push([x, y, .15 + .35 * random() ** 2]); }
+    if (kind === 'basal' && n) { const cx = c.cx + n.dx + Math.cos(c.h2 * TAU) * n.r * .25, cy = c.cy + n.dy + Math.sin(c.h2 * TAU) * n.r * .25; for (let k = 0; k < 130; k++) { const a = random() * TAU, d = Math.sqrt(random()) * n.r * .85; out.push([cx + Math.cos(a) * d, cy + Math.sin(a) * d * .8, .06 + .07 * random()]); } }
+    return (c.dots = out);
+  }
+  // Sparse bright specks, tinted a little, to add as grain.
+  let SPECKS = null;
+  const specks = () => { if (!SPECKS) { const N = 128, c = canvasOf(N, N), x = c.getContext('2d'), im = x.createImageData(N, N), r = seeded(313); for (let k = 0; k < N * N; k++) { const v = r() ** 4 * 170; im.data[k * 4] = v * .6; im.data[k * 4 + 1] = v; im.data[k * 4 + 2] = v * .9; im.data[k * 4 + 3] = 255; } x.putImageData(im, 0, 0); SPECKS = c; } return SPECKS; };
+  // One plane, in µm on the plane mapped by M, added as light.
+  function drawPlane(ctx, M, plane, kind, s, box, a, sharp, k) {
+    if (!PAINT || a < .01) return;
+    const cpx = s * k, [body, rim, dot] = INK[kind], gap = Math.max(.18, .6 / k);
+    const cells = plane.cells.filter(c => (c.kind === 'cell' || c.kind === 'neighbor') && c.cx + c.r > box[0] && c.cx - c.r < box[2] && c.cy + c.r > box[1] && c.cy - c.r < box[3]);
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.transform(...M); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    // Out of focus a plane loses its detail and its nuclei blur into the cytoplasm; when its cells
+    // are many on the screen they are filled evenly, close in each is brightest round its nucleus.
+    const det = ease((cpx - 22) / 30) * ease((sharp - .3) / .3), fine = ease((cpx - 70) / 60) * det, blur = 1 - sharp, many = cells.length > 260;
+    const nucleusOf = c => { if (c.nuc && c.kind === 'cell') traceNucleus(ctx, c); if (c.kind === 'neighbor') { const q = NEIGHBOR_NUCLEUS; ctx.moveTo(q.x + Math.cos(q.a) * q.r, q.y + Math.sin(q.a) * q.r); ctx.ellipse(q.x, q.y, q.r, q.r * q.e, q.a, 0, TAU, true); } };
+    if (many) { ctx.globalAlpha = a * .8; ctx.fillStyle = rgb(body, .8); ctx.beginPath(); for (const c of cells) { tracePoly(ctx, inset(c, gap * sharp)); nucleusOf(c); } ctx.fill('evenodd'); }
+    else for (const c of cells) {
+      // Brightest round the nucleus, where the mitochondria crowd, dimmer toward the wall.
+      const n = c.nuc, nx = c.cx + (n ? n.dx : 0), ny = c.cy + (n ? n.dy : 0), b = .7 + .35 * c.h, r0 = n ? n.r * 1.05 : c.r * .2;
+      const gr = ctx.createRadialGradient(nx, ny, r0, c.cx, c.cy, c.r * 1.25);
+      gr.addColorStop(0, rgb(body, b * 1.1)); gr.addColorStop(.45, rgb(body, b * .9)); gr.addColorStop(1, rgb(body, b * .55));
+      ctx.globalAlpha = a; ctx.fillStyle = gr; ctx.beginPath(); tracePoly(ctx, inset(c, gap * sharp)); nucleusOf(c); ctx.fill('evenodd');
+    }
+    // The nuclei: as the plane blurs they fill in; in focus they glow faintly, their edge soft, a nucleolus or two a little brighter.
+    if (blur > .02) { ctx.globalAlpha = a * Math.min(1, blur * 1.3) * .75; ctx.fillStyle = rgb(body, .75); ctx.beginPath(); for (const c of cells) nucleusOf(c); ctx.fill(); }
+    if (det > .01) {
+      if (!many) for (const c of cells) {
+        const n = c.nuc; if (!n || c.kind !== 'cell') continue; const nx = c.cx + n.dx, ny = c.cy + n.dy, ng = ctx.createRadialGradient(nx, ny, 0, nx, ny, n.r);
+        ng.addColorStop(0, rgb(body, .1)); ng.addColorStop(.75, rgb(body, .16)); ng.addColorStop(1, rgb(body, .42));
+        ctx.globalAlpha = a * det; ctx.fillStyle = ng; ctx.beginPath(); traceNucleus(ctx, c); ctx.fill();
+        if (fine > .01) { ctx.globalAlpha = a * fine * .5; ctx.fillStyle = rgb(body, .5); ctx.beginPath(); for (let m = 0; m < 1 + (c.h > .5); m++) { const u = (c.h2 + m * .4) * TAU, x = nx + Math.cos(u) * n.r * .35, y = ny + Math.sin(u) * n.r * .3; ctx.moveTo(x + n.r * .16, y); ctx.arc(x, y, n.r * .16, 0, TAU); } ctx.fill(); }
+      }
+      // The cytoplasm is grainy (mitochondria and keratin bundles).
+      if (det > .05) { ctx.save(); ctx.beginPath(); for (const c of cells) { tracePoly(ctx, inset(c, gap)); if (c.nuc && c.kind === 'cell') traceNucleus(ctx, c); } ctx.clip('evenodd');
+        const pat = ctx.createPattern(specks(), 'repeat'); pat.setTransform?.(new DOMMatrix().scale(.12)); ctx.globalAlpha = a * .32 * det; ctx.fillStyle = pat; ctx.fillRect(box[0], box[1], box[2] - box[0], box[3] - box[1]); ctx.restore(); }
+      // The cell's membrane, faintly brighter where it meets the wall.
+      ctx.globalAlpha = a * .22 * det; ctx.strokeStyle = rgb(rim, .8); ctx.lineWidth = Math.max(.2, .9 / k); ctx.beginPath();
+      for (const c of cells) tracePoly(ctx, inset(c, gap * 1.5)); ctx.stroke();
+      if (fine > .01) {
+        if (kind !== 'corneum') {
+          // Desmosomes: rivets across every wall.
+          ctx.globalAlpha = a * .5 * fine; ctx.fillStyle = rgb(rim); ctx.beginPath();
+          for (const [x, y, r] of plane.rivets) if (x > box[0] && x < box[2] && y > box[1] && y < box[3]) { ctx.moveTo(x + r * .8, y); ctx.arc(x, y, r * .8, 0, TAU); }
+          ctx.fill();
+          // Keratin bundles running from round the nucleus out to the desmosomes.
+          ctx.globalAlpha = a * .1 * fine; ctx.strokeStyle = rgb(rim); ctx.lineWidth = Math.max(.1, .6 / k); ctx.beginPath();
+          for (const c of cells) { if (!c.nuc || c.kind !== 'cell') continue; for (let m = 0; m < c.poly.length; m++) for (const u of [.25, .55, .8]) {
+            const A = c.poly[m], Bp = c.poly[(m + 1) % c.poly.length], ex = A[0] + (Bp[0] - A[0]) * u, ey = A[1] + (Bp[1] - A[1]) * u, ang = Math.atan2(ey - c.cy, ex - c.cx), sx = c.cx + c.nuc.dx + Math.cos(ang) * c.nuc.r * 1.15, sy = c.cy + c.nuc.dy + Math.sin(ang) * c.nuc.r * 1.15;
+            ctx.moveTo(sx, sy); ctx.quadraticCurveTo((sx + ex) / 2 + Math.sin(ang * 3 + c.h * 9 + u * 5) * .7, (sy + ey) / 2 + Math.cos(ang * 3 + c.h * 9 + u * 5) * .7, ex - Math.cos(ang) * gap * 1.4, ey - Math.sin(ang) * gap * 1.4); } }
+          ctx.stroke();
+        }
+        if (kind === 'granular' || kind === 'basal') {
+          // Keratohyalin granules, or the cap of melanin each basal cell holds over its nucleus.
+          ctx.globalAlpha = a * (kind === 'basal' ? .8 : .55) * fine; ctx.fillStyle = rgb(dot, .9); ctx.beginPath();
+          for (const c of cells) if (c.kind === 'cell') for (const [x, y, r] of granulesOf(c, kind)) { ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, TAU); }
+          ctx.fill();
+        }
+        if (kind === 'corneum') {
+          // The flakes overlap: the edge of the one below shows through as a fainter line.
+          ctx.globalAlpha = a * .2 * fine; ctx.strokeStyle = rgb(rim); ctx.lineWidth = Math.max(.3, .8 / k); ctx.beginPath();
+          for (const c of cells) { const sh = (c.h - .5) * 3; tracePoly(ctx, c.poly.map(([x, y]) => [x + sh + (c.cx - x) * .08, y - sh + (c.cy - y) * .08])); }
+          ctx.stroke();
+        }
+      }
+      if (kind === 'basal') {
+        // The melanin caps glow as a whole, under their granules.
+        ctx.globalAlpha = a * .32 * det; ctx.fillStyle = rgb(dot, .55); ctx.beginPath(); for (const c of cells) if (c.nuc && c.kind === 'cell') { const n = c.nuc, ca = c.h2 * TAU; ctx.moveTo(c.cx + n.dx + Math.cos(ca) * n.r * .25 + n.r * .8, c.cy + n.dy + Math.sin(ca) * n.r * .25); ctx.ellipse(c.cx + n.dx + Math.cos(ca) * n.r * .25, c.cy + n.dy + Math.sin(ca) * n.r * .25, n.r * .8, n.r * .66, n.a, 0, TAU); } ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+  // The papillary dermis: collagen fibers, which show by second-harmonic light (drawn violet).
+  const FIBERS = (() => { const random = seeded(9191), out = [];
+    for (let k = 0; k < 150; k++) { const x = (random() - .5) * 320, y = (random() - .5) * 320, a = random() * Math.PI, l = 18 + 40 * random(), w = .3 + .9 * random(), z = 78 + 16 * random(), pts = [];
+      for (let n = 0; n <= 12; n++) { const t = n / 12 - .5; pts.push([x + Math.cos(a) * l * t + Math.sin(t * 4 + k) * 2, y + Math.sin(a) * l * t + Math.cos(t * 3.5 + k) * 2]); }
+      out.push({ pts, w, z }); }
+    // Finer, looser ones inside each papilla.
+    for (const [n, p] of PAPILLAE.entries()) for (let k = 0; k < 22; k++) { const a = random() * Math.PI, r = random() * 12, c = random() * TAU, x = p[0] + Math.cos(c) * r, y = p[1] + Math.sin(c) * r, l = 6 + 12 * random(), pts = [];
+      for (let m = 0; m <= 12; m++) { const t = m / 12 - .5; pts.push([x + Math.cos(a) * l * t + Math.sin(t * 5 + k + n) * .8, y + Math.sin(a) * l * t + Math.cos(t * 4 + k) * .8]); }
+      out.push({ pts, w: .18 + .3 * random(), z: 68 + 8 * random(), inPapilla: n }); }
+    return out; })();
+
   function epidermis(B, t, view) {
     // Inside the dividing cell the layer around it steps back, so its spindle and chromosomes stand clear.
     const S = view.S, focal = depthOf(view.C), show = narrowing(S, 2.2e-4, 1.1e-4) * (1 - narrowing(S, 1.15e-5, 6.8e-6));
+    const cover = surfaceOn(S, focal);
+    // The planes' cells are worked out ahead, one a frame, while the zoom is still over the surface.
+    if (S < 5e-4 && S > 2e-5) { const next = LAYERS.find(([d]) => !PLANES.has(d)); if (next) planeOf(...next); }
     if (show < .01) return;
-    const mid = B.pl.local(SKIN.M);
+    const mid = B.pl.local(SKIN.M), k = B.px, strongest = {};
     const label = (on, c, text, size, stop) => B.name(c, text, { focus: on * focusAt(stop, S), leader: true, size });
-    const seen = new Set();
+    // The dark the planes glow in, under everything (the surface hides it until the focus goes below).
+    if (cover < .995) { const D = B.as(B.alpha * show), { x, y, R } = sightAt(B, view, -110);
+      D.disc([x, y, -110], [1, 0, 0], [0, 1, 0], R * 1.6, ctx => { ctx.globalAlpha = D.alpha; ctx.fillStyle = '#04060a'; ctx.beginPath(); ctx.arc(0, 0, 1, 0, TAU); ctx.fill(); }, D.pl.s([x, y, -110])[2] - 1e-3); }
     for (const [d, s, kind] of LAYERS) {
-      const a = show * inFocus(d, focal) * ease((s * B.px - 5) / 8); if (a < .012) continue;
-      const L = B.as(B.alpha * a), { x: mx, y: my, R } = sightAt(B, view, -d), [fill, wall] = INK[kind];
-      for (const c of sheetCells(mx, my, Math.min(R, 700), s, d * 13)) {
-        // The dividing cell and its neighbour stand in the basal layer on their own.
-        if (kind === 'basal' && (Math.hypot(c.c[0] - mid[0], c.c[1] - mid[1]) < 7.2 || Math.hypot(c.c[0] - mid[0], c.c[1] - mid[1] - 12) < 6.2)) continue;
-        L.p(c.pts.map(p => [p[0], p[1], -d]), tone(fill, (c.q - .5) * .14), { plain: true, edge: wall, edgeAlpha: .7, edgeWidth: Math.min(2, .7 + .012 * L.px * s) });
-        if (kind === 'corneum') continue;
-        const flat = kind === 'granular', nr = flat ? s * .17 : s * .22;
-        L.e([c.c[0] + (c.r - .5) * s * .12, c.c[1] + (c.q - .5) * s * .12, -d + .4], [nr * (flat ? 1.5 : 1), nr, nr * .7], kind === 'basal' ? '#5d4677' : '#6b5585', { alpha: flat ? .55 : .85, flat: true });
-        const fine = ease((s * L.px - 45) / 40); if (fine < .02) continue;
-        if (kind === 'granular') for (let k = 0; k < 9; k++) { const g = [c.c[0] + (hash(c.i, c.j, k) - .5) * s * .7, c.c[1] + (hash(c.j, c.i, k) - .5) * s * .7, -d + .5]; L.e(g, [.45, .45, .3], '#3f2a3b', { alpha: fine * .8 }); }
-        if (kind === 'spinous') for (let k = 0; k < 6; k++) { const p = c.pts[k], q = c.pts[(k + 1) % 6]; for (const u of [.3, .7]) L.e([p[0] + (q[0] - p[0]) * u, p[1] + (q[1] - p[1]) * u, -d + .3], [.32, .32, .25], '#e6c3cf', { alpha: fine * .75 }); }
-        if (kind === 'basal') for (let k = 0; k < 6; k++) { const g = [c.c[0] + (hash(c.i, k, 9) - .5) * s * .35, c.c[1] + s * .18 + (hash(k, c.j, 9) - .5) * s * .2, -d + 1.2]; L.e(g, [.35, .35, .25], '#4a2c22', { alpha: fine * .85 }); }
-      }
-      if (!seen.has(kind) && a > .3) {
-        seen.add(kind);
-        const at = [mx + R * .18, my + R * .12, -d];
-        if (kind === 'corneum') label(a, at, 'Stratum corneum · dead cells, about 18 µm deep', 4e-5, 8e-5);
-        if (kind === 'granular') label(a, at, 'Granular layer · cells filling with keratin', 4e-5, 4e-5);
-        if (kind === 'spinous') label(a, at, 'Spinous layer · cells joined by desmosomes', 4e-5, 4e-5);
-        if (kind === 'basal') label(a, [mid[0] - 9, mid[1] - 8, -d], 'Basal layer · where new skin cells are made', 2.4e-5, 2.4e-5);
-      }
+      const a = show * planeOn(d, focal) * ease((s * k - 4) / 8) * (1 - cover); if (a < .012) continue;
+      const sharp = Math.exp(-Math.abs(d - focal) / 3.2), M = planeMap(B, -d), sight = sightAt(B, view, -d), box = planeBox(M, view, sight, sight.R * 1.8), plane = planeOf(d, s, kind);
+      B.f([sight.x, sight.y, -d], ctx => drawPlane(ctx, M, plane, kind, s, box, a * B.alpha, sharp, k));
+      strongest[kind] = Math.max(strongest[kind] || 0, a);
     }
-    // A melanocyte among the basal cells, its branches reaching between them.
-    const basalOn = show * inFocus(72, focal);
+    // Each layer named at a fixed point of its own, so its name does not hop from plane to plane.
+    for (const [kind, at, text, size, stop] of [['corneum', [-14, 10, -12], 'Stratum corneum · dead cells, about 18 µm deep', 4e-5, 7e-5], ['granular', [10, -9, -25], 'Granular layer · cells filling with keratin', 4e-5, 5e-5],
+      ['spinous', [9, -7, -47], 'Spinous layer · cells joined by desmosomes', 4e-5, 4e-5], ['basal', [mid[0] - 9, mid[1] - 8, -72], 'Basal layer · where new skin cells are made', 2.4e-5, 2.4e-5]])
+      if (strongest[kind] > .05) label(ease((strongest[kind] - .05) / .3), at, text, size, stop);
+    // A melanocyte among the basal cells: bright with melanin, its branches reaching between them.
+    const basalOn = show * planeOn(72, focal) * (1 - cover);
     if (basalOn > .02) {
-      const c = [mid[0] - 14, mid[1] + 7, -71.5], M2 = B.as(B.alpha * basalOn);
-      M2.e(c, [3.2, 2.6, 2], '#3d2721');
-      for (let k = 0; k < 5; k++) { const a = k * 1.3 + .4, pts = [c]; for (let s = 1; s <= 4; s++) pts.push([c[0] + Math.cos(a + Math.sin(s) * .3) * s * 2.6, c[1] + Math.sin(a + Math.sin(s) * .3) * s * 2.6, -71.3]); M2.l(pts, .8 - k * .05, '#4b2f26', { min: .6 }); }
+      const c = [...MELANOCYTE, -71.6], M2 = B.as(B.alpha * basalOn), Mp = planeMap(B, -71.6), fine = ease((k - 8) / 14);
+      // Its dendrites: thin, tapering, forking once or twice, carrying melanosomes along them.
+      const arms = MELANOCYTE_ARMS;
+      M2.f(c, ctx => { if (!PAINT) return; ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.transform(...Mp); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        const g = ctx.createRadialGradient(c[0], c[1], .3, c[0], c[1], 4.6); g.addColorStop(0, 'rgb(112,72,34)'); g.addColorStop(.6, 'rgb(88,56,26)'); g.addColorStop(1, 'rgba(70,42,20,0)');
+        ctx.globalAlpha = M2.alpha; ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(c[0], c[1], 4.6, 3.6, .6, 0, TAU); ctx.fill();
+        for (const arm of arms) for (let m = 1; m < arm.length; m++) { ctx.globalAlpha = M2.alpha * .55; ctx.strokeStyle = 'rgb(120,76,36)'; ctx.lineWidth = arm[m][2]; ctx.beginPath(); ctx.moveTo(arm[m - 1][0], arm[m - 1][1]); ctx.lineTo(arm[m][0], arm[m][1]); ctx.stroke(); }
+        if (fine > .01) { ctx.globalAlpha = M2.alpha * .6 * fine; ctx.fillStyle = 'rgb(222,150,74)'; ctx.beginPath();
+          for (const arm of arms) for (let m = 1; m < arm.length; m++) for (let u = 0; u < 1; u += .2) { const p = arm[m - 1], q = arm[m], x = p[0] + (q[0] - p[0]) * u + (hash(m, u * 9, p[0]) - .5) * .4 * q[2], y = p[1] + (q[1] - p[1]) * u + (hash(u * 9, m, p[1]) - .5) * .4 * q[2], r = .06 + .06 * hash(x, y); ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, TAU); }
+          for (let m = 0; m < 160; m++) { const a = hash(m, 61) * TAU, d = Math.sqrt(hash(m, 62)) * 3.6, x = c[0] + Math.cos(a) * d, y = c[1] + Math.sin(a) * d * .8, r = .06 + .06 * hash(m, 63); if (Math.hypot(x - c[0] - .6, y - c[1] + .3) < 1.9) continue; ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, TAU); }
+          ctx.fill(); }
+        ctx.restore(); });
       M2.name(c, 'Melanocyte · makes the skin’s pigment', { focus: focusAt(2.4e-5, S), leader: true, size: 1.2e-5 });
-      // The neighbour: a basal cell between divisions, its nucleus intact.
+      // The neighbor: a basal cell between divisions, its nucleus intact (dark: nuclei hardly glow).
       const N = B.frame(add(THINGS[index.nucleus].centre, cellShift), CELL_ROT, 1e-6), Nn = N.as(N.alpha * basalOn);
-      Nn.e([0, 0, 0], [5.6, 5.6, 4.4], '#a77689', { alpha: .55 });
-      Nn.e([0, 0, 0], NUC.r, '#5d4677', { alpha: .9 });
-      Nn.e([.9, -.7, .4], [1.1, 1.1, .8], '#8a6fd6', { alpha: .5 });
+      Nn.e([0, 0, 0], NUC.r, '#17131f', { alpha: .92 });
+      Nn.e([0, 0, 0], times(NUC.r, 1.04), '#3b5f78', { alpha: .25, bias: -.6 });
+      const nb = B.pl.local(SKIN.neighbour), cap = Array.from({ length: 150 }, (_, n) => { const a = hash(n, 57) * TAU, r = Math.sqrt(hash(n, 58)) * 3.2; return [nb[0] + .8 + Math.cos(a) * r, nb[1] - .5 + Math.sin(a) * r * .8, .06 + .07 * hash(n, 59)]; });
+      const Mc = planeMap(B, nb[2] + 2.6);
+      B.f([nb[0], nb[1], nb[2] + 2.6], ctx => { if (!PAINT) return; ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.transform(...Mc); ctx.globalAlpha = B.alpha * basalOn * .7 * ease((k - 6) / 10); ctx.fillStyle = rgb(INK.basal[2], .9); ctx.beginPath(); for (const [x, y, r] of cap) { ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, TAU); } ctx.fill(); ctx.restore(); });
       Nn.name([2.4, 2.8, 1], 'Nucleus of a neighboring cell · not dividing', { focus: focusAt(1.5e-5, S), leader: true, size: 8e-6 });
     }
-    // The basement membrane under the basal layer, the dermis below, and a capillary loop.
-    const deep = show * inFocus(80, focal, 10);
+    // Under the basal layer: collagen of the dermis, and in each papilla a capillary loop with red blood cells in single file.
+    const deep = show * Math.exp(-Math.max(0, 73 - focal) / 6) * (1 - cover);
     if (deep > .02) {
-      const D = B.as(B.alpha * deep), { x: mx, y: my, R } = sightAt(B, view, -80);
-      D.disc([mx, my, -80], [1, 0, 0], [0, 1, 0], Math.min(R * 1.4, 900), ctx => { ctx.globalAlpha = D.alpha * .75; ctx.fillStyle = '#5b2c3b'; ctx.beginPath(); ctx.arc(0, 0, 1, 0, TAU); ctx.fill(); }, D.pl.s([mx, my, -95])[2]);
-      D.e([PAPILLA[0], PAPILLA[1], -80], [10, 8, 1], '#e7b6c4', { alpha: .45, flat: true });
-      D.l(LOOP, 3.2, '#9c2f3f', { alpha: .7, min: 1 });
-      for (let k = 0; k < 7; k++) { const p = LOOP[3 + k * 3]; D.e([p[0], p[1], p[2] + .5], [3.75, 3.75, 1.1], '#d0393f'); D.e([p[0], p[1], p[2] + 1.3], [1.7, 1.7, .4], '#a92a33', { alpha: .7 }); }
-      D.name(LOOP[12], 'Capillary loop in a dermal papilla', { focus: focusAt(2.4e-5, S) * deep, leader: true, size: 1.6e-5 });
-      D.name(LOOP[6], 'Red blood cell · about 7.5 µm', { focus: focusAt(1.5e-5, S) * deep, leader: true, size: 9e-6 });
+      // All the fibers in one pass, each on its own plane (their light adds, so their order does not matter).
+      const M0 = planeMap(B, -80), M1 = planeMap(B, -81), dz = [M1[4] - M0[4], M1[5] - M0[5]], sight = sightAt(B, view, -80), box = planeBox(M0, view, sight, sight.R * 1.4);
+      B.f([sight.x, sight.y, -86], ctx => { if (!PAINT) return; ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        for (const f of FIBERS) {
+          const a = deep * inFocus(f.z, focal, 10) * (f.inPapilla !== undefined ? 1 : .55); if (a < .02) continue;
+          const c = f.pts[6]; if (c[0] < box[0] - 40 || c[0] > box[2] + 40 || c[1] < box[1] - 40 || c[1] > box[3] + 40) continue;
+          const sharp = Math.exp(-Math.abs(f.z - focal) / 5), o = f.z - 80;
+          ctx.save(); ctx.transform(M0[0], M0[1], M0[2], M0[3], M0[4] + dz[0] * o, M0[5] + dz[1] * o);
+          ctx.globalAlpha = B.alpha * a * (.25 + .35 * sharp); ctx.strokeStyle = sharp > .5 ? 'rgb(108,86,190)' : 'rgb(64,50,120)'; ctx.lineWidth = f.w * (1 + (1 - sharp) * .8);
+          ctx.beginPath(); f.pts.forEach((p, n) => n ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke(); ctx.restore();
+        }
+        ctx.restore(); }, -.5);
+      const D = B.as(B.alpha * deep);
+      for (const [n, p] of PAPILLAE.entries()) {
+        const loop = n ? loopOf(p, n) : LOOP;
+        // The vessel's wall, faint, and its lumen.
+        D.f(loop[0], ctx => { if (!PAINT) return; const sp = loop.map(D.pl.s), w = 8.4 * k; ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+          const path = () => { ctx.beginPath(); sp.forEach((q, m) => m ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); };
+          ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = D.alpha * .3; ctx.strokeStyle = '#7a3f62'; ctx.lineWidth = w * 1.18; path(); ctx.stroke();
+          ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = D.alpha * .85; ctx.strokeStyle = '#1c0911'; ctx.lineWidth = w; path(); ctx.stroke(); ctx.restore(); }, -40);
+        for (let m = 0; m < 7; m++) {
+          // Red blood cells in single file, each a biconcave disc turned across the flow: a darker middle, a brighter rim.
+          const u = 3 + m * 4.4, i0 = Math.floor(u), q = loop[i0], r = loop[Math.min(32, i0 + 1)], at = add(q, times(sub(r, q), u - i0)), tan = unit(sub(r, q)), turn = frameOf(Math.abs(tan[2]) < .9 ? [0, 0, 1] : [1, 0, 0], tan);
+          const dim = Math.exp(-Math.abs(-at[2] - focal) / 9);
+          D.e(at, [3.75, 3.75, 1.1], '#8e1f28', { q: turn, alpha: .35 + .6 * dim });
+          D.e(add(at, times(B.eye(), 1.2)), [2, 2, .35], '#5a0f17', { q: turn, alpha: (.35 + .6 * dim) * .55 });
+        }
+      }
+      D.name(LOOP[16], 'Capillary loop in a dermal papilla', { focus: focusAt(2.4e-5, S) * deep, leader: true, size: 1.6e-5 });
+      D.name(LOOP[10], 'Red blood cell · about 7.5 µm', { focus: focusAt(1.5e-5, S) * deep, leader: true, size: 9e-6 });
     }
   }
   // ── the dividing cell: metaphase ──
@@ -2260,5 +2811,5 @@ const redSizes = (() => {
     zoom(ctx, w, h, W, 2.2, null, { centre: P.centre, only: ['pair', 'nucleosome'], measured: ['pair'] });
   }
 
-  return { zoom, still, layout, short, first, pick, named, referenceAt, STOPS, explorerStops, SIZES, THINGS, centreAt };
+  return { zoom, still, layout, short, first, pick, named, referenceAt, STOPS, explorerStops, SIZES, THINGS, centreAt, busy };
 })();

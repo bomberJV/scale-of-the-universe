@@ -43,6 +43,22 @@ CLASS = {'S1100': (2, 1.0), 'S1200': (1, .72), 'S1630': (1, .8), 'S1400': (0, .4
          'S1740': (0, .3), 'S1780': (0, .3), 'S1730': (0, .25)}
 
 
+# The river tunnels' portals (Lincoln, Holland, Queens-Midtown, Brooklyn-Battery), roughly, for the parts
+# of their routes that TIGER names by route number: those within 300 m of the line between them.
+TUNNELS = [((-74.0216, 40.7637), (-73.9965, 40.7606)), ((-74.0371, 40.7272), (-74.0075, 40.7259)),
+           ((-73.9750, 40.7466), (-73.9520, 40.7428)), ((-74.0145, 40.7036), (-74.0000, 40.6800))]
+TUNNEL_ROUTES = {'State Rte 495', 'I- 495', 'I- 78', 'I- 478', 'Holland Tunl Plz'}
+
+
+def in_tunnel(pts):
+    for a, b in TUNNELS:
+        a, b = np.array(metres(*a)), np.array(metres(*b))
+        e, n = metres(pts[:, 0], pts[:, 1]); p = np.stack([e, n], 1)
+        t = np.clip(((p - a) @ (b - a)) / ((b - a) @ (b - a)), 0, 1)
+        if (np.hypot(*(p - (a + t[:, None] * (b - a))).T) < 300).all(): return True
+    return False
+
+
 def read_tiger():
     import shapefile
     lines = {}
@@ -60,9 +76,9 @@ def read_tiger():
             if not k: skipped += 1; continue
             # Tunnels are dark from above.
             name = sr.record[named] or ''
-            if re.search(r'\bTunl\b|Tunnel', name): tunnels.add(name); continue
-            if c == '36061' and k[0] == 2: primaries.add(name)
             pts = np.array(sr.shape.points, float)
+            if re.search(r'\bTunl\b|Tunnel \(', name) or (name in TUNNEL_ROUTES and in_tunnel(pts)): tunnels.add(name); continue
+            if c == '36061' and k[0] == 2: primaries.add(name)
             parts = list(sr.shape.parts) + [len(pts)]
             for a, b in zip(parts[:-1], parts[1:]):
                 p = pts[a:b]

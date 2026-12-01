@@ -511,7 +511,8 @@ const redSizes = (() => {
   // about a hundred bristles some 12 mm across (40 are drawn), drifting.
   const PAPPUS = fib(80).filter(d => d[1] > .12 && d[1] < .75).slice(0, 40);
   function dandelion(B, t, view) {
-    const a = between(view.S, .25, .13, 9e-3, 6e-3); if (a < .01) return;
+    // In the explorer it leaves the frame as the zoom passes it, at about 2 cm, rather than fading.
+    const a = view.explorer ? narrowing(view.S, .25, .13) : between(view.S, .25, .13, 9e-3, 6e-3); if (a < .01) return;
     const H = B.as(B.alpha * a);
     for (const d of PAPPUS) H.l([[0, 0, 0], times(unit([d[0], d[1] * .6, d[2]]), 6.2)], .05, '#f4f1e6', { min: .5, alpha: .75 });
     H.l([[0, 0, 0], [0, -8.2, 0]], .09, '#d9d2b8', { min: .6 });
@@ -525,14 +526,10 @@ const redSizes = (() => {
   // front of the head. Hovering, its wings a blur of four positions.
   const FUZZ = fib(90);
   function bee(B, t, view) {
+    // The explorer's bee is drawn close (beeNear), and leaves the frame rather than fading.
+    if (view.explorer) return beeNear(B, t, view);
     const S = view.S, a = between(S, .6, .3, 1.3e-2, 9e-3); if (a < .01) return;
     const H = B.as(B.alpha * a);
-    if (view.explorer) {
-      const p = B.pl.s([0, 0, 0]), pan = 2 * p[0] / view.w - 1, vert = 2 * p[1] / view.h - 1;
-      const level = H.alpha * (1 - ease((Math.max(Math.abs(pan), Math.abs(vert)) - .76) / .38));
-      const apparentSize = 13 * B.px * p[3] / Math.min(view.w, view.h);
-      if (level > .008) view.bee = { pan: clamp(pan, -1, 1), depth: 1 - ease(Math.log(apparentSize / .022) / Math.log(16)), level };
-    }
     const leg = '#2a2016', amber = '#d8962e', dark = '#2a1f14';
     for (const s of SIDES) for (let k = 0; k < 3; k++) {
       const hip = [2.2 - k * .8, -1.3, s * .7], knee = [2.6 - k * 1.5, -2.6, s * 2.1], foot = [3.1 - k * 2.4, -3.7 - (k === 2 ? .4 : 0), s * 2.5 + Math.sin(t * 2 + k) * .1];
@@ -565,6 +562,7 @@ const redSizes = (() => {
   // Millimetres along local x: Culex pipiens, about 5 mm from head to the tip of the abdomen,
   // legs longer than the body, two narrow wings (drawn as a blur).
   function mosquito(B, t, view) {
+    if (view.explorer) return mosquitoNear(B, t, view);
     const S = view.S, a = between(S, .2, .1, 7e-3, 4.5e-3); if (a < .01) return;
     const H = B.as(B.alpha * a), body = '#8a7a62', dark = '#4a3f30';
     H.k([-3.6, -.1, 0], .22, [-.3, .05, 0], .38, body);                 // abdomen
@@ -581,6 +579,445 @@ const redSizes = (() => {
     }
     H.dim([-3.6, -.1, 0], [1.6, 0, 0], [0, 1, 0], 1.6, '5 mm', { focus: B.focus });
     H.name([-1.5, 1.2, 0], 'Mosquito · about 5 mm long', { focus: B.focus, leader: true });
+  }
+
+  // ── the explorer: the air over the walker's hand, from the bee down to the skin ─────────────
+  // Brandon, 2026-12-01: "the mosquito fades away while the size remains and it seems a little
+  // empty going into the bee". The fliers used to sit in the street's axes round a point 0.7 mm
+  // over the skin, and in those axes the mosquito was 3.5 mm inside the hand: the skin, fading in
+  // over it, hid it while its name and measure (drawn over everything) stayed. In the explorer
+  // they now sit in the axes of the air over the skin (AIR_ROT: x to the right of the frame, y up
+  // it, z out of the skin toward the eye), each at its own height above the skin, and none fades
+  // out as the frame narrows: each leaves the frame as the zoom passes it.
+  // `at` is metres from the point 0.7 mm over the skin where the zoom goes in; `rot`, in AIR_ROT.
+  // The leaf and the acorn, in the street's axes as in the film, but without fading while in the
+  // frame: the leaf comes down its spiral and is lifted back up by an eddy of the wind between the
+  // buildings, and the acorn drops at the speed a dropped acorn falls (it falls a metre in about
+  // half a second), starting and ending its drop out of the frame.
+  const settle = u => u < .72 ? ease(u / .72) : 1 - ease((u - .72) / .28);
+  const FLY_EXPLORER = {
+    leaf: time => {
+      const u = (time / 18) % 1, th = time / 9 * TAU, r = .11;
+      return { at: [r * Math.cos(th), .09 - settle(u) * .18, r * Math.sin(th) * .8], rot: mul(mul(rotY(-th), rotX(-.6 + .3 * Math.sin(time * 1.3))), rotZ(.5 * Math.sin(time * .8))), show: 1 };
+    },
+    acorn: time => { const s = ((time / 9 + .4) % 1) * 9, fall = Math.min(1, .5 * 9.8 * s * s / 1.1); return { at: [-.034, .55 - fall * 1.1, .01], rot: mul(rotZ(.5 + time * 6), rotX(time * 4)), show: 1 }; },
+  };
+  // A pose in those axes: heading in the frame, nose up toward the eye by `pitch`, rolled by `roll`.
+  function poseX(heading, pitch, roll) {
+    const cp = Math.cos(pitch), sp = Math.sin(pitch), x = [Math.cos(heading) * cp, Math.sin(heading) * cp, sp];
+    const y = unit(sub([0, 0, 1], times(x, sp))), z = cross(x, y), c = Math.cos(roll), s = Math.sin(roll), y2 = add(times(y, c), times(z, s));
+    return columns(x, y2, cross(x, y2));
+  }
+  const NEAR = {
+    // The bee hovers 5 mm over the skin, facing left, its head about 3 mm up and to the right of
+    // the point the zoom goes into and turned a little so that the eye nearer that point faces
+    // the camera: the zoom passes close by its head, which fills much of the frame from about
+    // 2 cm down to 5 mm, and leaves it at about 3.5 mm. It drifts a fraction of a millimeter, as
+    // a hovering bee does.
+    bee: time => ({ at: [.0073 + Math.sin(time * .83) * 1.6e-4 + Math.sin(time * 2.1) * 4e-5, .0047 + Math.sin(time * 1.21 + 1) * 1.3e-4, .0044 + Math.sin(time * .67) * 1.5e-4],
+      rot: poseX(Math.PI * 1.11 + Math.sin(time * .57) * .04, .16 + Math.sin(time * 1.07) * .02, .62 + Math.sin(time * .79) * .03), show: 1 }),
+    mosquito: time => ({ at: [-.0066 + Math.sin(time * 1.3) * 3e-4, -.0057 + Math.sin(time * 2.3) * 2.5e-4, .0025 + Math.sin(time * 1.9) * 2e-4],
+      rot: poseX(.72 + Math.sin(time * 1.7) * .06, .2, -.35), show: 1 }),
+    dandelion: time => ({ at: [-.0105 + Math.sin(time * .4) * 6e-4, .0062 + Math.sin(time * .63) * 4e-4, .0033], rot: rotZ(Math.sin(time * .7) * .16), show: 1 }),
+  };
+  // The convex hull of screen points (monotone chain).
+  function hullOf(pts) {
+    const P = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]), turn = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]), lo = [], hi = [];
+    for (const p of P) { while (lo.length > 1 && turn(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); }
+    for (let i = P.length - 1; i >= 0; i--) { const p = P[i]; while (hi.length > 1 && turn(hi[hi.length - 2], hi[hi.length - 1], p) <= 0) hi.pop(); hi.push(p); }
+    return lo.slice(0, -1).concat(hi.slice(0, -1));
+  }
+  // A colour lit or shaded by k (-1 to 1), in finer steps than `tone`, so a mesh shades smoothly.
+  const shades = new Map();
+  function shade(hex, k) {
+    k = Math.round(clamp(k, -.9, .9) * 64) / 64; const key = hex + k; let c = shades.get(key); if (c) return c;
+    const n = parseInt(hex.slice(1, 7), 16);
+    c = '#' + [n >> 16, n >> 8 & 255, n & 255].map(v => Math.round(k > 0 ? v + (255 - v) * k : v * (1 + k)).toString(16).padStart(2, '0')).join('');
+    if (shades.size < 4000) shades.set(key, c); return c;
+  }
+  // The screen ellipse of an ellipsoid (centre c, semi-axes r, turned by q in its frame).
+  function ellipseOf(pl, c, r, q) {
+    const M = q ? mul(pl.A, q) : pl.A, s = pl.s(c), f = s[3] * pl.view.px;
+    const b0 = [M[0] * r[0], M[1] * r[1], M[2] * r[2]].map(x => x * f), b1 = [M[3] * r[0], M[4] * r[1], M[5] * r[2]].map(x => -x * f);
+    const xx = dot(b0, b0), xy = dot(b0, b1), yy = dot(b1, b1), m = (xx + yy) / 2, d = Math.sqrt(((xx - yy) / 2) ** 2 + xy * xy);
+    return { x: s[0], y: s[1], z: s[2], r1: Math.sqrt(m + d), r2: Math.sqrt(Math.max(0, m - d)), th: .5 * Math.atan2(2 * xy, xx - yy) };
+  }
+  const inView = (view, x, y, r) => x + r > -20 && x - r < view.w + 20 && y + r > -20 && y - r < view.h + 20;
+  // A closed surface drawn as a lit mesh of the quads that face the eye (in one item, so the
+  // painter cannot cross them): P(u, v) for u, v in 0..1, `ink(u, v)` its colour.
+  function shell(B, P, nu, nv, ink, bias, o = {}) {
+    const pl = B.pl, N = pl.N, V = [], S = [], C = [];
+    for (let i = 0; i <= nu; i++) for (let j = 0; j < nv; j++) { const p = P(i / nu, j / nv); V.push(p); S.push(pl.s(p)); }
+    const at = (i, j) => i * nv + ((j % nv) + nv) % nv, H = unit([LIGHT3[0], LIGHT3[1], LIGHT3[2] + 1]);
+    for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
+      const a = V[at(i, j)], b = V[at(i + 1, j)], c = V[at(i + 1, j + 1)], d = V[at(i, j + 1)];
+      let n = unit(cross(sub(c, a), sub(b, d)));
+      const mid = times(add(add(a, b), add(c, d)), .25);
+      if (o.centre && dot(n, sub(mid, o.centre(i / nu))) < 0) n = times(n, -1);
+      const nv3 = apply(N, n); if (nv3[2] < -.02) continue;
+      const lit = Math.max(0, dot(nv3, LIGHT3)), spec = Math.max(0, dot(nv3, H)) ** 22;
+      const p = S[at(i, j)], q = S[at(i + 1, j + 1)]; if (!inView(pl.view, (p[0] + q[0]) / 2, (p[1] + q[1]) / 2, Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]))) continue;
+      C.push([p, S[at(i + 1, j)], q, S[at(i, j + 1)], shade(ink((i + .5) / nu, (j + .5) / nv), -.42 + .5 * lit + (o.gloss ?? .5) * spec + .12 * nv3[2])]);
+    }
+    const c0 = P(.5, 0);
+    B.f(o.at || c0, ctx => {
+      ctx.globalAlpha = B.alpha * (o.alpha ?? 1);
+      for (const [p, q, r, s, ink] of C) {
+        const cx = (p[0] + q[0] + r[0] + s[0]) / 4, cy = (p[1] + q[1] + r[1] + s[1]) / 4, g = v => { const dx = v[0] - cx, dy = v[1] - cy, d = Math.hypot(dx, dy) || 1; return [v[0] + dx / d * .55, v[1] + dy / d * .55]; };
+        const [a, b, c, d] = [g(p), g(q), g(r), g(s)];
+        ctx.fillStyle = ink; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.lineTo(c[0], c[1]); ctx.lineTo(d[0], d[1]); ctx.closePath(); ctx.fill();
+      }
+    }, bias);
+  }
+
+  // ── a honey bee worker, close ──
+  // Millimetres, the bee's own axes: x ahead, y up (its back), z to its side. Measured: a worker
+  // 12 to 15 mm long (drawn 13); its compound eye 2.4 mm long with about 5,400 facets, each
+  // 25 µm across, and ocelli 0.28 to 0.30 mm across (Streinzer and others, PLoS ONE 2013, for
+  // Apis mellifera workers); a span of 2.9 mm between the wing bases (the same); the forewing
+  // about 9 mm and the hind wing about 6.5 mm long; the wings beat about 230 times a second
+  // through about 90° when it hovers (Altshuler and others, PNAS 2005). The antenna is elbowed:
+  // a long scape, then the pedicel and ten flagellomeres in a worker. Pollen is carried home
+  // packed into the basket (corbicula) on the outside of each hind tibia, and caught in the
+  // branched (plumose) hairs that cover the body. Each leg ends in five tarsal segments, a pair
+  // of claws and a pad (the arolium). The colours are those of an Italian worker (amber bands),
+  // drawn; the vein pattern follows the honey bee's forewing (marginal cell, three submarginal
+  // cells), drawn from photographs.
+  const BEE = { hair: '#c7a46c', hairDark: '#5e4429', cuticle: '#241b14', leg: '#2a1f16', eye: '#4e4136', pollen: '#e3a73c', vein: '#4d3a26', mandible: '#7a4f22', amber: '#c98a33', band: '#2b1d12', pale: '#d2bb8e', dark: '#3a2818' };
+  const BEE_HAIRS = (() => { const r = seeded(808); return Array.from({ length: 2600 }, () => { const y = 2 * r() - 1, a = r() * TAU, s = Math.sqrt(1 - y * y); return [Math.cos(a) * s, y, Math.sin(a) * s, r(), r()]; }); })();
+  const HEAD_HAIRS = (() => { const r = seeded(809); const out = []; while (out.length < 320) { const y = 2 * r() - 1, a = r() * TAU, s = Math.sqrt(1 - y * y), d = [Math.cos(a) * s, y, Math.sin(a) * s];
+    if (Math.abs(d[2]) > .5 && d[1] > -.75 && d[1] < .8) continue; out.push([...d, r(), r()]); } return out; })();
+  // The forewing and hind wing, in millimetres: u along the span from the root, v across it, the
+  // leading edge at v = 0. Outlines, then veins.
+  const FOREWING = {
+    out: [[0, .08], [1, .3], [3, .38], [5.4, .33], [7.4, .08], [8.6, -.4], [9.05, -1.0], [8.85, -1.62], [8.15, -2.2], [7, -2.68], [5.5, -2.96], [4, -2.86], [2.8, -2.42], [2, -2.0], [1.3, -1.42], [.6, -.72], [0, -.22]],
+    veins: [[[0, .1], [1.2, .3], [3, .36], [4.6, .33]], [[0, 0], [1.5, .06], [3.2, .11], [4.45, .14]], [[4.45, .14], [4.7, .3]],
+      [[4.6, .32], [6, .22], [7.35, .02]], [[4.45, .14], [4.6, -.25], [5.45, -.44], [6.4, -.36], [7.35, .02]],
+      [[0, -.22], [1.2, -.52], [2.5, -.72]], [[2.5, -.72], [3.2, .11]], [[3.35, .1], [3.45, -.58], [4.6, -.25]],
+      [[3.45, -.58], [5.3, -1.0], [6.0, -1.2], [6.6, -1.42], [7.25, -1.66]], [[5.45, -.44], [5.3, -1.0]], [[6.12, -.39], [6.0, -1.2]], [[7.0, -.16], [6.8, -.8], [6.6, -1.42]],
+      [[2.5, -.72], [3.6, -1.2], [4.8, -1.42], [6.0, -1.65], [6.9, -1.98]], [[4.6, -.86], [4.8, -1.42]], [[5.8, -1.13], [6.0, -1.65]], [[4.8, -1.42], [5.3, -2.3]],
+      [[.2, -.4], [1.8, -1.25], [3.2, -1.9]], [[1.4, -.62], [1.6, -1.0]]],
+  };
+  const HINDWING = {
+    out: [[0, .05], [2, .16], [4.2, .14], [5.6, -.1], [6.4, -.6], [6.3, -1.2], [5.5, -1.7], [4, -1.92], [2.6, -1.8], [1.6, -1.4], [.9, -1.6], [.3, -1.0], [0, -.3]],
+    veins: [[[0, .02], [2, .1], [3.85, .1]], [[0, -.3], [1.2, -.5], [2.3, -.62]], [[2.3, -.62], [3.5, -.82], [5, -.95]], [[2.3, -.62], [3.6, -1.22]], [[2.3, -.62], [2.6, .05]], [[.2, -.5], [1.2, -1.2]]],
+  };
+  // Hooks (hamuli) on the hind wing's leading edge, where it hooks to the forewing.
+  const LOAD_DOTS = fib(46);
+  const HAMULI = Array.from({ length: 20 }, (_, k) => 3.85 + k * .03);
+  function beeNear(B, t, view) {
+    const S = view.S, H = B.as(B.alpha * narrowing(S, .6, .3)); if (H.alpha < .01) return;
+    const pl = B.pl, k = B.px, o = pl.s([0, 0, 0]), sizePx = 13 * k * o[3];
+    {
+      const pan = 2 * o[0] / view.w - 1, vert = 2 * o[1] / view.h - 1;
+      const level = H.alpha * (1 - ease((Math.max(Math.abs(pan), Math.abs(vert)) - .76) / .38)) * (1 - ease((sizePx / Math.min(view.w, view.h) - 9) / 9));
+      if (level > .008) view.bee = { pan: clamp(pan, -1, 1), depth: 1 - ease(Math.log(sizePx / Math.min(view.w, view.h) / .022) / Math.log(16)), level };
+    }
+    // Nothing of it in the frame: nothing to draw (every part is within 10 mm of its middle).
+    if (!inView(view, o[0], o[1], 10 * k * o[3])) return;
+    const N = pl.N, facing = n => apply(N, n)[2];
+    // ── the abdomen: six tergites, amber in front, dark behind, each with a dark rear margin and
+    // the front ones with a pale band of short hair. A mesh, lit, so the bands follow its curve.
+    const TB = [0, .1, .26, .42, .58, .73, .87, 1.001];
+    const abdInk = u => { let g = 0; while (u > TB[g + 1]) g++; const w = (u - TB[g]) / (TB[g + 1] - TB[g]);
+      if (w < .06 && g) return BEE.band; if (w > .8) return g < 4 ? BEE.band : '#1a120c'; if (w < .2 && g >= 2 && g <= 4) return BEE.pale; return g < 3 ? BEE.amber : g === 3 ? '#8e5a24' : BEE.dark; };
+    const prof = u => .3 + 1.88 * Math.sin(Math.PI * Math.min(1, Math.pow(u, .72) * .97 + .015)) ** .8;
+    const abdX = u => mix(-.45, -7.05, u), abdY = u => -.12 - .62 * u * u;
+    const abdPx = 6.6 * k * o[3], qa = clamp(Math.round(abdPx / 4.5), 10, 34);
+    shell(H, (u, v) => { const r = prof(u), th = v * TAU; return [abdX(u), abdY(u) + r * .86 * Math.cos(th), r * Math.sin(th)]; }, qa, Math.min(40, Math.round(qa * 1.2)), (u) => abdInk(u), 0,
+      { centre: u => [abdX(u), abdY(u), 0], gloss: .35 });
+    H.k([-6.95, -.66, 0], .12, [-7.32, -.74, 0], .025, '#1a120c');                         // the sting's tip
+    H.k([-.05, -.05, 0], .33, [-.6, -.12, 0], .38, BEE.cuticle);                            // the waist (petiole)
+    // ── the thorax: dark cuticle under a dense coat of tawny branched hairs.
+    const TC = [1.75, .22, 0], TR = [2.1, 1.82, 1.92];
+    H.e(TC, TR, '#6e5030');
+    H.k([3.55, .05, 0], .5, [3.95, .05, 0], .45, BEE.cuticle);                            // the neck
+    // ── the head: flat front to back, broad, its face to +x; compound eyes on its sides.
+    const HC = [4.72, .12, 0];
+    H.e(HC, [.82, 1.7, 1.92], BEE.cuticle, { bias: .1 });
+    H.e([5.02, -.92, 0], [.7, .92, 1.12], '#2c2118', { bias: .15 });
+    // Hairs: thorax, then head (fewer, paler on the face). Branches show once a hair is long
+    // enough to see them; pollen grains, caught in the branches, once a grain is a pixel across.
+    const hairs = (C, R, list, count, len, ink, back, bias) => {
+      const rp = Math.max(R[0], R[1], R[2]) * k * o[3]; if (rp < 5) return;
+      const n = Math.min(list.length, Math.round(count * clamp(rp * rp / 5000, .03, 1))), Lpx = len * k * o[3], seen = ease((rp - 5) / 10);
+      const base = [], tips = [], barbs = [], grains = [];
+      for (let i = 0; i < n; i++) {
+        const [dx, dy, dz, r1, r2] = list[i], nrm = unit([dx / R[0], dy / R[1], dz / R[2]]), fc = facing(nrm); if (fc < -.25) continue;
+        // Round the outline they stand out against the skin and make it soft; elsewhere most point at the eye and look short.
+        const p = add(C, [dx * R[0], dy * R[1], dz * R[2]]), L = len * (.75 + .5 * r1) * (fc < .35 ? 1.35 : 1), dir = unit(add(nrm, [back + (r2 - .5) * .7, .1, (r1 - .5) * .7]));
+        const q = add(p, times(dir, L)), sp = pl.s(p), sq = pl.s(q); if (!inView(view, sp[0], sp[1], Lpx * 1.5)) continue;
+        base.push(sp, sq);
+        if (Lpx > 18) for (let b = 0; b < 3; b++) { const f = .35 + b * .2, x = mix(sp[0], sq[0], f), y = mix(sp[1], sq[1], f), ang = (b % 2 ? .55 : -.55), dxs = (sq[0] - sp[0]) * .22, dys = (sq[1] - sp[1]) * .22, c = Math.cos(ang), s = Math.sin(ang);
+          barbs.push(x, y, x + dxs * c - dys * s, y + dxs * s + dys * c); }
+        if (i % 6 === 0 && r2 < .55) grains.push(mix(sp[0], sq[0], .8), mix(sp[1], sq[1], .8), r1);
+      }
+      const w = Math.max(.5, .009 * k * o[3]), gr = .014 * k * o[3], ga = ease((gr - .45) / .8);
+      H.f(C, ctx => {
+        ctx.lineCap = 'round'; ctx.globalAlpha = H.alpha * .55 * seen; ctx.strokeStyle = BEE.hairDark; ctx.lineWidth = w * 1.8; ctx.beginPath();
+        for (let i = 0; i < base.length; i += 2) { ctx.moveTo(base[i][0], base[i][1]); ctx.lineTo(mix(base[i][0], base[i + 1][0], .6), mix(base[i][1], base[i + 1][1], .6)); } ctx.stroke();
+        for (const [from, inkK] of [[0, ink], [2, tone(ink, .2)]]) { ctx.globalAlpha = H.alpha * .85 * seen; ctx.strokeStyle = inkK; ctx.lineWidth = w; ctx.beginPath();
+          for (let i = from; i < base.length; i += 4) { ctx.moveTo(base[i][0], base[i][1]); ctx.lineTo(base[i + 1][0], base[i + 1][1]); } ctx.stroke(); }
+        ctx.strokeStyle = ink; ctx.beginPath();
+        for (let i = 0; i < barbs.length; i += 4) { ctx.moveTo(barbs[i], barbs[i + 1]); ctx.lineTo(barbs[i + 2], barbs[i + 3]); }
+        ctx.stroke();
+        if (ga > .01) { ctx.globalAlpha = H.alpha * ga; ctx.fillStyle = BEE.pollen; ctx.beginPath(); for (let i = 0; i < grains.length; i += 3) { const r = gr * (.8 + .5 * grains[i + 2]); ctx.moveTo(grains[i] + r, grains[i + 1]); ctx.arc(grains[i], grains[i + 1], r, 0, TAU); } ctx.fill();
+          if (gr > 2) { ctx.globalAlpha = H.alpha * ga * .6; ctx.fillStyle = '#fff2c4'; ctx.beginPath(); for (let i = 0; i < grains.length; i += 3) { const r = gr * .3; ctx.moveTo(grains[i] - gr * .3 + r, grains[i + 1] - gr * .3); ctx.arc(grains[i] - gr * .3, grains[i + 1] - gr * .3, r, 0, TAU); } ctx.fill(); } }
+      }, bias);
+      return { n: base.length / 2, Lpx };
+    };
+    const coat = hairs(TC, TR, BEE_HAIRS, 1800, .42, BEE.hair, -.6, 2.3);
+    hairs(HC, [.82, 1.7, 1.92], HEAD_HAIRS, 320, .3, '#d6bd8c', .1, 1.2);
+    // ── the compound eyes, with their facets: a pattern of hexagons laid on the eye, 25 µm across.
+    for (const s of SIDES) {
+      const c = [4.88, .32, s * 1.5], r = [.6, 1.2, .52], q = rotX(s * -.12), E = ellipseOf(pl, c, r, q);
+      if (E.r1 < .4) continue;
+      const outN = apply(q, [0, 0, s]), outer = add(c, times(outN, r[2] * .7)), toEye = facing(outN), facetPx = .025 * k * o[3];
+      const s0 = pl.s(outer), su = pl.s(add(outer, apply(q, [.001, 0, 0]))), sv = pl.s(add(outer, apply(q, [0, .001, 0])));
+      const M = [su[0] - s0[0], su[1] - s0[1], sv[0] - s0[0], sv[1] - s0[1], s0[0], s0[1]];
+      H.f(c, ctx => {
+        blob(ctx, E.x, E.y, E.r1, Math.max(E.r2, .35), E.th, BEE.eye, H.alpha);
+        if (E.r1 < 3) return;
+        ctx.save(); ctx.beginPath(); ctx.ellipse(E.x, E.y, E.r1, Math.max(E.r2, .35), E.th, 0, TAU); ctx.clip();
+        const dev = facetPx * Math.hypot(ctx.getTransform().a, ctx.getTransform().b), pat = dev > 1.2 && toEye > .05 ? facetPattern(ctx) : null;
+        if (pat) { ctx.globalAlpha = H.alpha * ease((dev - 1.2) / 2) * ease(toEye / .35); ctx.transform(...M); ctx.scale(25 / 34.64, 25 / 34.64); ctx.fillStyle = pat; ctx.fillRect(-2400, -2400, 4800, 4800); }
+        ctx.restore(); ctx.save();
+        // The eye's curve: darker toward its rim, and the sky caught on it.
+        ctx.translate(E.x, E.y); ctx.rotate(E.th); ctx.scale(E.r1, Math.max(E.r2, .35));
+        const g = ctx.createRadialGradient(0, 0, .35, 0, 0, 1); g.addColorStop(0, 'rgba(10,8,6,0)'); g.addColorStop(1, 'rgba(10,8,6,.65)'); ctx.globalAlpha = H.alpha; ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 1, 0, TAU); ctx.fill();
+        const L = [LIGHT[0] * Math.cos(E.th) + LIGHT[1] * Math.sin(E.th), -LIGHT[0] * Math.sin(E.th) + LIGHT[1] * Math.cos(E.th)], h = ctx.createRadialGradient(L[0] * .45, L[1] * .45, 0, L[0] * .45, L[1] * .45, .45);
+        h.addColorStop(0, 'rgba(220,232,240,.24)'); h.addColorStop(1, 'rgba(220,232,240,0)'); ctx.fillStyle = h; ctx.beginPath(); ctx.arc(0, 0, 1, 0, TAU); ctx.fill();
+        ctx.restore();
+      }, .25);
+      // Fine hairs stand between the facets of a honey bee's eye.
+      if (facetPx > 2.5) { const hp = []; for (let i = 0; i < 70; i++) { const a = hash(i, s, 41) * TAU, rr = Math.sqrt(hash(i, s, 42)) * .92, p = add(c, apply(q, [Math.cos(a) * r[0] * rr, Math.sin(a) * r[1] * rr, s * r[2] * Math.sqrt(1 - rr * rr)])); hp.push([p, add(p, times(apply(q, [.02, .03, s]), .09))]); }
+        H.f(c, ctx => { ctx.globalAlpha = H.alpha * ease((facetPx - 2.5) / 3) * .6; ctx.strokeStyle = '#cdbb96'; ctx.lineWidth = Math.max(.4, .004 * k * o[3]); ctx.beginPath(); for (const [a, b] of hp) { const p = pl.s(a), q2 = pl.s(b); ctx.moveTo(p[0], p[1]); ctx.lineTo(q2[0], q2[1]); } ctx.stroke(); }, .3); }
+      if (facing([0, 0, s]) > 0) H.name(outer, 'Compound eye · about 5,400 facets', { focus: B.alpha * ease((E.r1 * 2 - 50) / 40) * (1 - ease((E.r1 * 2 - 700) / 300)), leader: true, size: 2.4e-3 * clamp(E.r1 * 2 / 120, .5, 3) });
+    }
+    // The three ocelli on the top of the head, the middle one in front.
+    const ocPx = .3 * k * o[3];
+    for (const [c, r] of [[[4.86, 1.58, 0], .15], [[4.5, 1.76, .36], .14], [[4.5, 1.76, -.36], .14]]) {
+      H.e(c, [r * .8, r, r], '#120d0a', { bias: .45 });
+      if (ocPx > 3) H.e(add(c, [.03, .07, .03]), [.035, .035, .035], '#e6eef4', { bias: .5, alpha: .8 * ease((ocPx - 3) / 4), flat: true });
+    }
+    H.name([4.6, 1.85, 0], 'Ocelli · three simple eyes', { focus: B.alpha * ease((ocPx - 7) / 8) * (1 - ease((ocPx - 160) / 80)), leader: true, size: 1.5e-3 * clamp(ocPx / 20, .5, 3) });
+    // Antennae: scape to the elbow, then the pedicel and ten flagellomeres.
+    for (const s of SIDES) {
+      const so = [5.38, .3, s * .28], el = [6.25, .98, s * .58];
+      H.k(so, .085, el, .07, BEE.leg, { bias: .3 });
+      const ctrl = [6.95, 1.35, s * .95], tip = [7.55, .95, s * 1.3], at = u => add(add(times(el, (1 - u) ** 2), times(ctrl, 2 * u * (1 - u))), times(tip, u * u));
+      let prev = el;
+      for (let j = 1; j <= 11; j++) { const u = j === 1 ? .07 : .07 + (j - 1) / 10 * .93, p = at(u); H.k(prev, j === 1 ? .075 : .068, p, j === 1 ? .07 : .062, j === 1 ? '#33261a' : BEE.leg, { bias: .3 }); prev = p; }
+    }
+    // Mandibles (smooth, spoon-shaped in a worker) and the labrum between them.
+    H.e([5.5, -1.38, 0], [.13, .17, .32], '#2a1d13', { bias: .2 });
+    for (const s of SIDES) { H.k([5.3, -1.45, s * .55], .2, [5.62, -1.76, s * .13], .12, BEE.mandible, { bias: .25 }); H.e([5.63, -1.77, s * .12], [.09, .07, .1], '#3a2414', { bias: .3 }); }
+    // ── legs: coxa, femur, tibia, the long first tarsal segment, four small ones, two claws.
+    const claws = (a, b, s) => { const d = unit(sub(b, a)), side = unit(cross(d, [0, 1, 0])); H.e(b, [.06, .045, .06], '#c9b48a', { bias: .05 });
+      for (const sg of [-1, 1]) H.l([b, add(b, add(times(d, .1), times(side, sg * .07))), add(b, add(times(d, .13), add(times(side, sg * .1), [0, -.06, 0])))], .025, '#140e09', { min: .4 }); };
+    const legs = [
+      [[3.0, -1.15, .55], [3.6, -2.2, 1.5], [4.3, -2.9, 2.0], [4.8, -3.25, 2.2], [5.35, -3.45, 2.3]],
+      [[1.9, -1.45, .8], [2.25, -2.75, 2.35], [1.35, -3.75, 3.3], [.75, -4.2, 3.7], [.15, -4.45, 3.9]],
+      [[1.0, -1.45, .7], [.25, -2.75, 2.3], [-2.4, -3.45, 3.15], [-3.55, -3.7, 3.4], [-4.35, -3.85, 3.5]]];
+    for (const s of SIDES) for (const [g, [hip, knee, ankle, tar, end]] of legs.entries()) {
+      const P = p => [p[0], p[1], s * p[2]], hind = g === 2;
+      H.k(P(hip), .3, P(knee), .2, '#2e2218', { bias: -.2 });
+      H.k(P(knee), .19, P(ankle), hind ? .34 : .16, '#2e2218', { bias: -.15 });
+      H.k(P(ankle), hind ? .3 : .12, P(tar), hind ? .26 : .1, BEE.leg, { bias: -.1 });
+      if (.2 * k * o[3] > 5) { const fur = ease((.2 * k * o[3] - 5) / 6), list = [];
+        for (const [a, b] of [[P(hip), P(knee)], [P(knee), P(ankle)]]) { const d = unit(sub(b, a)), n1 = unit(cross(d, [0, 0, 1])), n2 = cross(d, n1);
+          for (let m = 0; m < 16; m++) { const u = (m + .5) / 16, th = hash(m, g, s) * TAU, rad = add(times(n1, Math.cos(th)), times(n2, Math.sin(th))), root = add(add(a, times(sub(b, a), u)), times(rad, .17)); list.push([root, add(root, add(times(rad, .22), times(d, .14)))]); } }
+        H.f(P(knee), ctx => { ctx.globalAlpha = H.alpha * fur * .8; ctx.strokeStyle = '#8f7350'; ctx.lineWidth = Math.max(.5, .01 * k * o[3]); ctx.lineCap = 'round'; ctx.beginPath(); for (const [a, b] of list) { const p = pl.s(a), q2 = pl.s(b); ctx.moveTo(p[0], p[1]); ctx.lineTo(q2[0], q2[1]); } ctx.stroke(); }, -.08); }
+      const segs = [0, .27, .5, .7, .86, 1].map(u => add(P(tar), times(sub(P(end), P(tar)), u)));
+      for (let j = 1; j < segs.length; j++) H.k(segs[j - 1], .075, segs[j], .065, '#33271b', { bias: -.05 });
+      claws(segs[4], segs[5], s);
+      if (hind) {
+        // The pollen basket: the hollow outer face of the hind tibia, fringed with long curved
+        // hairs, holding a pellet of pollen packed with nectar.
+        const d = unit(sub(P(ankle), P(knee))), n1 = unit(cross(d, [0, 1, 0])), n2 = cross(d, n1), q = columns(d, n2, times(n1, s > 0 ? 1 : -1));
+        const out = times(n1, s > 0 ? 1 : -1), c = add(add(P(knee), times(sub(P(ankle), P(knee)), .58)), times(out, .32));
+        H.e(c, [1.0, .62, .5], BEE.pollen, { q, bias: .1 });
+        const lp = 2 * k * o[3];
+        if (lp > 40) { const dots = []; for (const f of LOAD_DOTS) { const p = add(c, apply(q, [f[0] * 1.0, f[1] * .62, f[2] * .5])); if (dot(apply(N, apply(q, [f[0] / 1.0, f[1] / .62, f[2] / .5])), [0, 0, 1]) > .1) dots.push(p); }
+          H.f(c, ctx => { ctx.globalAlpha = H.alpha * ease((lp - 40) / 40) * .5; ctx.fillStyle = '#f6cf6a'; ctx.beginPath(); for (const p of dots) { const sp = pl.s(p), r = .06 * k * o[3]; ctx.moveTo(sp[0] + r, sp[1]); ctx.arc(sp[0], sp[1], r, 0, TAU); } ctx.fill(); }, .15); }
+        if (lp > 25) for (let i = 0; i < 9; i++) for (const sg of [-1, 1]) {
+          const u = .25 + i * .08, root = add(add(P(knee), times(sub(P(ankle), P(knee)), u)), times(n2, sg * .28));
+          H.l([root, add(root, add(times(n2, sg * .32), times(out, .25))), add(root, add(times(n2, sg * .2), times(out, .62)))], .012, '#b28a55', { min: .4, alpha: .8 * ease((lp - 25) / 30), bias: .12 });
+        }
+        if (facing([0, 0, s]) > 0) H.name(c, 'Pollen basket · a load of pollen', { focus: B.alpha * ease((lp - 30) / 30) * (1 - ease((lp - 600) / 300)), leader: true, size: 2e-3 * clamp(lp / 80, .5, 3) });
+      }
+    }
+    // The tegulae, small plates over the wing bases.
+    for (const s of SIDES) H.e([2.45, 1.32, s * 1.38], [.3, .12, .22], '#6b4a26', { bias: .6 });
+    // ── the wings: hovering, they beat about 230 times a second through about 90°, far faster
+    // than a frame, so they show as a blur over the stroke, clearest where each stroke turns.
+    const wing = (root, W, phi, s, alpha, veins, bias) => {
+      const span = [-Math.cos(phi), .1, s * Math.sin(phi)], chord = [Math.sin(phi), 0, s * Math.cos(phi)];
+      const at = ([u, v]) => add(root, add(times(span, u), times(chord, v)));
+      const out = W.out.map(at); H.p(out, '#e6eef6', { alpha, plain: true, edge: BEE.vein, edgeAlpha: veins ? .55 : .12, edgeWidth: .5, bias });
+      if (!veins) return;
+      const lines = W.veins.map(l => l.map(at));
+      H.f(root, ctx => { ctx.globalAlpha = H.alpha * veins; ctx.strokeStyle = BEE.vein; ctx.lineCap = ctx.lineJoin = 'round'; ctx.lineWidth = Math.max(.5, .035 * k * o[3]); ctx.beginPath();
+        for (const l of lines) l.forEach((p, i) => { const sp = pl.s(p); i ? ctx.lineTo(sp[0], sp[1]) : ctx.moveTo(sp[0], sp[1]); }); ctx.stroke(); }, bias + .01);
+    };
+    const flick = Math.sin(t * 9.3) * .02;
+    for (const s of SIDES) {
+      // The blur: the area the wings sweep, one soft sheet each, brighter toward the turns.
+      const sweep = [], hind = [];
+      for (let j = 0; j <= 6; j++) { const phi = .52 + j / 6 * 1.57 + flick, span = [-Math.cos(phi), .1, s * Math.sin(phi)], chord = [Math.sin(phi), 0, s * Math.cos(phi)];
+        for (const [W, root, list] of [[FOREWING, [2.45, 1.42, s * 1.32], sweep], [HINDWING, [1.6, 1.32, s * 1.2], hind]]) for (const [u, v] of W.out) { const sp = pl.s(add(root, add(times(span, u), times(chord, v)))); list.push([sp[0], sp[1]]); } }
+      for (const [list, a, z] of [[hind, .05, 2.9], [sweep, .07, 3]]) { const hull = hullOf(list); H.f([2, 1.4, s * 3], ctx => { ctx.globalAlpha = H.alpha * a; ctx.fillStyle = '#e3ecf4'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#e3ecf4'; ctx.beginPath(); hull.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.fill();
+        ctx.globalAlpha = H.alpha * a * .5; ctx.lineWidth = Math.max(1, .25 * k * o[3]); ctx.stroke(); }, z); }
+      for (const phi of [.52 + flick, 2.09 + flick]) { wing([1.6, 1.32, s * 1.2], HINDWING, phi, s, .05, .2, 2.95); wing([2.45, 1.42, s * 1.32], FOREWING, phi, s, .06, .28, 3.05); }
+    }
+    H.dim([-7.32, -.74, 0], [5.66, -1.76, 0], [0, -1, 0], 5.2, '13 mm', { focus: B.focus });
+    H.name([.5, 3.2, 0], 'Western honey bee worker · 12 to 15 mm', { focus: B.focus, leader: true });
+    if (coat && coat.Lpx > 12) H.name(add(TC, [.4, TR[1] + .3, -.6]), 'Branched hairs · they catch pollen', { focus: B.alpha * ease((coat.Lpx - 16) / 14) * (1 - ease((coat.Lpx - 260) / 160)), leader: true, size: 1.2e-3 * clamp(coat.Lpx / 30, .5, 3) });
+  }
+  // The facets as a repeating tile: flat-topped hexagons 20 px a side (34.64 px across), three
+  // columns and three rows to a 60 × 104 px tile; small, made once.
+  let FACETS = null;
+  function facetPattern(ctx) {
+    if (FACETS || !PAINT) return FACETS;
+    const c = canvasOf(60, 104), g = c.getContext('2d'), a = 20, h = Math.sqrt(3) * a;
+    for (let i = -1; i <= 4; i++) for (let j = -1; j <= 4; j++) {
+      const x = i * 1.5 * a, y = j * h + (i & 1 ? h / 2 : 0);
+      const gr = g.createRadialGradient(x - 4, y - 5, 1, x, y, a); gr.addColorStop(0, 'rgba(176,164,148,.6)'); gr.addColorStop(.6, 'rgba(84,72,60,.25)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = gr; g.beginPath(); for (let m = 0; m < 6; m++) { const th = m * Math.PI / 3; g[m ? 'lineTo' : 'moveTo'](x + a * Math.cos(th), y + a * Math.sin(th)); } g.closePath(); g.fill();
+      g.strokeStyle = 'rgba(8,6,4,.95)'; g.lineWidth = 4.2; g.stroke();
+    }
+    FACETS = ctx.createPattern(c, 'repeat'); return FACETS;
+  }
+
+  // ── a mosquito (Culex pipiens), close ──
+  // Millimetres, its own axes: about 5 mm from the head to the tip of the abdomen; the proboscis
+  // about 2 mm more; legs longer than the body; two narrow scaled wings, beating far faster than a
+  // frame (a blur); a pale band at the front of each segment of the abdomen. Drawn.
+  function mosquitoNear(B, t, view) {
+    const S = view.S, H = B.as(B.alpha * narrowing(S, .2, .1)); if (H.alpha < .01) return;
+    const pl = B.pl, k = B.px, o = pl.s([0, 0, 0]); if (!inView(view, o[0], o[1], 7 * k * o[3])) return;
+    const brown = '#7a6448', dark = '#3e3326', pale = '#d9ccb0';
+    const px = 3.3 * k * o[3], q = clamp(Math.round(px / 10), 6, 18);
+    shell(H, (u, v) => { const x = mix(-.25, -3.6, u), r = .06 + .36 * Math.sin(Math.PI * Math.min(1, u * .95 + .04)) ** .7, th = v * TAU; return [x, -.08 * u + r * .85 * Math.cos(th), r * Math.sin(th)]; }, q, Math.max(8, q),
+      u => { const w = (u * 7.5) % 1; return w < .22 ? pale : u > .9 ? dark : brown; }, 0, { centre: u => [mix(-.25, -3.6, u), -.08 * u, 0], gloss: .3 });
+    H.e([.45, .18, 0], [.78, .62, .55], '#8a6c45');                                        // the thorax, its golden scales
+    H.e([.55, .55, 0], [.55, .22, .4], '#a8875a', { bias: .1, alpha: .7 });
+    H.e([1.38, .02, 0], [.3, .3, .3], dark, { bias: .05 });                                   // the head
+    for (const s of SIDES) H.e([1.45, .06, s * .16], [.18, .22, .14], '#1b1612', { bias: .1 });
+    H.k([1.62, -.04, 0], .05, [3.4, -.5, 0], .022, dark, { bias: .1 });                        // the proboscis
+    for (const s of SIDES) {
+      H.k([1.6, .02, s * .05], .03, [2.05, -.1, s * .08], .025, dark, { bias: .12 });           // palps
+      H.l([[1.6, .1, s * .1], [2.3, .3, s * .3], [3.0, .25, s * .45]], .03, dark, { min: .5, bias: .1 });   // antennae
+      for (let g = 0; g < 3; g++) {
+        const hip = [.7 - g * .3, -.25, s * .25], knee = [[1.8, -1.0, s * 1.4], [.2, -1.3, s * 1.9], [-1.4, -.9, s * 1.6]][g], ank = [[3.2, -2.2, s * 2.2], [-.6, -3.0, s * 3.2], [-3.4, -2.2, s * 2.6]][g], end = [[4.4, -3.1, s * 2.6], [-1.6, -4.4, s * 3.8], [-5.2, -3.0, s * 3.0]][g];
+        H.k(hip, .07, knee, .05, dark); H.k(knee, .045, ank, .03, dark); H.k(ank, .028, end, .016, dark);
+        H.e(knee, [.06, .06, .06], pale, { bias: .02 });
+      }
+      for (let j = 0; j < 6; j++) {
+        const phi = .4 + (j + .5) / 6 * 1.7 + Math.sin(t * 13) * .03, span = [-Math.cos(phi), .1, s * Math.sin(phi)], chord = [Math.sin(phi), 0, s * Math.cos(phi)], out = [];
+        for (let m = 0; m < 12; m++) { const th = m / 12 * TAU, u = 1.6 + 1.6 * Math.cos(th), v = .36 * Math.sin(th) * (1 - .2 * Math.cos(th)); out.push(add([.6, .55, s * .2], add(times(span, u), times(chord, v)))); }
+        H.p(out, '#e4eef6', { alpha: j === 0 || j === 5 ? .09 : .045, plain: true, edge: '#8a8070', edgeAlpha: j === 0 || j === 5 ? .35 : .08, edgeWidth: .5, bias: 1 });
+      }
+    }
+    H.dim([-3.6, -.1, 0], [1.6, 0, 0], [0, 1, 0], 1.6, '5 mm', { focus: B.focus });
+    H.name([-1.5, 1.2, 0], 'Mosquito · about 5 mm long', { focus: B.focus, leader: true });
+  }
+
+  // ── on the skin and just over it, as the zoom closes in ──
+  // Micrometres in AIR_ROT, from the point 0.7 mm over the skin (the skin is at z = -700).
+  // Measured: a house dust mite 0.2 to 0.3 mm long with a striated cuticle (Wikipedia: House dust
+  // mite); a cotton fiber about 20 µm wide (12 to 38), a flat ribbon with 50 to 100 twists to the
+  // inch (University of Melbourne, Grimwade Centre; Cotton Incorporated); corneocytes 30 to 40 µm
+  // across (Wikipedia: Corneocyte), a flake of a few hundred of them; rock salt, the city's
+  // de-icing salt, halite, which breaks along three faces at right angles (Wikipedia: Halite;
+  // NYC Department of Design and Construction). Where each lies and their shapes are drawn.
+  const SKIN_Z = -700;
+  const FIBER = (() => { const ctl = [[-7400, 400, 0], [-4800, -250, 0], [-2700, -950, 0], [-1150, -1580, 0], [250, -1960, 0], [1250, -2080, 25], [1750, -2200, 150], [2050, -2420, 330]], out = [];
+    for (let i = 0; i < ctl.length - 1; i++) { const p0 = ctl[Math.max(0, i - 1)], p1 = ctl[i], p2 = ctl[i + 1], p3 = ctl[Math.min(ctl.length - 1, i + 2)];
+      for (let m = 0; m < 10; m++) { const u = m / 10, u2 = u * u, u3 = u2 * u; out.push([0, 1, 2].map(a => .5 * (2 * p1[a] + (-p0[a] + p2[a]) * u + (2 * p0[a] - 5 * p1[a] + 4 * p2[a] - p3[a]) * u2 + (-p0[a] + 3 * p1[a] - 3 * p2[a] + p3[a]) * u3))); } }
+    out.push(ctl[ctl.length - 1]); return out.map(([x, y, z]) => [x, y, SKIN_Z + 10 + z]); })();
+  const FIBER_S = FIBER.reduce((acc, p, i) => { acc.push(i ? acc[i - 1] + Math.hypot(p[0] - FIBER[i - 1][0], p[1] - FIBER[i - 1][1], p[2] - FIBER[i - 1][2]) : 0); return acc; }, []);
+  const FIBER_NAMED = FIBER.reduce((b, p) => Math.hypot(p[0], p[1]) < Math.hypot(b[0], b[1]) ? p : b);
+  const FLAKE_OUT = Array.from({ length: 15 }, (_, i) => { const a = i / 15 * TAU, r = 190 + 70 * hash(i, 501) - 30 * Math.cos(a * 2); return [Math.cos(a) * r * 1.15, Math.sin(a) * r * .8]; });
+  const SALT = (() => { const r = seeded(77), h = [650, 500, 380], c = []; for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) c.push([x * h[0] * (1 + (r() - .5) * .14), y * h[1] * (1 + (r() - .5) * .14), z * h[2] * (1 + (r() - .5) * .1)]);
+    c[7] = times(c[7], .82); return c; })();
+  const SALT_FACES = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]];
+  function nearHand(B, t, view) {
+    // All of it is over a millimetre from the middle: nothing is left in a frame under 0.4 mm.
+    const S = view.S, k = B.px; if (S > .3 || S < 4e-4) return;
+    const sizeOn = (um, lo, hi) => ease((um * k - lo) / lo) * (1 - ease((um * k - hi) / hi));
+    // A cotton fiber off his sleeve, dyed navy, lying across the skin, its end lifting.
+    const wpx = 20 * k;
+    if (wpx > .08) {
+      const L = light2(), on = ease((wpx - .08) / .4), pts = FIBER.map(p => B.pl.s(p)), sh = FIBER.map(p => B.pl.s([p[0] - L[0] * (p[2] - SKIN_Z) * .8, p[1] - L[1] * (p[2] - SKIN_Z) * .8, SKIN_Z + 1]));
+      B.f([0, -1500, SKIN_Z + 5], ctx => {
+        ctx.lineCap = ctx.lineJoin = 'round';
+        ctx.globalAlpha = B.alpha * on * .25; ctx.strokeStyle = '#4a2416'; ctx.lineWidth = Math.max(.6, wpx * 1.1); ctx.beginPath(); sh.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke();
+        if (wpx < 3.5) { ctx.globalAlpha = B.alpha * on * .9; ctx.strokeStyle = '#2d3c66'; ctx.lineWidth = Math.max(.55, wpx); ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke(); return; }
+        // Close, a flat ribbon twisting: narrow where it shows its edge, a highlight where it turns.
+        for (let i = 1; i < pts.length; i++) {
+          const a = pts[i - 1], b = pts[i], len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / len, ny = (b[0] - a[0]) / len;
+          if (!inView(view, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, len / 2 + wpx)) continue;
+          const steps = Math.min(400, Math.max(1, Math.round(len / 3)));
+          for (let m = 0; m < steps; m++) {
+            const u0 = m / steps, u1 = (m + 1) / steps, tw = .4 + .6 * Math.abs(Math.cos(mix(FIBER_S[i - 1], FIBER_S[i], u0) / 340 * Math.PI));
+            const x0 = mix(a[0], b[0], u0), y0 = mix(a[1], b[1], u0), x1 = mix(a[0], b[0], u1), y1 = mix(a[1], b[1], u1), half = wpx / 2 * tw;
+            ctx.globalAlpha = B.alpha; ctx.fillStyle = ctx.strokeStyle = tone('#2d3c66', -.25 + .4 * tw); ctx.lineWidth = .6; ctx.beginPath(); ctx.moveTo(x0 + nx * half, y0 + ny * half); ctx.lineTo(x1 + nx * half, y1 + ny * half); ctx.lineTo(x1 - nx * half, y1 - ny * half); ctx.lineTo(x0 - nx * half, y0 - ny * half); ctx.closePath(); ctx.fill(); ctx.stroke();
+            if (tw < .55) { ctx.globalAlpha = B.alpha * .45; ctx.fillStyle = '#9fb0d6'; ctx.beginPath(); ctx.arc(x0, y0, Math.max(.6, half * .5), 0, TAU); ctx.fill(); }
+          }
+        }
+      }, 0);
+      B.name(FIBER_NAMED, 'Cotton fiber · about 20 µm wide', { focus: ease((wpx - .7) / .9) * (1 - ease((wpx - 40) / 40)), leader: true, size: 1.2e-3 });
+    }
+    // A house dust mite, carried out on clothing, crawling slowly on the skin.
+    {
+      const a = t * TAU / 70, c = [-760 + Math.cos(a) * 55, -1300 + Math.sin(a) * 40, SKIN_Z], head = a + Math.PI / 2 + .2, M = B.child(c, rotZ(head)), body = 300 * k;
+      if (body > .6) {
+        const pace = t * 2.2, on = ease((body - .6) / 1.5), K = M.as(M.alpha * on), cream = '#e7dcc2';
+        K.e([0, 0, 2], [175, 130, 2], '#5a2c1c', { alpha: .18, flat: true });                           // its shade
+        for (const s of SIDES) for (let g = 0; g < 4; g++) {
+          const x = [95, 55, -40, -85][g], dir = g < 2 ? 1 : -1, ph = pace + g * 1.6 + (s > 0 ? Math.PI : 0), lift = Math.max(0, Math.sin(ph)) * 10, sw = Math.cos(ph) * 14 * dir;
+          const hip = [x, s * 85, 45], knee = [x + dir * 45 + sw * .5, s * 165, 50 + lift], foot = [x + dir * 95 + sw, s * 205, 6 + lift * .4];
+          K.k(hip, 13, knee, 9, '#d9c69e'); K.k(knee, 9, foot, 5, '#cdb88f'); K.k(foot, 5, add(foot, [dir * 22, s * 8, -4]), 2.5, '#b8a27a');
+        }
+        K.e([0, 0, 62], [150, 108, 58], cream, { alpha: .94 });
+        K.e([168, 0, 42], [38, 30, 22], '#d5bf94', { bias: 2 });
+        for (const s of SIDES) K.l([[-120, s * 40, 70], [-230, s * 70, 90], [-310, s * 95, 80]], 1.8, '#d8c9a8', { min: .4, alpha: .8 });
+        for (const s of SIDES) K.l([[20, s * 100, 80], [60, s * 170, 110]], 1.5, '#d8c9a8', { min: .4, alpha: .7 });
+        // Its cuticle's fine ridges, like a fingerprint.
+        if (body > 45) { const lines = []; for (let m = -6; m <= 6; m++) { const l = []; for (let x = -135; x <= 135; x += 15) { const y = m * 15 + 5 * Math.sin(x / 28 + m), e = 1 - (x / 150) ** 2 - (y / 108) ** 2; if (e > .03) l.push([x, y, 62 + 58 * Math.sqrt(e) + .5]); } if (l.length > 1) lines.push(l); }
+          for (const l of lines) K.l(l, 1.1, '#9d8e72', { min: .4, alpha: .45 * ease((body - 45) / 40), bias: 2 }); }
+        K.dim([-150, -140, 62], [190, -140, 62], [0, -1, 0], 170, '0.3 mm', { focus: sizeOn(300, 16, 300), short: true });
+        K.name([0, 0, 125], 'House dust mite · about 0.3 mm', { focus: sizeOn(300, 14, 320), leader: true, size: 6e-4 });
+      }
+    }
+    // A flake of dead skin, a few hundred corneocytes stuck together, lifting at one edge.
+    {
+      const c = [-1900, 320, SKIN_Z], F = B.child(c, rotZ(.5)), sz = 420 * k;
+      if (sz > .8) {
+        const on = ease((sz - .8) / 2), lift = ([x, y]) => [x, y, 3 + 45 * ease((x + 120) / 330) ** 2], out = FLAKE_OUT.map(lift), L = light2();
+        F.p(out.map(p => [p[0] - L[0] * p[2] * .9, p[1] - L[1] * p[2] * .9, 1]), '#5a2c1c', { alpha: .22 * on, plain: true });
+        F.p(out, '#efe5d8', { alpha: .82 * on, plain: true, edge: '#fff8ee', edgeAlpha: .7, edgeWidth: .8 });
+        if (sz > 60) { const cells = []; for (let i = -6; i <= 6; i++) for (let j = -6; j <= 6; j++) { const x = i * 35 + (j & 1) * 17 + (hash(i, j, 520) - .5) * 8, y = j * 30 + (hash(j, i, 521) - .5) * 8;
+            if ((x / 220) ** 2 + (y / 160) ** 2 > .85) continue; const p = []; for (let m = 0; m < 6; m++) { const th = m * Math.PI / 3 + .3; p.push(lift([x + Math.cos(th) * 19, y + Math.sin(th) * 17])); } cells.push(p); }
+          for (const p of cells) F.l([...p, p[0]], 1.2, '#c9b8a2', { min: .4, alpha: .5 * ease((sz - 60) / 60), bias: 1 }); }
+        F.name([60, 0, 30], 'Flake of dead skin · about 0.4 mm', { focus: sizeOn(420, 18, 420), leader: true, size: 9e-4 });
+      }
+    }
+    // A grain of rock salt, spread on the city's sidewalks in winter: halite, broken along its
+    // cleavage, cloudy, with a little grime.
+    {
+      const c = [-2700, -3150, SKIN_Z + 380], G = B.child(c, mul(rotZ(.35), rotX(.12))), sz = 1300 * k;
+      if (sz > .7) {
+        const on = ease((sz - .7) / 2), V = SALT;
+        G.e([60, -80, -376], [760, 600, 2], '#5a2c1c', { alpha: .22 * on, flat: true });
+        for (const [fi, f] of SALT_FACES.entries()) G.p(f.map(i => V[i]), ['#d9d1c4', '#e6dfd4', '#cfc6b8', '#ddd5c9', '#d4ccbf', '#e9e3d9'][fi], { alpha: .93 * on, edge: '#ffffff', edgeAlpha: .55, edgeWidth: .8 });
+        if (sz > 50) { const top = [V[1], V[5], V[7], V[3]]; for (let m = 1; m < 4; m++) { const u = m / 4.2; G.l([add(times(top[0], 1 - u), times(top[1], u)), add(times(top[3], 1 - u), times(top[2], u))].map(p => add(p, [0, 0, 3])), 3, '#ffffff', { min: .4, alpha: .35 * on, bias: 400 }); }
+          for (let m = 0; m < 9; m++) G.e([(hash(m, 530) - .5) * 900, (hash(m, 531) - .5) * 700, 400], [18 + 30 * hash(m, 532), 14 + 20 * hash(m, 533), 2], '#7a6e60', { alpha: .5 * on, flat: true, bias: 2 }); }
+        G.dim([-650, -560, -380], [650, -560, -380], [0, -1, 0], 700, '1.3 mm', { focus: sizeOn(1300, 22, 500) });
+        G.name([0, 200, 420], 'Road salt · rock salt, about 1.3 mm', { focus: sizeOn(1300, 18, 520), leader: true, size: 2.2e-3 });
+      }
+    }
   }
 
   // ── a hair ───────────────────────────────────────────────────────────────────────────────
@@ -1769,8 +2206,8 @@ const redSizes = (() => {
     { key: 'street', span: null, travel: 10, hold: 44, unit: 1, c: [0, HAND.aim, 0], d: [0, 0, 0], rot: I3, build: street, street: true },
     { key: 'pigeon', title: 'Rock pigeon', note: 'About 32 cm long, wings 60 cm across', span: 1.1, travel: 14, hold: 8, unit: 1, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: pigeon, aside: true, fly: FLY.pigeon },
     { key: 'sparrow', title: 'House sparrow', note: 'About 16 cm long', span: .5, travel: 12, hold: 8, unit: 1, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: sparrow, aside: true, fly: FLY.sparrow, streetOffset: [.12, -.035, .008] },
-    { key: 'leaf', title: 'Oak leaf', note: 'About 12 cm long', span: .3, travel: 12, hold: 8, unit: 1, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: leaf, aside: true, fly: FLY.leaf, streetOffset: [.058, -.028, -.015] },
-    { key: 'bee', title: 'Honey bee', note: 'A worker, 12 to 15 millimetres', span: 3.4e-2, travel: 14, unit: 1e-3, c: [0, 0, 0], d: [.004, HAND.aim + .012, .04], rot: BEE_ROT, build: bee, aside: true, fly: FLY.bee },
+    { key: 'leaf', title: 'Oak leaf', note: 'About 12 cm long', span: .3, travel: 12, hold: 8, unit: 1, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: leaf, aside: true, fly: FLY.leaf, flyE: FLY_EXPLORER.leaf, streetOffset: [.058, -.028, -.015] },
+    { key: 'bee', title: 'Honey bee', note: 'A worker, 12 to 15 millimetres', span: 3.4e-2, travel: 14, unit: 1e-3, c: [0, 0, 0], d: [.004, HAND.aim + .012, .04], rot: BEE_ROT, build: bee, aside: true, fly: FLY.bee, flyX: NEAR.bee },
     // A stop with nothing of its own to build: the grain is drawn with the droplet's air.
     { key: 'sand', title: 'Grain of sand', note: 'About half a millimetre', span: 3e-3, travel: 12, unit: 1e-6, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null, aside: true },
     { key: 'hair', title: 'Human hair', note: 'About 100 micrometres across', span: 5e-4, travel: 14, unit: 1e-6, c: [0, 0, 0], d: [-2.6e-3, -1.8e-3, -5e-3], rot: HAIR_ROT, build: hair, aside: true },
@@ -1797,9 +2234,9 @@ const redSizes = (() => {
     { key: 'gut', title: 'Grand unification', note: 'Hypothesis · Do the three gauge interactions have a common strength at high energy?', span: 8e-32, travel: 10, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
     { key: 'planck', title: 'Planck length', note: '1.6 × 10⁻³⁵ metres', span: 4.2e-35, travel: 16, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
     // In the air with no stop of their own.
-    { key: 'acorn', span: .07, unit: 1e-3, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: acorn, aside: true, fly: FLY.acorn, stop: false },
-    { key: 'dandelion', span: 3e-2, unit: 1e-3, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: dandelion, aside: true, fly: FLY.dandelion, stop: false },
-    { key: 'mosquito', span: 1.2e-2, unit: 1e-3, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: mosquito, aside: true, fly: FLY.mosquito, stop: false },
+    { key: 'acorn', span: .07, unit: 1e-3, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: acorn, aside: true, fly: FLY.acorn, flyE: FLY_EXPLORER.acorn, stop: false },
+    { key: 'dandelion', span: 3e-2, unit: 1e-3, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: dandelion, aside: true, fly: FLY.dandelion, flyX: NEAR.dandelion, stop: false },
+    { key: 'mosquito', span: 1.2e-2, unit: 1e-3, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: mosquito, aside: true, fly: FLY.mosquito, flyX: NEAR.mosquito, stop: false },
   ];
   const HOLD = 5, HOLD_RATE = .85;
   const index = Object.fromEntries(THINGS.map((t, i) => [t.key, i]));
@@ -2836,7 +3273,10 @@ const redSizes = (() => {
     return { mito, er };
   })();
   const EXPLORER_AIR = add(SKIN.P0, times(SKIN.U, 7e-4)), EXPLORER_HAIR = add(SKIN.P0, add(times(SKIN.U, 1.6e-3), times(SKIN.T2, -4e-4)));
-  const EXPLORER_SCENES = [['skin', SKIN.P0, SKIN.rot, skinSurface, 4e-3], ['epidermis', SKIN.P0, SKIN.rot, epidermis, 4e-5], ['mitosis', SKIN.M, SKIN.spindle, mitosis, 1.5e-5]];
+  // The air over the hand in the explorer (see NEAR): x to the right of the frame and y up it as
+  // the zoom looks into the skin, z out of the skin toward the eye.
+  const AIR_ROT = (() => { const R = fromQuat(Q_DIVE), Z = SKIN.U, r = [R[0], R[1], R[2]], X = unit(sub(r, times(Z, dot(r, Z)))); return columns(X, cross(Z, X), Z); })();
+  const EXPLORER_SCENES = [['nearhand', EXPLORER_AIR, AIR_ROT, nearHand, 4e-3], ['skin', SKIN.P0, SKIN.rot, skinSurface, 4e-3], ['epidermis', SKIN.P0, SKIN.rot, epidermis, 4e-5], ['mitosis', SKIN.M, SKIN.spindle, mitosis, 1.5e-5]];
   const TUBULIN = '#5fe0a4';
   // Microtubules glow, so they add to whatever is behind them.
   function strands(B, at, list, width, alpha, ink, bias = 0) {
@@ -3154,15 +3594,16 @@ const redSizes = (() => {
     // clock; it is named while it is inside the frame.
     const seen = [], HUB = o.explorer ? EXPLORER_AIR : THINGS[index.droplet].pos;
     for (const [i, t] of THINGS.entries()) if (t.fly) {
-      const f = t.fly(time), arrived = o.explorer ? narrowing(W, 24, 8) : ease((view.at - STREET.arrive) / 10);
+      const near = o.explorer && t.flyX, f = (near ? t.flyX : o.explorer && t.flyE ? t.flyE : t.fly)(time), arrived = o.explorer ? narrowing(W, 24, 8) : ease((view.at - STREET.arrive) / 10);
       // Give the little fliers their own patch of air beside the barrier where the pigeon rests.
       const home = o.explorer && t.streetOffset ? add(HUB, t.streetOffset) : HUB;
-      t.pos = add(home, f.at); t.rot = f.rot; t.shows = f.show * arrived;
+      if (near) { t.pos = add(home, apply(AIR_ROT, f.at)); t.rot = mul(AIR_ROT, f.rot); } else { t.pos = add(home, f.at); t.rot = f.rot; }
+      t.shows = f.show * arrived;
       f.show *= arrived;
       const q = view.screen(apply(view.R, sub(t.pos, C)));
       seen[i] = f.show * (1 - ease((Math.max(Math.abs(q[0] - w / 2) / (w / 2), Math.abs(q[1] - h / 2) / (h / 2)) - .7) / .3)) * (1 - ease((-Math.log(S / t.span) - .5) / .4)) * (1 - ease((Math.log(S / t.span) - 2.6) / .7));
     }
-    const items = [], dims = [], names = [];
+    const items = [], dims = [], names = [], overSkin = [];
     bounds = o.only ? [16, 16] : [redInk.room.top + 12, redInk.room.bottom + 14];
     const grid = o.street ? ground(ctx, view) : null;
     for (const [i, thing] of THINGS.entries()) {
@@ -3171,12 +3612,22 @@ const redSizes = (() => {
       if (o.explorer && i === index.cell) continue;
       const pos = !o.explorer ? thing.pos : i === index.pore ? add(thing.pos,cellShift) : i === index.droplet ? EXPLORER_AIR : i === index.hair ? EXPLORER_HAIR : thing.pos;
       const pl = placed(view, pos, thing.rot, thing.unit), focus = o.only ? ((o.measured || o.only).includes(thing.key) ? 1 : 0) : thing.fly ? seen[i] : focusOf(i, S);
+      const from = items.length;
       SIZE = thing.span; thing.build(builder(pl, items, dims, names, thing.fly ? thing.shows : 1, focus, time), time, view); SIZE = 0;
+      if (o.explorer && thing.flyX) overSkin.push([from, items.length]);
     }
     if (o.explorer) for (const [key, pos, rot, build, span] of EXPLORER_SCENES) {
       if (o.only && !o.only.includes(key)) continue;
-      const pl = placed(view, pos, rot, 1e-6), focus = o.only ? ((o.measured || o.only).includes(key) ? 1 : 0) : focusAt(span, S);
+      const pl = placed(view, pos, rot, 1e-6), focus = o.only ? ((o.measured || o.only).includes(key) ? 1 : 0) : focusAt(span, S), from = items.length;
       SIZE = span; build(builder(pl, items, dims, names, 1, focus, time), time, view); SIZE = 0;
+      if (key === 'nearhand') overSkin.push([from, items.length]);
+    }
+    // What is over the skin is painted after it, even when the view is turned: the skin is one
+    // item at the depth where the middle of the frame meets it, so something over the skin off to
+    // one side could otherwise sort under it and vanish while its name stayed.
+    if (overSkin.length) {
+      const e = [view.R[6], view.R[7], view.R[8]], eu = dot(e, SKIN.U), skinZ = Math.abs(eu) > .05 ? dot(sub(SKIN.P0, C), SKIN.U) / eu : -Infinity;
+      for (const [a, b] of overSkin) { let least = Infinity; for (let n = a; n < b; n++) least = Math.min(least, items[n].z); const lift = skinZ + 2e-7 - least; if (lift > 0) for (let n = a; n < b; n++) items[n].z += lift; }
     }
     liquid(items, view, time);
     items.sort((a, b) => a.z - b.z);

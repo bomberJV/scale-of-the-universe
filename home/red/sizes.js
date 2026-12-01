@@ -1705,11 +1705,12 @@ const redSizes = (() => {
     // radial dimension and a tap target. Smaller and passing spheres keep their depth.
     const shortSide = view.S * view.px, marks = models ? explorerMarks(models) : MARKS;
     const subject = referenceAt(view.S, models, shortSide);
-    // In the explorer the hypotheses are passed by, not flown into (Brandon, 2026-11-30: "its
-    // ok to pass by those ... we just dont want them to be center"): each lies off the line
-    // the camera follows, in a direction of its own that turns with the view, at a distance
-    // that grows with its size, so it drifts out of the frame as the zoom goes past it. The
-    // measured lengths stay centred on the quark.
+    // Every length is a radius centred on the quark, the hypotheses' too. What a hypothesis
+    // pictures (a curled-up dimension, a string) can't be drawn cleanly inside a sphere, so in
+    // the explorer its picture is passed by on the side at the same size (Brandon, 2026-12-01:
+    // "the radii were centered ... data that couldnt be shown as cleanly that way would be on
+    // the side"): off the line the camera follows, in a direction of its own, at a distance that
+    // grows with its size, so it drifts out of the frame as the zoom goes past it.
     const aside = m => {
       if (!models || m.kind !== 't') return [cx, cy];
       // Golden-angle directions keep neighbouring hypotheses on different sides; 1.3 radii
@@ -1718,15 +1719,19 @@ const redSizes = (() => {
       return [cx + Math.cos(a) * r * 1.3, cy + Math.sin(a) * r * 1.3 * .8];
     };
     for (const m of marks) {
-      const r = m.size * px, [mx, my] = aside(m);
-      const alpha = show * (models && m.kind === 't' ? sphereAlpha(r/shortSide*.62,shortSide) : sphereAlpha(r/shortSide,shortSide));
-      if (alpha < .012) continue;
+      const r = m.size * px, mx = cx, my = cy, side = aside(m);
+      const alpha = show * sphereAlpha(r/shortSide,shortSide), sideAlpha = show * sphereAlpha(r/shortSide*.62,shortSide);
+      if (Math.max(alpha, models && m.kind === 't' ? sideAlpha : 0) < .012) continue;
       const ink = m.kind === 'p' ? '#e9c79a' : m.kind === 't' ? '#9fc3ff' : m.kind === 'r' ? '#88a9b3' : '#c4fa79';
       const faint = m.kind === 't', ruler = m.kind === 'r';
       const body = ctx.createRadialGradient(mx - r * .35, my - r * .4, r * .05, mx, my, r);
       body.addColorStop(0, ink + (ruler ? '1a' : '28')); body.addColorStop(.82, ink + (ruler ? '09' : '11')); body.addColorStop(1, ink + (ruler ? '2a' : '40'));
       ctx.globalAlpha = alpha; ctx.fillStyle = body; ctx.beginPath(); ctx.arc(mx, my, r, 0, TAU); ctx.fill();
-      if (drawTheory && faint) drawTheory(ctx, { ...view, cx: mx, cy: my }, time, visitorTurn, m, alpha);
+      if (drawTheory && faint) {
+        const off = models && (side[0] !== cx || side[1] !== cy);
+        if (off) { ctx.save(); ctx.globalAlpha = sideAlpha * .55; ctx.fillStyle = body; ctx.translate(side[0] - cx, side[1] - cy); ctx.beginPath(); ctx.arc(cx, cy, r, 0, TAU); ctx.fill(); ctx.restore(); ctx.globalAlpha = alpha; }
+        drawTheory(ctx, { ...view, cx: side[0], cy: side[1] }, time, visitorTurn, m, off ? sideAlpha : alpha);
+      }
       ctx.globalAlpha = alpha * (ruler ? .58 : .9); ctx.strokeStyle = ink; ctx.lineWidth = m.kind === 'p' ? 1.5 : faint ? 1.35 : 1; ctx.setLineDash(faint ? [6,4] : ruler ? [2,3] : []);
       ctx.beginPath(); ctx.arc(mx, my, r, 0, TAU); ctx.stroke();
       ctx.globalAlpha *= .58; ctx.setLineDash([2,5]); ctx.beginPath();
@@ -1734,8 +1739,8 @@ const redSizes = (() => {
       ctx.stroke(); ctx.setLineDash([]);
     }
     if (subject) {
-      const m = subject, r = m.size*px, [mx, my] = aside(m);
-      const alpha = show * (models && m.kind === 't' ? sphereAlpha(r/shortSide*.62,shortSide) : sphereAlpha(r/shortSide,shortSide));
+      const m = subject, r = m.size*px, mx = cx, my = cy;
+      const alpha = show * sphereAlpha(r/shortSide,shortSide);
       const e = [mx + r * .7071, my - r * .7071];
       dims.push({ a:[mx,my], b:e, A:[mx,my], B:e, text:m.figure, alpha, radius:true });
       const label = m.kind === 't' && m.size === SIZES.gut && models ? ['Grand unification · model scale'] : m.name;

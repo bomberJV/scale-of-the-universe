@@ -217,3 +217,37 @@ test('the bee sound source follows the visible model through zoom and rotation',
   assert.ok(reversed.pan < -.1);
   assert.equal(subject('bee', 2).bee, null);
 });
+
+// What a stop is for is in its frame and can be pressed, with the things beside it, on a wide
+// frame and a narrow one, whether or not its name has room to be written (Brandon, 2026-11-25:
+// "the nuclear pore and the virus are unlabelled with no info to open").
+test('the things at the nuclear pore and the grain of sand stops can be pressed', () => {
+  const ctx = any();
+  sizes.layout({ chrome: 0, press: true }); ink.fit(40, 40);              // as app.js sets them
+  const pressable = (key, w, h) => {
+    const { span } = sizes.explorerStops.find((s) => s.key === key), found = new Set();
+    for (const time of [0, 2, 5]) {
+      ink.begin(); sizes.zoom(ctx, w, h, span * w / sizes.short(w, h), time, null, { explorer: true, poreFocus: key === 'pore' ? 1 : 0 });
+      for (let x = 0; x < w; x += 6) for (let y = 0; y < h; y += 6) { const t = sizes.pick(x, y); if (t) found.add(t.split(' · ')[0]); }
+    }
+    return found;
+  };
+  const has = (found, names, where) => { for (const n of names) assert.ok(found.has(n), `${where}: ${n} cannot be pressed; found ${[...found].join(', ')}`); };
+  for (const [w, h] of [[920, 610], [350, 520]]) {
+    has(pressable('pore', w, h), ['Nuclear pore', 'Adenovirus', 'Influenza virus', 'SARS-CoV-2', 'Rhinovirus'], `pore, ${w} px`);
+    has(pressable('sand', w, h), ['Grain of sand', 'Human hair', 'Grain of table salt'], `sand, ${w} px`);
+  }
+  has(pressable('sand', 920, 610), ['Poppy seed'], 'sand, 920 px');
+  ink.fit(84, 64);
+});
+
+test('Read more opens a note at every stop', async () => {
+  const { STOP_NOTES, NOTES } = await import(pathToFileURL(path.join(page, 'notes.js')));
+  const app = fs.readFileSync(path.join(page, 'app.js'), 'utf8');
+  const wide = [...app.matchAll(/\["([^"]+)", (?:null|\d[^,\]]*), "/g)].map((m) => m[1]);
+  assert.ok(wide.length > 15, `only ${wide.length} stops found in app.js`);
+  // As app.js looks it up: the stop's own entry, else its name.
+  for (const title of sizes.explorerStops.filter((s) => s.title).map((s) => s.title).concat(wide)) {
+    assert.ok(NOTES[STOP_NOTES[title] || title.toLowerCase()], `${title}: Read more opens nothing`);
+  }
+});

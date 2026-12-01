@@ -174,7 +174,7 @@ const cosmicZoom = (() => {
     ['Hyades',180.06,-22.34,153],['Pleiades',166.57,-23.52,444],['Orion Nebula',209.01,-19.38,1344],
     ['Lagoon Nebula',6.0,-1.2,4100],['Eagle Nebula',16.95,.79,5700],['Crab Nebula',184.56,-5.78,6500],
     ['Carina Nebula',287.6,-.65,8500],['47 Tucanae',305.9,-44.89,14500],['Omega Centauri',309.1,14.97,17000],
-    ['M13',59.01,40.91,22200],['Galactic centre',359.944,-.046,26700]
+    ['M13',59.01,40.91,22200],['Galactic center',359.944,-.046,26700]
   ].map(([name,l,b,d])=>({name,d,at:pointing(l,b,d)}));
   const rings=[1,10,100,1000,10000].map(r=>({r,name:r.toLocaleString('en-US')+(r===1?' light-year':' light-years'),path:Array.from({length:120},(_,i)=>pointing(i*3,0,r))}));
   // The two smallest circles lie in the plane of the planets instead.
@@ -220,7 +220,7 @@ const cosmicZoom = (() => {
     const axis=sight.map((v,i)=>-v*Math.cos(tilt)-across[i]*Math.sin(tilt));
     return {name,d,size,kind,at,major,minor:unit(cross(axis,major)),big:kind!=='dwarf',faint:diffuse.has(name)};
   });
-  // Real stars' colours by spectral class, O to M (Mitchell Charity's blackbody star colours),
+  // Real stars' colors by spectral class, O to M (Mitchell Charity's blackbody star colours),
   // and a star's class drawn at random from what its part of a galaxy holds. Along an arm the
   // brighter stars are mostly young, hot and blue-white, the fainter a mix of white, yellow,
   // orange and red; between the arms and in a bar the stars are older and warmer. Mixed
@@ -604,14 +604,14 @@ const cosmicZoom = (() => {
       if(memory&&memory<8)return 1;
       return typeof matchMedia==='function'&&matchMedia('(pointer:fine)').matches?3:2;
     })();
-    // Each dot's colour in the page's theme: the canvas colour hook does not reach the graphics
+    // Each dot's color in the page's theme: the canvas colour hook does not reach the graphics
     // card, so the colours go through the theme here.
     const themed=rgb=>{
       if(typeof pageTheme==='undefined')return rgb.map(v=>v/255);
       const hex=pageTheme.tint('#'+rgb.map(v=>v.toString(16).padStart(2,'0')).join(''));
       return [1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255);
     };
-    // Each star's colour is its own, a real star's (classes and classOf, above the pictures).
+    // Each star's color is its own, a real star's (classes and classOf, above the pictures).
     function colourData(kinds,tones){
       const col=new Float32Array(kinds.length*4),inks=classes.map(themed),blue=themed([198,214,255]),pink=themed([255,179,198]);
       for(let i=0;i<kinds.length;i++){const k=kinds[i],knot=k===1,rgb=knot?(i%3===0?pink:blue):inks[tones[i]],at=i*4;col[at]=rgb[0];col[at+1]=rgb[1];col[at+2]=rgb[2];col[at+3]=strength[k]}

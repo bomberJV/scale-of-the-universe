@@ -1,5 +1,6 @@
 // Facade elevations are painted in bay and storey coordinates. A brick sill,
 // storefront doorway or display cabinet stays put as the camera passes it.
+import { LIT_CUT } from './windows.js'; // how many offices and homes are lit at night, as the far windows (windows.js)
 const smooth = x => { x = Math.max(0, Math.min(1, x)); return x*x*(3-2*x); };
 const BAY = 40, STOREY = 32;
 const artCache = new Map();
@@ -80,7 +81,7 @@ function elevation(style,variant,shaded,day) {
     for(let col=0;col<8;col++){
       const x=col*BAY, group=Math.floor(col/2);
       // Adjacent offices share their light and blinds. The floor above has its own tenant.
-      const occupied=seed(variant,row,group)>.64&&!day, lamp=occupied?(seed(variant,group,row+10)>.62?'#cfb789':'#ad9f7f'):day?(seed(variant,group,row+10)>.5?'#41596a':'#4b6676'):'#496571';
+      const occupied=seed(variant,row,group)>LIT_CUT[style]&&!day, lamp=occupied?(seed(variant,group,row+10)>.62?'#cfb789':'#ad9f7f'):day?(seed(variant,group,row+10)>.5?'#41596a':'#4b6676'):'#496571';
       if(glazed){
         if(occupied){
           const top=style===3?10:5;

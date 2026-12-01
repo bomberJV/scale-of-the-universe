@@ -44,19 +44,17 @@ CLASS = {'S1100': (2, 1.0), 'S1200': (1, .72), 'S1630': (1, .8), 'S1400': (0, .4
 
 
 # The river tunnels' portals (Lincoln, Holland, Queens-Midtown, Brooklyn-Battery), roughly, for the parts
-# of their routes that TIGER names by route number: those within 300 m of the line between them.
+# of their routes that TIGER names by route number or not at all: an expressway's or arterial's points
+# within 400 m of the line between them.
 TUNNELS = [((-74.0216, 40.7637), (-73.9965, 40.7606)), ((-74.0371, 40.7272), (-74.0075, 40.7259)),
            ((-73.9750, 40.7466), (-73.9520, 40.7428)), ((-74.0145, 40.7036), (-74.0000, 40.6800))]
-TUNNEL_ROUTES = {'State Rte 495', 'I- 495', 'I- 78', 'I- 478', 'Holland Tunl Plz'}
-
-
 def in_tunnel(pts):
+    e, n = metres(pts[:, 0], pts[:, 1]); p = np.stack([e, n], 1); inside = np.zeros(len(p), bool)
     for a, b in TUNNELS:
         a, b = np.array(metres(*a)), np.array(metres(*b))
-        e, n = metres(pts[:, 0], pts[:, 1]); p = np.stack([e, n], 1)
         t = np.clip(((p - a) @ (b - a)) / ((b - a) @ (b - a)), 0, 1)
-        if (np.hypot(*(p - (a + t[:, None] * (b - a))).T) < 300).all(): return True
-    return False
+        inside |= np.hypot(*(p - (a + t[:, None] * (b - a))).T) < 400
+    return inside
 
 
 def read_tiger():
@@ -77,11 +75,20 @@ def read_tiger():
             # Tunnels are dark from above.
             name = sr.record[named] or ''
             pts = np.array(sr.shape.points, float)
-            if re.search(r'\bTunl\b|Tunnel \(', name) or (name in TUNNEL_ROUTES and in_tunnel(pts)): tunnels.add(name); continue
+            if re.search(r'\bTunl\b|Tunnel \(', name): tunnels.add(name); continue
             if c == '36061' and k[0] == 2: primaries.add(name)
             parts = list(sr.shape.parts) + [len(pts)]
-            for a, b in zip(parts[:-1], parts[1:]):
-                p = pts[a:b]
+            runs = [pts[a:b] for a, b in zip(parts[:-1], parts[1:])]
+            if k[0] >= 1:
+                # Expressways and arterials near a tunnel keep only their runs of points outside it.
+                cut = []
+                for p in runs:
+                    inside = in_tunnel(p)
+                    if inside.any(): tunnels.add(name or '(unnamed)')
+                    edges = np.flatnonzero(np.diff(np.r_[1, inside.astype(int), 1]))
+                    cut += [p[a:b] for a, b in zip(edges[::2], edges[1::2]) if b - a >= 2] if inside.any() else [p]
+                runs = cut
+            for p in runs:
                 box = [min(box[0], p[:, 0].min()), max(box[1], p[:, 0].max()), min(box[2], p[:, 1].min()), max(box[3], p[:, 1].max())]
                 e, n = metres(p[:, 0], p[:, 1])
                 lines.setdefault(k, []).append(np.stack([e, n], 1))

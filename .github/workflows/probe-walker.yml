@@ -1,0 +1,26 @@
+name: Probe the walker on Apple WebKit
+on:
+  push:
+    branches: [probe/walker-webkit]
+permissions:
+  contents: write
+jobs:
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install webkit
+      - run: python3 -m http.server 4173 --bind 127.0.0.1 > /tmp/http.log 2>&1 &
+      - name: Record
+        env: { URL: 'http://127.0.0.1:4173/scale/phone.html' }
+        run: node tools/probe/walker-webkit.cjs || true
+      - name: Commit the shots
+        run: |
+          git config user.name probe; git config user.email probe@users.noreply.github.com
+          git checkout -b probe/walker-webkit-shots
+          git add -f shots; git commit -m "WebKit walker shots" -q
+          git push -f origin probe/walker-webkit-shots

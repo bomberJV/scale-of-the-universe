@@ -710,7 +710,10 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     if (t.kind === 'pigeon') {
       // A bird flying past within half a metre of the lens fades rather than filling the frame
       // (and hiding the walker the camera is closing on).
-      const eye = at(t.u, t.v, t.z), passing = t.spread > .05 ? ease((eye[2] - .3) / .45) : 1;
+      // Perched or flying, it also fades once it would span more than half the frame, so it never
+      // stands between the lens and the walker's hand the camera is closing on.
+      const eye = at(t.u, t.v, t.z), span = eye[2] > 0 ? .6 * F / eye[2] / w : 9;
+      const passing = (t.spread > .05 ? ease((eye[2] - .3) / .45) : 1) * (1 - ease((span - .45) / .35));
       if (passing < .01) continue;
       ctx.globalAlpha = alpha * near * passing;
       const box = drawPigeon(ctx, t, at, scr, NEAR, F, w, h);

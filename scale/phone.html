@@ -4568,7 +4568,7 @@ const redSizes = (() => {
   }
   // The tiles: level L is 2^L tiles across 32.8 mm, each 256 pixels with a gutter.
   const TILE = 256, GUT = 3, T0 = 32768, TILES = new Map(), POOL = [];
-  let tileFrame = 0, pending = [], LAYER = null, warm = null;
+  let tileFrame = 0, pending = [], LAYER = null, warm = null, layerUsed = false;
   const tileKey = (L, i, j) => L * 1e8 + (i + 5000) * 1e4 + (j + 5000);
   function makeTile(L, i, j) {
     const T = T0 / 2 ** L, sc = TILE / T, c = POOL.pop() || canvasOf(TILE + 2 * GUT, TILE + 2 * GUT), g = c.getContext('2d');
@@ -4577,9 +4577,11 @@ const redSizes = (() => {
     paintRelief(g, i * T - GUT / sc, j * T - GUT / sc, T + 2 * GUT / sc, 1 / sc);
     const t = { c, L, i, j, T, born: performance.now(), used: tileFrame };
     TILES.set(tileKey(L, i, j), t);
-    if (TILES.size > (innerWidth < 700 ? 100 : 150)) {
+    // Safari counts every canvas against a small memory budget and frees one only when it is
+    // resized, so tiles evicted and not pooled are emptied at once.
+    if (TILES.size > (innerWidth < 700 ? 64 : 150)) {
       const old = [...TILES.values()].filter(x => x.used < tileFrame - 1).sort((a, b) => a.used - b.used);
-      for (const x of old.slice(0, TILES.size - (innerWidth < 700 ? 90 : 135))) { TILES.delete(tileKey(x.L, x.i, x.j)); if (POOL.length < 12) POOL.push(x.c); }
+      for (const x of old.slice(0, TILES.size - (innerWidth < 700 ? 56 : 135))) { TILES.delete(tileKey(x.L, x.i, x.j)); if (POOL.length < 12) POOL.push(x.c); else x.c.width = x.c.height = 0; }
     }
     return t;
   }
@@ -4605,6 +4607,7 @@ const redSizes = (() => {
     while (L > 1) { const s = span(L); if ((s[2] - s[0] + 1) * (s[3] - s[1] + 1) <= 90) break; L--; }
     let g = ctx;
     if (alpha < .995) {
+      layerUsed = true;
       LAYER ??= canvasOf(1, 1);
       if (LAYER.width !== ctx.canvas.width || LAYER.height !== ctx.canvas.height) { LAYER.width = ctx.canvas.width; LAYER.height = ctx.canvas.height; }
       g = LAYER.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, LAYER.width, LAYER.height); g.setTransform(m);
@@ -5558,6 +5561,9 @@ const redSizes = (() => {
     if (PRESS) { ctx.save(); for (const p of picks) if (p.marker>.04 && !written.has(p.text)) { ctx.globalAlpha = .75*p.marker; ctx.fillStyle = redInk.PLATE; ctx.beginPath(); ctx.arc(p.x, p.y, 4.5, 0, TAU); ctx.fill(); redInk.dot(ctx, p.x, p.y, .9*p.marker); } ctx.restore(); }
     // The grid's square, in the corner.
     if (grid && grid.show > .05 && !o.only) redInk.note(ctx, 'Grid ' + lengthName(grid.step), w - redInk.margin(w), redInk.room.top + 10, grid.show * .8, 'right', redInk.DIM);
+    // The skin's fade layer is a full-size canvas: give it back to the browser when this frame did not need it.
+    if (LAYER && !layerUsed && LAYER.width > 1) LAYER.width = LAYER.height = 1;
+    layerUsed = false;
     return view.bee;
   }
   // The named thing at a point of the last frame drawn (the name as written, for its note), or null.
@@ -5825,6 +5831,9 @@ function textAt(x, y) {
 }
 function draw() {
     const W = 10 ** lw;
+    // Safari can lose and restore the canvas under memory pressure, which resets its transform:
+    // set the device scale every frame, so a restored canvas never draws small in its corner.
+    ctx.setTransform(canvas.width / w, 0, 0, canvas.height / h, 0, 0);
     if (W >= 1200 && W <= surface_camera_js_1.REGIONAL_WIDTH)
         (0, boroughs_js_1.prepareBoroughMap)(wakeFrame);
     texts = [];
@@ -5925,41 +5934,23 @@ function draw() {
                 ctx.fillRect(0, 0, w, h);
                 ctx.restore();
             }
-            // The walker and his dog stay sharp: the lens is focused on his hand.
-            // While they fade into the skin below, they are drawn whole on a layer of their own and the
-            // layer fades, so their hidden sides never show through.
-            const sharp = 1 - (0, earth_js_1.below)(W, .016, .026);
-            if (sharp > .01) {
-                let layer = ctx;
-                if (sharp < .995) {
-                    const dpr = canvas.width / w;
-                    pairLayer ??= document.createElement("canvas");
-                    if (pairLayer.width !== canvas.width || pairLayer.height !== canvas.height) {
-                        pairLayer.width = canvas.width;
-                        pairLayer.height = canvas.height;
-                    }
-                    const own = pairLayer.getContext("2d");
-                    if (own) {
-                        layer = own;
-                        layer.setTransform(1, 0, 0, 1, 0, 0);
-                        layer.clearRect(0, 0, pairLayer.width, pairLayer.height);
-                        layer.setTransform(dpr, 0, 0, dpr, 0, 0);
-                    }
-                }
-                const pair = (0, city_js_1.city)(layer, w, h, W, clock, layer === ctx ? sharp : 1, streetV, streetLens, barking(), true, aim(city_js_1.cityViews.midtown.centre), 'pair');
-                if (layer !== ctx) {
-                    ctx.save();
-                    ctx.setTransform(1, 0, 0, 1, 0, 0);
-                    ctx.globalAlpha = sharp;
-                    ctx.drawImage(pairLayer, 0, 0);
-                    ctx.restore();
-                }
+            // The walker and his dog stay sharp: the lens is focused on his hand. They are drawn whole
+            // until the skin of his hand (drawn over them by the shared zoom, opaque from 2.4 cm on the
+            // frame's shorter side) covers the frame, then not at all: no fade, so no extra full-size
+            // layer for Safari to hold, and their hidden sides never show through.
+            if (W > .022) {
+                const pair = (0, city_js_1.city)(ctx, w, h, W, clock, 1, streetV, streetLens, barking(), true, aim(city_js_1.cityViews.midtown.centre), 'pair');
                 if (pair.objects?.length) {
                     const base = cityFound;
                     cityFound = { ...pair, pick: (x, y) => pair.pick(x, y) || (base && base.pick(x, y)) };
                     seenPuppy = pair.puppy || seenPuppy;
                 }
             }
+        }
+        // Safari keeps a canvas's memory until it is resized; give the blur's back canvas up when unused.
+        if (back && W >= streetFocus) {
+            back.width = back.height = 0;
+            back = null;
         }
         if (W < 24) {
             ctx.save();
@@ -6034,7 +6025,7 @@ function onBack(view, W) {
 }
 // The wavelengths that fit this frame, in their strip.
 function drawWaves() { wavesMove = (0, waves_js_1.waves)(sctx, w, stripTall, 10 ** lw, reduced ? 0 : clock); }
-let vignette = null, back = null, pairLayer = null, cityFound = null, wavesMove = false, settling = false, stripTall = 0;
+let vignette = null, back = null, cityFound = null, wavesMove = false, settling = false, stripTall = 0;
 // A ruler in the corner: a round length and how long it is at this width.
 function rule(W) {
     const want = W * Math.min(.22, 150 / w), e = 10 ** Math.floor(Math.log10(want)), len = [5, 2, 1].map(m => m * e).find(m => m <= want * 1.0001), px = len / W * w, x = 16, y = h - 18;
@@ -6191,11 +6182,15 @@ let failedFrame = null;
 function showStill() {
     stage.classList.remove("has-frame");
 }
+// A canvas Safari takes back is usually restored within a moment: keep the last frame up, and
+// fall back to the stills only if it stays lost.
+let lostTimer = 0;
 canvas.addEventListener("contextlost", event => {
     event.preventDefault();
-    showStill();
+    clearTimeout(lostTimer);
+    lostTimer = setTimeout(showStill, 1500);
 });
-canvas.addEventListener("contextrestored", () => { failedFrame = null; resize(); dirty = true; });
+canvas.addEventListener("contextrestored", () => { clearTimeout(lostTimer); failedFrame = null; w = 0; resize(); dirty = true; });
 function frame(now) {
     const elapsed = last ? clamp((now - last) / 1000, 0, .15) : 0, dt = Math.min(.05, elapsed);
     last = now;

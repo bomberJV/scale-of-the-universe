@@ -13,6 +13,8 @@ uniform vec2 lens, eye;
 uniform float near, focal, horizon;
 varying lowp vec3 tint;
 varying lowp float haze;
+varying highp vec3 spot;
+varying mediump float storeyPx, wall;
 uniform sampler2D palette;
 void main() {
   vec3 p=origin + U*parcel.x + V*parcel.y + Z*parcel.z;
@@ -20,14 +22,45 @@ void main() {
   float floorPx=3.6*focal/max(near,p.z);
   float tone=(min(24.,floor(floorPx*(24./3.6)+.5))+.5)/25.;
   float material=parcel.w<0. ? -1.-parcel.w : parcel.w;
+  // A wall's place for its windows: metres along it, height, and which line it stands on.
+  float side=mod(material,5.);
+  wall=material<${MATERIALS.length * 5}. && side<3.5 ? 1. : 0.;
+  bool alongU=side<.5 || (side>1.5 && side<2.5);
+  spot=vec3(alongU ? parcel.x : parcel.y, parcel.z, alongU ? parcel.y : parcel.x);
+  storeyPx=floorPx;
   tint=texture2D(palette,vec2(tone,(material+.5)/${paletteRows}.)).rgb;
   haze=parcel.w<0. ? 1. : 1.-smoothstep(.80,1.04,distance(parcel.xy,eye)/horizon);
 }`;
+// The city's own lights (always night in the street): about three windows in ten lit, as the
+// detailed painter's window tiles have them (city.js windowLight), so a block keeps its lights when
+// it passes from this mesh to the painter. Where a storey is under a few pixels the windows are
+// drawn as their average, so they never shimmer. glow fades them in with the zoom (city.js).
 const fragmentSource = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
 precision mediump float;
+#endif
 varying lowp vec3 tint;
 varying lowp float haze;
-void main() {gl_FragColor=vec4(tint*haze,haze);}
+varying vec3 spot;
+varying float storeyPx, wall;
+uniform float glow;
+void main() {
+  vec3 color=tint;
+  if(glow>0. && wall>.5) {
+    vec2 cell=vec2(spot.x/4.,spot.y/3.6), f=fract(cell);
+    float r=fract(sin(dot(vec3(floor(cell),floor(spot.z)),vec3(12.9898,78.233,37.719)))*43758.5453);
+    float pane=step(.2,f.x)*step(f.x,.8)*step(.18,f.y)*step(f.y,.82);
+    // Lit area: 3 cells in 10 lit, a third of a cell glass; seen from afar the lit glass outshines
+    // the wall around it, so the average is drawn a little stronger than its area. Toward 5.5 px a
+    // storey, where the painter takes the block and brings its own windows up, they ease off.
+    float lit=mix(.2,step(.7,r)*pane,smoothstep(2.,4.5,storeyPx))*step(1.,spot.y)*(1.-.5*smoothstep(4.5,5.5,storeyPx));
+    vec3 lamp=r>.96 ? vec3(.66,.79,.84) : r>.86 ? vec3(.95,.84,.62) : vec3(.88,.73,.5);
+    color=mix(color,lamp,lit*glow);
+  }
+  gl_FragColor=vec4(color*haze,haze);
+}
 `;
 const rgb = hex => [1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
 // A small color table preserves the exact CPU material and the site's active
@@ -71,7 +104,7 @@ function make() {
   gl.useProgram(program);
   const pos=gl.getAttribLocation(program,'parcel');gl.enableVertexAttribArray(pos);
   gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.clearColor(0,0,0,0);
-  const uniforms=Object.fromEntries(['U','V','Z','origin','near','focal','lens','eye','horizon'].map(n=>[n,gl.getUniformLocation(program,n)]));
+  const uniforms=Object.fromEntries(['U','V','Z','origin','near','focal','lens','eye','horizon','glow'].map(n=>[n,gl.getUniformLocation(program,n)]));
   gl.uniform1i(gl.getUniformLocation(program,'palette'),0);
   return {canvas,gl,uniforms,pos,texture:gl.createTexture(),revision:-1,chunks:new Map()};
 }
@@ -130,7 +163,7 @@ function drawRegions(ctx,w,h,frame,regions,alpha) {
   gl.viewport(0,0,width,height);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   gl.uniform3fv(uniforms.U,frame.gridU); gl.uniform3fv(uniforms.V,frame.gridV); gl.uniform3fv(uniforms.Z,frame.gridZ); gl.uniform3fv(uniforms.origin,frame.origin);
   gl.uniform2f(uniforms.lens,2*frame.focal/w,2*frame.focal/h); gl.uniform1f(uniforms.near,frame.near);
-  gl.uniform1f(uniforms.focal,frame.focal);gl.uniform1f(uniforms.horizon,frame.horizon);gl.uniform2f(uniforms.eye,frame.eye[0],frame.eye[1]);
+  gl.uniform1f(uniforms.focal,frame.focal);gl.uniform1f(uniforms.horizon,frame.horizon);gl.uniform1f(uniforms.glow,frame.glow??0);gl.uniform2f(uniforms.eye,frame.eye[0],frame.eye[1]);
   for(const region of regions){
     let mesh=chunks.get(region.key);
     if(!mesh){mesh=upload(gl,region.blocks);chunks.set(region.key,mesh);}

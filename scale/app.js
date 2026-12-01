@@ -2,13 +2,15 @@
 // width picks the scene: the small things (the zoom shared with red's homepage, /home/red/sizes.js,
 // drawn by small.js), New York and the globe (earth.js), the homepage's
 // pull back from the Earth to the Milky Way (cosmicZoom), then the galaxies beyond (far.js).
-import { globe, below, tag } from "./earth.js";
+import { globe, below, tag, globeTurn, turnFor, TURN } from "./earth.js";
+import { now as sunNow, sunDirection, earthInGalaxy } from "./sun.js";
+import { prefetchLights, onLightsReady, lightsBusy, endLightsFrame } from "./night-lights.js";
 import { city as street, cityViews, handTarget, handFacing, TARGET } from "./city.js";
 import { cityActivity } from "./city-activity.js";
 import { prepareBoroughMap } from "./boroughs.js";
 import { chromosomeFigure } from "./chromosome-figure.js";
 import { WheelZoom, wheelTravel } from "./wheel-zoom.js";
-import { SurfaceCamera, globeFrame, REGIONAL_WIDTH } from "./surface-camera.js";
+import { SurfaceCamera, globeFrame, REGIONAL_WIDTH, blend } from "./surface-camera.js";
 import { sound } from "./sound.js";
 import { NOTES, STOP_NOTES, noteFor } from "./notes.js";
 import { air } from "./small.js";
@@ -21,8 +23,25 @@ redSizes.layout({ chrome: 0, press: true }); redInk.fit(40, 40);                
 import * as far from "./far.js";
 
 const Z = cosmicZoom, AU = far.AU, LY = far.LY, EARTH = 6.378137e6, PLANCK = 1.616255e-35;
-// The pull back draws the Earth through this; here the Earth is always this page's globe.
-globalThis.worldAtlas = { fold(ctx, w, h, { x, y, r }) { globe(ctx, w, h, x, y, r, 1, V); } };
+// The pull back draws the Earth through this; here the Earth is always this page's globe. The
+// explorer's globe faces Times Square toward the viewer, lit by the Sun where it really is (sun.js).
+// Out in the pull back the frame looks from the solar system's side, so as the frame widens past
+// the globe (before the Moon comes into it) the Earth turns to how it really stands from there:
+// its day side faces the Sun that journey.js draws, the side the Moon's phase is lit from.
+const mul = (a, b) => a.map(row => [0, 1, 2].map(j => row[0] * b[0][j] + row[1] * b[1][j] + row[2] * b[2][j]));
+globalThis.worldAtlas = { fold(ctx, w, h, { x, y, r, view, sunward }) {
+  let A = null;
+  const moonIn = Math.log10(3.844e8 * w / (2.4 * Math.max(w, h))), t = view && range ? ease((lw - range.globe) / Math.max(.12, moonIn - range.globe)) : 0;
+  if (t > 0) {
+    const real = turnFor(mul(view, earthInGalaxy(sunNow())));
+    A = t >= 1 ? real : blend(globeTurn(V), real, t);
+    // For the tests: the angle between the globe's Sun and the pull back's Sun, in degrees.
+    const P = mul(real, TURN), u = sunDirection(sunNow()), s = P.map(row => row[0] * u[0] + row[1] * u[1] + row[2] * u[2]), j = view.map(row => row[0] * sunward[0] + row[1] * sunward[1] + row[2] * sunward[2]);
+    globalThis.__sunAgreement = Math.acos(Math.max(-1, Math.min(1, s[0] * j[0] + s[1] * j[1] + s[2] * j[2]))) * 180 / Math.PI;
+  }
+  globe(ctx, w, h, x, y, r, 1, V, A ? { A } : {});
+} };
+const ease = x => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
 
 const $ = s => document.querySelector(s);
 const canvas = $("#view"), ctx = canvas.getContext("2d"), slider = $("#scale"), play = $("#play");
@@ -33,7 +52,7 @@ const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const mapPicker = $("#city-location"), cityTools = $("#city-tools"), cityTime = $("#city-time");
 const localTime = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
 function updateCityTime() {
-  const date = new Date(), activity = cityActivity(date);
+  const date = new Date(sunNow()), activity = cityActivity(date);
   const level = activity.boroughs[mapView.name || "Manhattan"];
   const traffic = level < .43 ? "light traffic" : level < .76 ? "moderate traffic" : "heavy traffic";
   cityTime.textContent = localTime.format(date);
@@ -196,7 +215,8 @@ function draw() {
     if (earth > .01) {
       const r = EARTH / W * w, frame = globeFrame(w, h, W, r, V);
       ctx.save(); ctx.globalAlpha = earth; studioScenes.field(ctx, w, h, "#10121c"); ctx.restore();
-      globe(ctx, w, h, frame.x, frame.y, r, earth, V);
+      // Under the regional chart (opaque from 2,000 km across) the night side is left out.
+      globe(ctx, w, h, frame.x, frame.y, r, earth, V, { night: W > 1.9e6 });
       if (W > REGIONAL_WIDTH) {
         const visible = below(W, 6e6, 1.2e7) * frame.visible;
         if (visible > .01) {
@@ -272,7 +292,8 @@ function draw() {
   if (vignette.c) ctx.drawImage(vignette.c, 0, 0, w, h);
   rule(W);
   // Fading labels, and skin tiles still being painted, keep the frame drawing.
-  settling = redInk.settling() || redSizes.busy();
+  settling = redInk.settling() || redSizes.busy() || lightsBusy();
+  endLightsFrame();
   drawWaves();
 }
 // A street view turned, as the frame narrows from 60 to 15 cm, until its line of sight is within
@@ -603,6 +624,9 @@ $("#level").addEventListener("click", () => setTurned(false));
 
 function wakeFrame() { dirty = true; }
 Z.onFrame(wakeFrame);
+// The night lights are fetched once the page has started, never before it.
+onLightsReady(wakeFrame);
+addEventListener("load", () => setTimeout(() => (globalThis.requestIdleCallback || (f => f()))(prefetchLights), 1200));
 if (typeof pageTheme !== "undefined") pageTheme.onChange(() => {
   companion.firstElementChild?.redraw();
   noteModelFigure?.redraw();

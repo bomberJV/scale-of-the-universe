@@ -21,6 +21,7 @@ import * as facadeArt from "./facades.js";
 import { drawBuildingField } from "./building-field.js";
 import { cityActivity } from "./city-activity.js";
 import { streetVehicles, crosswalk, signalPhase, drawRouteTraffic } from "./street-traffic.js";
+import { drawGroundLights } from "./night-lights.js";
 
 const RAD = Math.PI / 180, TAU = Math.PI * 2;
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
@@ -436,6 +437,21 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     things.push({ kind: 'pigeon', ...pigeon });
     things.push({ kind: 'basket', u: BASKET.u, v: BASKET.v, z: BASKET.z + .4 });
   }
+  // The Earth's lights at night (night-lights.js) on this same ground, lit by the real Sun. They
+  // come in with the chart as the globe hands over to it (2,000 to 4,500 km across) and give way
+  // to the city's own windows, lamps and traffic between 7 km and 450 m. The night side of the
+  // chart is dimmed under them so they read, and the outlines and names stay on top of the dimming.
+  const chart = below(W, 2e6, 4.5e6), satellite = chart * (1 - below(W, 450, 7000));
+  // The city's own lit windows come up over the same range, from 9 km across to 1.2 km, both in
+  // the distant mesh (building-field.js) and in the painted blocks, so no block's lights switch on
+  // at one step.
+  const windowGlow = below(W, 1200, 9000);
+  let lightsDrawn = layer === 'pair';
+  const groundLights = () => {
+    if (lightsDrawn) return; lightsDrawn = true;
+    drawGroundLights(ctx, w, h, W, { V, Te, Tn, Tz, d, F, near: NEAR }, alpha * satellite * .5, alpha * satellite);
+  };
+  if (!(avenues > .001 || below(W,35000,85000) > .001)) groundLights();
   if (avenues > .001 || below(W,35000,85000) > .001) {
     ctx.save(); ctx.beginPath(); for (const r of MANHATTAN) path(ring(r)); ctx.clip('evenodd');
     if (paving > .04) {
@@ -512,6 +528,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       drawRefuge(ctx, at, path);
     }
     ctx.restore();
+    groundLights();
 
     // Cull the whole block, including the tallest ordinary roof, before queuing its lots.
     // Its roof still projects correctly when the visitor is looking straight down.
@@ -557,7 +574,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       if(regions.length) {
         // These chunks lie entirely beyond meshDepth. Give their depth buffer
         // the precision of a distant near plane even at street level.
-        const frame={gridU,gridV,gridZ,origin:at(0,0,0),focal:F,near:Math.max(NEAR,meshDepth*.5),eye:[cu,cv],horizon};
+        const frame={gridU,gridV,gridZ,origin:at(0,0,0),focal:F,near:Math.max(NEAR,meshDepth*.5),eye:[cu,cv],horizon,glow:windowGlow};
         if(drawBuildingField(ctx,w,h,frame,regions,alpha*localBuildings)) {
           for(const t of distantLandmarks)t.inMesh=true;
         } else {
@@ -944,7 +961,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       const offset=Math.floor(hash(t.key,k,5)*8)*4;
       const lift=(Math.floor(bottom/3.6)+Math.floor(hash(k,t.key,6)*12))*3.6;
       if(tier.front && finish<.995){
-        wallWindows(ctx,w,h,(s,z)=>scr(point(s,z)),length,height,offset,lift,alpha*t.shade*(1-finish),t.style);
+        wallWindows(ctx,w,h,(s,z)=>scr(point(s,z)),length,height,offset,lift,alpha*t.shade*(1-finish)*windowGlow,t.style);
       }
       // A high setback can cross the eye plane while several of its windows
       // still occupy the screen. Clip its panes instead of removing the wall.
@@ -959,8 +976,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         const layer=panes[lamp<=.7?3:lamp>.96?2:lamp>.86?1:0];
         for(let n=0;n<pane.length;n++){const [px,py]=scr(pane[n]);if(n)layer.lineTo(px,py);else layer.moveTo(px,py);}
       }
-      ctx.globalAlpha=alpha*t.shade*(1-finish);
-      panes.forEach((layer,i)=>{ctx.fillStyle=i===3?material.dim:material.lamps[i];ctx.fill(layer);});
+      panes.forEach((layer,i)=>{ctx.globalAlpha=alpha*t.shade*(1-finish)*(i===3?1:windowGlow);ctx.fillStyle=i===3?material.dim:material.lamps[i];ctx.fill(layer);});
       }
       if(finish>.008) facadeArt.paintFacadeArt(ctx,[a,b,tier.roof[j],c],facadeArt.elevationArt(t,k,length,bottom,top),w,h,F,NEAR,alpha*t.shade*finish);
     }
@@ -986,7 +1002,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       const close = 3.6 * F / Math.max(NEAR, Math.min(A[2], S[2], T[2], roof[j][2]));
       if (close < 16 && inFront && close * nb * nf / 3 >= 60) {
         const off = Math.floor(hash(t.key, k, 5) * 8) * 4, lift = Math.floor(hash(k, t.key, 6) * 12) * 3.6;
-        wallWindows(ctx, w, h, p, L, top, off, lift, alpha * t.shade, t.style);
+        wallWindows(ctx, w, h, p, L, top, off, lift, alpha * t.shade * windowGlow, t.style);
       } else if (close < 17 || !t.shape || top < 4.3) {
         // Every window drawn, lit or not exactly as the tile has it on this wall, so a wall looks
         // the same whichever way it is drawn as the view turns.
@@ -1045,7 +1061,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       facadeArt.dressFacade(t,k,L,top,close,time,panel);
     }
     ctx.globalAlpha=alpha*fade*.8;ctx.fillStyle=material.dim;ctx.fill(dim);
-    paths.forEach((path,i)=>{ctx.globalAlpha=alpha*fade;ctx.fillStyle=material.lamps[i];ctx.fill(path);});
+    paths.forEach((path,i)=>{ctx.globalAlpha=alpha*fade*windowGlow;ctx.fillStyle=material.lamps[i];ctx.fill(path);});
     for(const patch of signs) {
       const opacity=alpha*fade*patch.strength;
       if(patch.art) facadeArt.paintFacadeArt(ctx,patch.corners,patch.art,w,h,F,NEAR,opacity);

@@ -32,7 +32,7 @@ function matrix([w, x, y, z]) {
 }
 const dot4 = (a, b) => a.reduce((sum, x, i) => sum + x * b[i], 0);
 const aligned = (q, reference) => dot4(q, reference) < 0 ? q.map(x => -x) : q;
-function blend(a, b, weight) {
+export function blend(a, b, weight) {
   const from = quaternion(a), to = quaternion(b);
   let dot = dot4(from, to);
   if (dot < 0) { dot = -dot; for (let i = 0; i < 4; i++) to[i] = -to[i]; }

@@ -1,5 +1,11 @@
 # Turn NASA's Black Marble 2016 grayscale night-lights maps into the explorer's textures.
-# Source: NASA Earth Observatory, Earth at Night 2016 (public domain), equirectangular.
+# Source: NASA Earth Observatory, Earth at Night (Black Marble) 2016 grayscale maps (public domain),
+# equirectangular: https://visibleearth.nasa.gov/images/144897/earth-at-night-black-marble-2016-grayscale-maps
+# Fetched (once, by a CI job since removed; the output is committed in data/night-lights/) with
+#   base=https://assets.science.nasa.gov/content/dam/science/esd/eo/images/imagerecords/144000/144897
+#   curl -fsSL -O $base/BlackMarble_2016_3km_gray.jpg; curl -fsSL -O $base/BlackMarble_2016_B1_geo_gray.tif
+#   pip install pillow numpy tifffile imagecodecs; python tools/night_lights.py
+# then the .webp files and night-lights.json moved into data/night-lights/.
 import sys, json, numpy as np, tifffile
 from PIL import Image
 Image.MAX_IMAGE_PIXELS = None

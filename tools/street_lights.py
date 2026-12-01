@@ -45,16 +45,20 @@ CLASS = {'S1100': (2, 1.0), 'S1200': (1, .72), 'S1630': (1, .8), 'S1400': (0, .4
 
 # The river tunnels' portals (Lincoln, Holland, Queens-Midtown, Brooklyn-Battery), roughly, for the parts
 # of their routes that TIGER names by route number or not at all: an expressway's or arterial's points
-# within 400 m of the line between them.
+# within 400 m of the line between them, where the road runs along it.
 TUNNELS = [((-74.0216, 40.7637), (-73.9965, 40.7606)), ((-74.0371, 40.7272), (-74.0075, 40.7259)),
            ((-73.9750, 40.7466), (-73.9520, 40.7428)), ((-74.0145, 40.7036), (-74.0000, 40.6800))]
 def in_tunnel(pts):
-    e, n = metres(pts[:, 0], pts[:, 1]); p = np.stack([e, n], 1); inside = np.zeros(len(p), bool)
+    """For each step between two points: True where both ends are within 400 m of a tunnel's line and
+    the step runs within 30 degrees of it (the riverside drives that cross a tunnel stay)."""
+    e, n = metres(pts[:, 0], pts[:, 1]); p = np.stack([e, n], 1); out = np.zeros(len(p) - 1, bool)
     for a, b in TUNNELS:
-        a, b = np.array(metres(*a)), np.array(metres(*b))
-        t = np.clip(((p - a) @ (b - a)) / ((b - a) @ (b - a)), 0, 1)
-        inside |= np.hypot(*(p - (a + t[:, None] * (b - a))).T) < 400
-    return inside
+        a, b = np.array(metres(*a)), np.array(metres(*b)); ab = b - a
+        t = np.clip(((p - a) @ ab) / (ab @ ab), 0, 1)
+        near = np.hypot(*(p - (a + t[:, None] * ab)).T) < 400
+        d = np.diff(p, axis=0); c = np.abs(d @ ab) / (np.hypot(*d.T) * np.hypot(*ab) + 1e-9)
+        out |= near[:-1] & near[1:] & (c > math.cos(math.radians(30)))
+    return out
 
 
 def read_tiger():
@@ -83,10 +87,14 @@ def read_tiger():
                 # Expressways and arterials near a tunnel keep only their runs of points outside it.
                 cut = []
                 for p in runs:
-                    inside = in_tunnel(p)
-                    if inside.any(): tunnels.add(name or '(unnamed)')
-                    edges = np.flatnonzero(np.diff(np.r_[1, inside.astype(int), 1]))
-                    cut += [p[a:b] for a, b in zip(edges[::2], edges[1::2]) if b - a >= 2] if inside.any() else [p]
+                    under = in_tunnel(p) if len(p) > 1 else np.zeros(0, bool)
+                    if not under.any(): cut.append(p); continue
+                    tunnels.add(name or '(unnamed)')
+                    start = 0
+                    for i in np.flatnonzero(under):
+                        if i > start: cut.append(p[start:i + 1])
+                        start = i + 1
+                    if start < len(p) - 1: cut.append(p[start:])
                 runs = cut
             for p in runs:
                 box = [min(box[0], p[:, 0].min()), max(box[1], p[:, 0].max()), min(box[2], p[:, 1].min()), max(box[3], p[:, 1].max())]

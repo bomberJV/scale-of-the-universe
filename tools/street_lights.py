@@ -6,7 +6,7 @@
 # Square (COUNTIES below). Each road carries its MAF/TIGER feature class (MTFCC), which sets its
 # weight: primary roads (expressways) 1, secondary roads (arterials) .72, ramps .8, local streets
 # .42, private roads and parking-lot roads .3, alleys .25; walkways, stairs, bike and bridle paths
-# and trails are left out (most of a park is dark from orbit). Fetched once by a CI job (since removed):
+# and trails are left out (most of a park is dark from orbit), and so are tunnels. Fetched once by a CI job (since removed):
 #   pip install numpy opencv-python-headless pillow pyshp
 #   for c in $COUNTIES; do curl -fsSLO https://www2.census.gov/geo/tiger/TIGER2023/ROADS/tl_2023_${c}_roads.zip; done
 #   python tools/street_lights.py
@@ -18,7 +18,7 @@
 #   ny-land-500m.webp     1024 px, 512 m a pixel (524 km), lossless: red is land (Census 2023 states,
 #                         1:500,000); green is where these roads are known (3 km inside their edge).
 #   street-lights.json    extents, counts.
-import json, math, sys
+import json, math, re, sys
 from pathlib import Path
 import cv2, numpy as np
 from PIL import Image
@@ -47,15 +47,21 @@ def read_tiger():
     import shapefile
     lines = {}
     count, skipped, box = 0, 0, [999, -999, 999, -999]
+    tunnels, primaries = set(), set()
     for c in COUNTIES:
         name = f'tl_2023_{c}_roads.zip'
         if not Path(name).exists():
             print('missing', name); continue
         r = shapefile.Reader(name)
-        field = [f[0] for f in r.fields[1:]].index('MTFCC')
+        names = [f[0] for f in r.fields[1:]]
+        field, named = names.index('MTFCC'), names.index('FULLNAME')
         for sr in r.iterShapeRecords():
             k = CLASS.get(sr.record[field])
             if not k: skipped += 1; continue
+            # Tunnels are dark from above.
+            name = sr.record[named] or ''
+            if re.search(r'\bTunl\b|Tunnel', name): tunnels.add(name); continue
+            if c == '36061' and k[0] == 2: primaries.add(name)
             pts = np.array(sr.shape.points, float)
             parts = list(sr.shape.parts) + [len(pts)]
             for a, b in zip(parts[:-1], parts[1:]):
@@ -65,6 +71,7 @@ def read_tiger():
                 lines.setdefault(k, []).append(np.stack([e, n], 1))
                 count += 1
     out['polylines'] = count; out['skipped_features'] = skipped; out['lon_lat_box'] = box
+    out['tunnels_left_out'] = sorted(tunnels); out['manhattan_primary_names'] = sorted(primaries)
     out['per_class'] = {f'{k[0]}:{k[1]}': len(v) for k, v in lines.items()}
     return lines
 

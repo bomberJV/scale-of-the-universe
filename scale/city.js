@@ -15,6 +15,7 @@ import { BOUNDARIES } from "./boundaries.js";
 import { BOROUGH_ROUTES, drawBoroughMap } from "./boroughs.js";
 import { PERCH, REFUGE, createPigeon, drawRefuge, drawPerch, drawPigeon } from "./pigeon.js";
 import { dogWalk, drawWalker, drawDog, handPoint, handFrame } from "./dog-walker.js";
+import { BASKET, drawBasket } from "./litter-basket.js";
 import { MATERIALS, wallTones, solidTones, landmarkMaterial, profileFor, makeBlock, writeBuildings, drawCrown, parcelView, roofEquipment, orderStreetScene } from "./architecture.js";
 import * as facadeArt from "./facades.js";
 import { drawBuildingField } from "./building-field.js";
@@ -429,10 +430,11 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   const traffic = below(W, 2300, 8500), activity = cityActivity();
   const ship = below(W, 9e3, 1.8e4) * (1 - below(W, 130, 310));      // the whole crossing is open at street level
   let things = [];
-  const pigeon = pigeonAt(time, W);
+  const pigeon = pigeonAt(time);
   if (near > .001) {
     things.push({ kind: 'perch', u: (PERCH.left + PERCH.right) / 2, v: PERCH.v, z: PERCH.top * .58 });
     things.push({ kind: 'pigeon', ...pigeon });
+    things.push({ kind: 'basket', u: BASKET.u, v: BASKET.v, z: BASKET.z + .4 });
   }
   if (avenues > .001 || below(W,35000,85000) > .001) {
     ctx.save(); ctx.beginPath(); for (const r of MANHATTAN) path(ring(r)); ctx.clip('evenodd');
@@ -653,6 +655,8 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       top = 12;
     } else if (t.kind === 'perch' || t.kind === 'dog') {
       halfU = halfV = 2;
+    } else if (t.kind === 'basket') {
+      halfU = halfV = .4;
     }
     t.halfU = halfU; t.halfV = halfV;
     if (visibleParcel(t.u-halfU,t.v-halfV,2*halfU,2*halfV,(t.z || 0)+top)) paint.push(t);
@@ -697,8 +701,8 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       if (box) {
         objects.push([...box, 'Man walking the puppy']);
         if (!quiet && box[2]-box[0] > 12) redInk.take(box[0]-2,box[1]-2,box[2]-box[0]+4,box[3]-box[1]+4);
-        const name = w < 520 ? 'Man walking the puppy' : 'Man walking the puppy · 175 cm';
-        label(at(t.u, t.v, t.z + 1.77), name, below(W, 12, 28) * detail, true);
+        const name = w < 520 ? 'Man walking the puppy' : 'Man walking the puppy · 178 cm';
+        label(at(t.u, t.v, t.z + 1.8), name, below(W, 12, 28) * detail, true);
       }
       continue;
     }
@@ -708,14 +712,9 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       continue;
     }
     if (t.kind === 'pigeon') {
-      // A bird flying past within half a metre of the lens fades rather than filling the frame
-      // (and hiding the walker the camera is closing on).
-      // Perched or flying, it also fades once it would span more than half the frame, so it never
-      // stands between the lens and the walker's hand the camera is closing on.
-      const eye = at(t.u, t.v, t.z), span = eye[2] > 0 ? .6 * F / eye[2] / w : 9;
-      const passing = (t.spread > .05 ? ease((eye[2] - .3) / .45) : 1) * (1 - ease((span - .45) / .35));
-      if (passing < .01) continue;
-      ctx.globalAlpha = alpha * near * passing;
+      // It stays perched and is never faded: a bird near the lens is cut by the near plane
+      // like everything else in the street.
+      ctx.globalAlpha = alpha * near;
       const box = drawPigeon(ctx, t, at, scr, NEAR, F, w, h);
       if (box) {
         objects.push([...box, 'Rock pigeon']);
@@ -723,7 +722,20 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         if (!quiet && span > 26 && span < w * .5) redInk.take(x0 - 3, y0 - 4, span + 6, y1 - y0 + 12);
         const anchor = at(t.u, t.v, t.z + .105);
         const name = w < 480 ? 'Rock pigeon' : 'Rock pigeon · about 32 cm, wings 60 cm across';
-        label(anchor, name, ease((.32 * F / anchor[2] - 13) / 29), true);
+        if (anchor[2] > NEAR) label(anchor, name, ease((.32 * F / anchor[2] - 13) / 29) * (1 - ease((span / w - .3) / .15)), true);
+      }
+      continue;
+    }
+    if (t.kind === 'basket') {
+      ctx.globalAlpha = alpha * near;
+      const box = drawBasket(ctx, at, NEAR, F, w, h, alpha * near);
+      if (box) {
+        objects.push([...box, 'Litter basket']);
+        const [x0, y0, x1, y1] = box, span = x1 - x0;
+        if (!quiet && span > 20 && span < w * .5) redInk.take(x0 - 3, y0 - 4, span + 6, y1 - y0 + 8);
+        const anchor = at(BASKET.u, BASKET.v, BASKET.z + BASKET.height + .06), name = w < 480 ? 'Litter basket' : 'Litter basket · about 84 cm tall';
+        // Once the camera has closed on the hand the basket is background: no name.
+        if (anchor[2] > NEAR) label(anchor, name, ease((.6 * F / anchor[2] - 20) / 30) * (1 - ease((span / w - .3) / .15)) * (1 - below(W, .8, 1.4)), true);
       }
       continue;
     }

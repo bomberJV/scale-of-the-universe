@@ -1,60 +1,30 @@
 // A temporary steel crowd barrier at the south crosswalk. Coordinates match city.js:
 // u across the avenue, v up it, and z above the pavement, all in metres.
-export const PERCH = Object.freeze({ left: -1.06, right: .76, u: -.36, v: -9.28, top: 1.235, tube: .024 });
+export const PERCH = Object.freeze({ left: -1.06, right: .76, u: .5, v: -9.28, top: 1.235, tube: .024 });
 export const REFUGE = Object.freeze({ front: PERCH.v - .84, back: PERCH.v + 3.2, height: .105 });
-const TAU = Math.PI * 2, REST = .104, DURATION = 7.4, APPROACH = 3.4, RELEASE = 9;
+const TAU = Math.PI * 2, REST = .104;
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const smooth = x => { x = clamp(x); return x * x * (3 - 2 * x); };
 const mix = (a, b, t) => a + (b - a) * t;
-const heading = .32, cos = Math.cos(heading), sin = Math.sin(heading);
+const heading = .32;
 
-// Integrate the acceleration off the rail and the deceleration back onto it. The
-// tangent at both ends points along the perched bird's beak.
-function flight(age) {
-  const accel = .62, brake = 1.12, t = clamp(age, 0, DURATION);
-  let travel;
-  if (t < accel) travel = t * t / (2 * accel);
-  else if (t <= DURATION - brake) travel = t - accel / 2;
-  else travel = DURATION - (accel + brake) / 2 - (DURATION - t) ** 2 / (2 * brake);
-  const angle = TAU * travel / (DURATION - (accel + brake) / 2);
-  const arc = Math.sin(angle), bend = 1 - Math.cos(angle), half = Math.sin(angle / 2);
-  const x = 2.36 * arc, y = 3.18 * bend, dx = 2.36 * Math.cos(angle), dy = 3.18 * arc;
-  const rise = 1.8 * half + .15 * arc * arc;
-  const slope = (.9 * Math.cos(angle / 2) + .3 * arc * Math.cos(angle)) / Math.hypot(dx, dy);
-  return { u: PERCH.u + x * cos - y * sin, v: PERCH.v + x * sin + y * cos,
-    rise, yaw: heading + Math.atan2(dy, dx), pitch: Math.atan(slope) };
-}
-
-// Only the decision to take off depends on an approach. From that instant the
-// clock determines the whole itinerary, even if the visitor backs away or leaves.
+// The pigeon stays on the rail the whole time (Brandon, 2026-11-30: "the pigeon can just stay
+// perched"). It sits near the rail's east post, about 1.2 m to the side of the line from the
+// street camera to the walker's hand, so the camera closing on his hand never passes through it:
+// the bird slides out of the side of the frame while it is still small in it. Perched, it turns
+// its head now and then, bobs a little and shifts its weight; its feet stay on the rail.
 export function createPigeon() {
-  let launch = null, close = false;
-  return (time, width) => {
-    if (width > RELEASE) close = false;
-    if (width <= APPROACH && !close) {
-      close = true;
-      if (launch === null || time >= launch + DURATION + .5) launch = time + 2.4;
-    }
-    const age = launch === null ? -Infinity : time - launch;
-    const airborne = age > 0 && age < DURATION;
-    const crouch = age <= 0 ? smooth((age + .33) / .33) : 1 - smooth(age / .23);
-    const touchdown = age > DURATION && age < DURATION + .48 ? Math.sin((age - DURATION) / .48 * Math.PI) ** 2 : 0;
-    const low = .025 * crouch + .012 * touchdown;
-    const tucked = smooth((age - .07) / .57) * (1 - smooth((age - DURATION + 1.05) / .78));
-    const spread = smooth((age + .22) / .51) * (1 - smooth((age - DURATION + .06) / .49));
-    const fly = airborne ? flight(age) : null;
-    const u = fly ? fly.u : PERCH.u, v = fly ? fly.v : PERCH.v;
-    const yaw = fly ? fly.yaw : heading;
-    const posture = airborne ? smooth(age / .32) * smooth((DURATION - age) / .51) : 0;
-    const pitch = mix(.17 - .11 * crouch, fly ? fly.pitch : .17, posture);
-    const z = PERCH.top + REST + (fly ? fly.rise : 0) - low;
-    const beat = Number.isFinite(age) ? .16 + .84 * Math.cos(age * TAU * 3.15 + .2) : 0;
+  return time => {
+    const t = Number.isFinite(time) ? time : 0;
+    // A slow look round, held, then back: the head turns toward and away from the camera.
+    const look = .5 + .5 * Math.sin(t * .61) * smooth(Math.abs(Math.sin(t * .23)) * 1.6);
+    const yaw = heading + .12 * Math.sin(t * .17), bob = .004 * Math.max(0, Math.sin(t * 2.3)) ** 6;
+    const u = PERCH.u, v = PERCH.v, z = PERCH.top + REST - bob;
     const toes = [-1, 1].map(side => {
-      const along = -.010 + side * .009 - tucked * .071, across = side * .016;
-      return [u + Math.cos(yaw) * along - Math.sin(yaw) * across, v + Math.sin(yaw) * along + Math.cos(yaw) * across, z - REST + low + tucked * .081];
+      const along = -.010 + side * .009, across = side * .016;
+      return [u + Math.cos(yaw) * along - Math.sin(yaw) * across, v + Math.sin(yaw) * along + Math.cos(yaw) * across, PERCH.top];
     });
-    return { u, v, z, yaw, pitch, bank: .34 * posture, spread, beat, tucked, toes,
-      look: (1 - spread) * (.5 + .5 * Math.sin(time * 1.18)) };
+    return { u, v, z, yaw, pitch: .17 + .03 * Math.sin(t * .9), bank: 0, spread: 0, beat: 0, tucked: 0, toes, look };
   };
 }
 

@@ -47,7 +47,7 @@ function elbowFor(S, H, pref) {
   const r = Math.sqrt(Math.max(0, UPPER * UPPER - x * x)), p = unit3(sub(pref, mul(e, dot(pref, e))));
   return add(add(S, mul(e, x)), mul(p, r));
 }
-const leftShoulder = actor => [actor.u + .175 + actor.sway, actor.v + .01, actor.z + 1.40];
+const leftShoulder = actor => [actor.u + .19 + actor.sway, actor.v + .012, actor.z + 1.385];
 const leftElbow = actor => elbowFor(leftShoulder(actor), actor.hand, unit3([.45, .85, -.1]));
 
 // The hand that holds the lead: its forearm's direction (a, toward the knuckles), across the
@@ -135,9 +135,10 @@ class Painter {
       if (gx === 0 && gy === 0 && gz === 0) { gx = vx; gy = vy; gz = vz; }
       const mx = C[3 * k0] + C[3 * k1] + C[3 * k2] + C[3 * k3], my = C[3 * k0 + 1] + C[3 * k1 + 1] + C[3 * k2 + 1] + C[3 * k3 + 1], mz = z0 + z1 + z2 + z3;
       const back = gx * mx + gy * my + gz * mz > 0;
-      if (back && !mat.inner) continue;
+      // Linings show only through openings: elsewhere a back face is always covered.
+      if (back && (!mat.inner || (m.innerRows && !m.innerRows[i]))) continue;
       lit(k0, back); lit(k1, back); lit(k2, back); lit(k3, back);
-      const q = { z: mz / 4 - bias, m, k0, k1, k2, k3, back, tex: m.texMask && m.texAlpha > 0 ? m.texMask[i * nT + j] * m.texAlpha : 0 };
+      const q = { z: mz / 4 - bias - (m.rowBias ? m.rowBias[i] : 0), m, k0, k1, k2, k3, back, tex: m.texMask && m.texAlpha > 0 ? m.texMask[i * nT + j] * m.texAlpha : 0 };
       box[0] = Math.min(box[0], x0, x1, x2, x3); box[1] = Math.min(box[1], y0, y1, y2, y3); box[2] = Math.max(box[2], x0, x1, x2, x3); box[3] = Math.max(box[3], y0, y1, y2, y3);
       quads[i * nT + j] = q; this.items.push(q);
     }
@@ -147,6 +148,7 @@ class Painter {
   // The quad under a point (s, t) of a mesh, if it is drawn.
   host(m, s, t) {
     if (!m.quads) return null;
+    if (m.inv) [s, t] = m.inv(s, t);
     const i = Math.min(m.nS - 1, Math.max(0, Math.floor(s * m.nS))), j = m.wrap ? ((Math.floor(t * m.nT) % m.nT) + m.nT) % m.nT : Math.min(m.nT - 1, Math.max(0, Math.floor(t * m.nT)));
     return m.quads[i * m.nT + j] || null;
   }
@@ -372,7 +374,7 @@ function drawOn(pt, m, path, style) {
   };
   for (const [s, t] of path) {
     const q = pt.host(m, s, t);
-    if (!q) { end(); continue; }
+    if (!q || q.back) { end(); continue; }
     const c = pt.on(m, s, t);
     if (c[2] <= pt.near) { end(); continue; }
     run.push({ c, p: pt.scr(c) }); key = Math.min(key, q.z);
@@ -381,7 +383,7 @@ function drawOn(pt, m, path, style) {
   end();
 }
 function fillOn(pt, m, s0, t0, poly, ink, alpha, stroke) {
-  const q = pt.host(m, s0, t0); if (!q || alpha <= 0) return;
+  const q = pt.host(m, s0, t0); if (!q || q.back || alpha <= 0) return;
   const pts = poly.map(([s, t]) => pt.on(m, s, t));
   if (pts.some(c => c[2] <= pt.near)) return;
   const p = pts.map(c => pt.scr(c));
@@ -392,6 +394,7 @@ function fillOn(pt, m, s0, t0, poly, ink, alpha, stroke) {
 // ── materials ───────────────────────────────────────────────────────────────────────────────
 // Skin lets red light through further than green or blue, so its shadow edges are warm.
 const SKIN_MAT = { wrap: [.55, .3, .25], spec: .07, gloss: 18, rim: .1, glow: .04 };
+const FACE_MAT = { wrap: [.8, .6, .55], spec: .06, gloss: 16, rim: .12, glow: .1 };
 const CLOTH = { wrap: [.2, .2, .2], spec: .015, gloss: 6, rim: .12, glow: .02 };
 const DENIM = { wrap: [.15, .15, .15], spec: .01, gloss: 5, rim: .1, glow: .02, inner: rgb('#16191f') };
 const JACKET = { wrap: [.2, .2, .2], spec: .03, gloss: 9, rim: .16, glow: .02, inner: rgb('#1a242c') };
@@ -418,7 +421,7 @@ const FINGERS = [ // MCP joint [x, y], lengths, half-widths and half-heights at 
 const POSES = {
   fist: { flex: [[80, 100, 50], [85, 100, 52], [88, 100, 50], [92, 98, 48]],
     thumb: [[-.088, -.020, -.004], [-.050, -.047, -.010], [-.024, -.050, -.024], [-.006, -.046, -.034]] },
-  relaxed: { flex: [[18, 32, 16], [22, 36, 18], [26, 40, 20], [30, 44, 22]],
+  relaxed: { flex: [[26, 44, 22], [30, 50, 24], [34, 54, 26], [38, 58, 28]],
     thumb: [[-.088, -.020, -.004], [-.052, -.046, -.012], [-.026, -.054, -.020], [-.006, -.056, -.024]] },
 };
 // The back of the hand from under the cuff to the knuckles: half-width, half-thickness above
@@ -528,6 +531,8 @@ function dorsumMesh(mirror, k, poseName) {
       const valley = ease((p[0] + .02) / .016) * FINGERS.slice(1).reduce((a, f, i) => Math.max(a, Math.exp(-(((y - (f.y + FINGERS[i].y) / 2) / .0035) ** 2))), 0) * (1 - palm);
       return mottle(mul(mul(mix3(mix3(SKIN, SKIN_PALM, palm), SKIN_RED, .5 * knuckle * (1 - palm)), occ(p, -1)), 1 - .22 * valley), p);
     }, { E: Array.from({ length: nS + 1 }, () => [1, 0, 0]), flip: mirror < 0 });
+    // The wrist inside the cuff gives way to the sleeve in the painter's sort, so the cuff's edge stays clean.
+    dorsum.rowBias = Float64Array.from({ length: nS }, (_, i) => dorsumX((i + .5) / nS) < -.096 ? -.012 : 0);
     // Where the skin's furrows are painted: the back of the hand, fading at its sides and toward the wrist.
     dorsum.texMask = new Float64Array(dorsum.nS * dorsum.nT).map((_, q) => { const i = Math.floor(q / dorsum.nT), j = q % dorsum.nT, x = dorsumX((i + .5) / dorsum.nS), up = Math.sin((j + .5) / dorsum.nT * TAU);
       return clamp(up * 2.5 - .4) * clamp((x + .1) / .02) * clamp((.004 - x) / .006); });
@@ -539,9 +544,9 @@ function dorsumMesh(mirror, k, poseName) {
 function handParts(pt, fr, poseName, mirror) {
   const tb = handTubes(poseName, mirror), lvl = (c, L, n) => partLevel(pt, fr, c, L, n);
   const dorsum = dorsumMesh(mirror, lvl([-.05, 0, .01], .15, 40), poseName);
-  const occ = occluders(poseName, mirror), fingers = tb.fingers.map((t, i) => { const k = lvl(t.at(.4).c, .1, 26); return { tb: t, m: cached(poseName + mirror + 'f' + i + k, () => tubeMesh(t, cut(26, k, 5), cut(26, k, 8), (s, tt, p) => mottle(mul(fingerInk(t)(s, tt), occ(p, i)), p))) }; });
+  const occ = occluders(poseName, mirror), fingers = tb.fingers.map((t, i) => { const k = lvl(t.at(.4).c, .1, 26); return { tb: t, m: cached(poseName + mirror + 'f' + i + k, () => tubeMesh(t, cut(26, k, 4), cut(26, k, 6), (s, tt, p) => mottle(mul(fingerInk(t)(s, tt), occ(p, i)), p))) }; });
   const tk = lvl(tb.thumb.at(.5).c, .1, 24);
-  const thumb = { tb: tb.thumb, m: cached(poseName + mirror + 'thumb' + tk, () => tubeMesh(tb.thumb, cut(24, tk, 5), cut(28, tk, 8), (s, t, p) => mottle(mul(mix3(SKIN, SKIN_PALM, clamp(-Math.sin(t * TAU)) * .7), occ(p, 4)), p))) };
+  const thumb = { tb: tb.thumb, m: cached(poseName + mirror + 'thumb' + tk, () => tubeMesh(tb.thumb, cut(24, tk, 4), cut(28, tk, 6), (s, t, p) => mottle(mul(mix3(SKIN, SKIN_PALM, clamp(-Math.sin(t * TAU)) * .7), occ(p, 4)), p))) };
   const sk = lvl([-.2, 0, 0], .26, 10);
   const sleeve = cached('sleeve' + sk, () => tubeMesh(tb.sleeve, cut(10, sk, 3), cut(12, sk, 10), s => s > .88 ? rgb('#2f4a5e') : rgb('#4b657a')));
   return { dorsum, fingers, thumb, sleeve };
@@ -603,7 +608,7 @@ function handDetail(pt, H, parts, px, mirror) {
 function paintHand(pt, H, poseName, mirror, sleeve) {
   const fr = pt.frame(H.origin, H.a, H.b, H.n), c = pt.cam(fr, [-.03, 0, .01]), px = pt.px(c, .19);
   if (px < 1.2) return null;
-  if (px < 7) { // a few pixels: a single shaded blob
+  if (px < 10) { // a few pixels: a single shaded blob
     const p = pt.scr(c); pt.item(c[2], ctx => { ctx.fillStyle = '#c99674'; ctx.beginPath(); ctx.arc(p[0], p[1], Math.max(.6, px * .3), 0, TAU); ctx.fill(); });
     return { fr, px };
   }
@@ -649,56 +654,207 @@ function paintLead(pt, H, collar) {
 }
 
 // ── the walker ──────────────────────────────────────────────────────────────────────────────
-// A man 1.75 m tall in a wool cap, a field jacket, jeans and canvas shoes. He faces south (-v)
-// and turns his head a little toward his puppy. Body sizes follow NASA-STD-3000's 50th
-// percentile man: shoulders about 46 cm across, chest about 25 cm deep, hips 36 cm.
-const JACKET_INK = rgb('#4b657a'), JACKET_DARK = rgb('#344c5e'), JEANS = rgb('#363e4c'), SHOE = rgb('#4a3f38'), SOLE = rgb('#c9c7b8');
-const CAP_INK = rgb('#8a4632'), CAP_DARK = rgb('#6e3526'), HAIR = rgb('#3a2a20'), FACE = rgb('#dcab8c'), LIPS = rgb('#b9786a');
+// A man 1.78 m tall in a knitted wool cap, a field jacket over a dark T-shirt, jeans and canvas
+// shoes. He faces south (-v) and turns his head toward his puppy. His build is near the means of
+// the US Army's survey of men (ANSUR II, 2012) scaled to his height: shoulder joints about 1.40 m
+// up and 36 cm apart (shoulders about 40 cm across at the acromions), chest about 25 cm deep,
+// hips about 35 cm across, crotch at 84 cm, knees at 50 cm, wrists at 84 cm with the arm hanging.
+// His head is 23.6 cm from chin to crown, 1/7.5 of his height. Clothes add a centimetre or so.
+// In the body's frame x is his left (+u), y his back (+v) and z up from the soles.
+const JACKET_INK = rgb('#4b657a'), JACKET_DARK = rgb('#344c5e'), JACKET_LIGHT = rgb('#5a7489'), SHIRT = rgb('#2a2c31');
+const JEANS = rgb('#2e3a50'), JEANS_LIGHT = rgb('#4b5b77'), CANVAS = rgb('#33405a'), SOLE = rgb('#d6d2c3'), FOXING = rgb('#3a3f4a');
+const CAP_INK = rgb('#80858c'), CAP_CUFF = rgb('#6d7279'), HAIR = rgb('#2b201a'), FACE = rgb('#d3a185'), LIPS = rgb('#b57766');
+const SEAM = '#22313d', STITCH = '#8a9aa6';
 // He sways from the hips; the shoulders and everything above move the whole sway.
 const lean = (sway, z) => sway * clamp((z - .85) / .55);
-const RIGHT = { s: [-.175, .01, 1.40], e: [-.205, .035, 1.09], w: [-.215, -.03, .855] };
+
+// A surface lofted through horizontal sections: [height, centre (y), half-width, half-depth in
+// front, half-depth behind, squareness]. Smooth between them; s runs up, t round from his left.
+function loft(rows) {
+  const z0 = rows[0][0], z1 = rows[rows.length - 1][0], P = [1, 2, 3, 4, 5].map(i => profile(rows.map(r => [r[0], r[i]])));
+  const sec = s => { const z = z0 + (z1 - z0) * s; return [z, P[0](z), Math.max(0, P[1](z)), Math.max(0, P[2](z)), Math.max(0, P[3](z)), P[4](z)]; };
+  const fn = (s, t) => { const [z, cy, w, f, b, k] = sec(s), th = t * TAU, sn = Math.sin(th);
+    return [w * spow(Math.cos(th), k), cy + (sn < 0 ? f : b) * spow(sn, k), z]; };
+  return { fn, sec, z0, z1 };
+}
+function loftMesh(L, nS, nT, ink) {
+  const A = new Float64Array((nS + 1) * 3);
+  for (let i = 0; i <= nS; i++) { const [z, cy] = L.sec(i / nS); A[3 * i + 1] = cy; A[3 * i + 2] = z; }
+  return grid(L.fn, nS, nT, true, ink, { A, E: Array.from({ length: nS + 1 }, (_, i) => i ? [0, 0, 1] : [0, 0, -1]) });
+}
+// The s, t of the point on a loft at height z and x across (signed), on its front or its back.
+function loftST(L, x, z, back = false) {
+  const s = (z - L.z0) / (L.z1 - L.z0), [, , w, , , k] = L.sec(s), c = spow(clamp(x / Math.max(1e-6, w), -1, 1), 1 / k), th = Math.acos(clamp(c, -1, 1));
+  return [s, back ? th / TAU : 1 - th / TAU];
+}
+
+// The jacket: hip length with a drawstring hem, cut straight and a little loose, the shoulders
+// sloping about 20° from the collar to the sleeves' seams.
+const TORSO = loft([
+  [.80, .004, .192, .132, .128, .8], [.86, .003, .184, .127, .124, .8], [.98, 0, .172, .12, .116, .8],
+  [1.10, -.003, .174, .126, .119, .8], [1.21, -.004, .18, .135, .124, .78], [1.29, -.001, .186, .132, .126, .74],
+  [1.34, .002, .2, .124, .124, .68], [1.39, .006, .214, .108, .114, .64], [1.43, .01, .208, .092, .1, .7], [1.46, .014, .168, .078, .086, .82], [1.48, .016, .122, .068, .074, .94], [1.495, .018, .086, .062, .064, 1],
+]);
+// Hips and seat in jeans, filling the jacket's hem from below.
+const HIPS = loft([[.74, .01, .02, .02, .02, 1], [.77, .01, .125, .085, .098, .85], [.83, .008, .163, .104, .112, .8], [.92, .006, .162, .104, .108, .8], [1.02, .004, .15, .096, .1, .8]]);
+// The jacket stands open from 1.315 m up, over a dark T-shirt: the torso's columns are laid out
+// so that two of them run along the edges of the opening (each doubled, jacket on one side and
+// shirt on the other), so the edges stay sharp at every level of detail. nB columns go round
+// the jacket from the opening's right edge to its left, nV across the opening.
+const VEE = z => clamp((z - 1.315) * .6, 0, .1);
+function torsoTh(s, j, nB, nV) {
+  const [z, , w, , , k] = TORSO.sec(s), hv = VEE(z), front = x => -Math.acos(clamp(spow(clamp(x / Math.max(1e-6, w), -1, 1), 1 / k), -1, 1));
+  const thR = front(hv), thL = front(-hv);
+  if (j <= nB) return thR + j / nB * (thL + TAU - thR);
+  if (j <= nB + 1) return thL + TAU;
+  if (j <= nB + 1 + nV) return front(hv * (-1 + 2 * (j - nB - 1) / nV)) + TAU;
+  return thR + TAU;
+}
+function torsoMesh(nS, nB, nV) {
+  const nT = nB + nV + 2, fn = (s, t) => TORSO.fn(s, torsoTh(s, t * nT, nB, nV) / TAU);
+  const A = new Float64Array((nS + 1) * 3);
+  for (let i = 0; i <= nS; i++) { const [z, cy] = TORSO.sec(i / nS); A[3 * i + 1] = cy; A[3 * i + 2] = z; }
+  return grid(fn, nS, nT, true, (s, t, p) => { const j = Math.round(t * nT); return j > nB && j <= nB + 1 + nV && p[2] > 1.3 ? SHIRT : jacketInk(s, t, p); },
+    { A, E: Array.from({ length: nS + 1 }, (_, i) => i ? [0, 0, 1] : [0, 0, -1]), layout: [nB, nV] });
+}
+// The s, t on the torso's mesh of the point at x across (signed) and height z, front or back.
+function torsoST(m, x, z, back = false) {
+  const [nB, nV] = m.layout, nT = nB + nV + 2, s = (z - TORSO.z0) / (TORSO.z1 - TORSO.z0), [, , w, , , k] = TORSO.sec(s), hv = VEE(z);
+  const c = Math.acos(clamp(spow(clamp(x / Math.max(1e-6, w), -1, 1), 1 / k), -1, 1)), th = back ? c : -c;
+  if (!back && Math.abs(x) < hv) return [s, (nB + 1 + (x / hv + 1) / 2 * nV) / nT];
+  const thR = -Math.acos(clamp(spow(clamp(hv / w, -1, 1), 1 / k), -1, 1)), thL = -Math.PI - thR;
+  const g = (((th - thR) % TAU) + TAU) % TAU / (thL + TAU - thR);
+  return [s, clamp(g) * nB / nT];
+}
+function jacketInk(s, t, p) {
+  const [x, y, z] = p;
+  let c = mix3(JACKET_INK, JACKET_DARK, .4 * ease((.846 - z) / .02) + .2 * Math.exp(-(((z - .87) / .02) ** 2)));
+  // Soft folds where the cloth hangs, and the bloused back above the hem.
+  const fold = Math.sin(x * 55 + z * 7) * Math.sin(z * 19 - x * 9);
+  return mix3(c, fold > 0 ? JACKET_LIGHT : JACKET_DARK, .14 * Math.abs(fold));
+}
+function hipInk(s, t, p) { return mix3(JEANS, JEANS_LIGHT, .25 * clamp(-Math.sin(t * TAU)) * ease((p[2] - .8) / .1)); }
+
+// Legs in straight jeans, his weight on the right one, the left knee eased forward. The feet
+// stand a stride apart, the left behind, both turned out about 7°.
+const FEET = { [1]: [.1, .068], [-1]: [-.1, -.07] };
+function legTube(side) {
+  const x = side * .093, [ax, ay] = FEET[side], knee = side > 0 ? -.03 : -.012;
+  return tube([[x, .014, .955], [x * 1.02, .002, .74], [x + side * .004, knee, .5], [(x + ax) / 2, (knee + ay) / 2 - .004, .29], [ax, ay, .082]],
+    [[.088, .093], [.077, .081], [.06, .062], [.057, .058], [.056, .056]], [1, 0, 0], { capStart: true, capEnd: false, samples: 40, fillet: 1.4 });
+}
+function legInk(tb, side) {
+  return (s, t) => {
+    const front = clamp(Math.sin(t * TAU)), along = s * tb.L;
+    // Denim pales where it wears: down the front of the thighs and over the knees.
+    const wear = front * (.55 * Math.exp(-(((along - .2) / .12) ** 2)) + .45 * Math.exp(-(((along - .47) / .05) ** 2)));
+    return mix3(mix3(JEANS, JEANS_LIGHT, wear), [.17, .2, .27], .25 * clamp(-Math.sin(t * TAU)));
+  };
+}
+// A low canvas shoe 28.5 cm long (a US men's 10) with a rubber sole 2.2 cm deep and toe cap.
+const SHOE_L = .285;
+const shoeW = profile([[0, .034], [.1, .038], [.3, .041], [.55, .05], [.72, .051], [.86, .046], [1, .036]]);
+const shoeH = profile([[0, .07], [.12, .078], [.3, .077], [.5, .066], [.7, .05], [.88, .041], [1, .033]]);
+const round01 = x => { x = clamp(x); return Math.sqrt(x * (2 - x)); };
+function shoeLocal(s, t) {
+  const th = t * TAU, sn = Math.sin(th), r = round01(s / .07) * round01((1 - s) / .12), w = shoeW(s) * r, hh = shoeH(s) / 2 * (1 - .3 * clamp((s - .85) / .15) * (1 - r));
+  return [w * spow(Math.cos(th), .6), s * SHOE_L, hh + hh * spow(sn, sn < 0 ? .3 : .8)];
+}
+function shoeFrame(side) {
+  const turn = side * .12, f = [Math.sin(turn), -Math.cos(turn), 0], a = [-f[1], f[0], 0], [ax, ay] = FEET[side];
+  return { o: [ax - f[0] * .07, ay - f[1] * .07, 0], f, a };
+}
+function shoeMesh(side, k) {
+  const { o, f, a } = shoeFrame(side), nS = cut(18, k, 8);
+  const fn = (s, t) => { const [x, y, z] = shoeLocal(s, t); return [o[0] + f[0] * y + a[0] * x, o[1] + f[1] * y + a[1] * x, z]; };
+  const A = new Float64Array((nS + 1) * 3);
+  for (let i = 0; i <= nS; i++) { const y = i / nS * SHOE_L; A[3 * i] = o[0] + f[0] * y; A[3 * i + 1] = o[1] + f[1] * y; A[3 * i + 2] = .03; }
+  return grid(fn, nS, cut(20, k, 10), true, (s, t, p) => p[2] < .021 ? SOLE : p[2] < .027 ? FOXING : s > .84 && p[2] < .043 ? SOLE : CANVAS, { A });
+}
+// The neck, and the jacket's stand collar, open at the throat.
+const NECK = tube([[0, .022, 1.43], [0, .016, 1.5], [.004, .012, 1.585]], [[.06, .058], [.056, .056], [.052, .054]], [1, 0, 0], { capStart: false, capEnd: false, samples: 8 });
+const GAP = .5;
+function collarFn(s, t) {
+  const th = -Math.PI / 2 + GAP + t * (TAU - 2 * GAP), sn = Math.sin(th), front = clamp(-sn);
+  const rx = .07 + .012 * s + .006 * front * s, ry = .063 + .011 * s;
+  return [rx * Math.cos(th), .02 + ry * sn, 1.482 - .01 * front + s * (.066 - .022 * front)];
+}
+// Which rows of a mesh can show their lining: the first and last few, at its open ends.
+const openEnds = (n, a, b) => Uint8Array.from({ length: n }, (_, i) => i < a || i >= n - b ? 1 : 0);
 const bodyCache = new Map();
-// The body without its sway (the painter leans it), at a level of detail.
+// The parts that keep their shape (the painter leans them with his sway), at a level of detail.
 function bodyParts(level) {
   if (bodyCache.has(level)) return bodyCache.get(level);
   const k = level, parts = [];
+  const torso = torsoMesh(cut(26, k, 8), cut(32, k, 12), cut(6, k, 2));
+  torso.innerRows = openEnds(torso.nS, 2, 2);
+  parts.push({ m: torso, mat: JACKET, name: 'torso' });
+  // The hips and the tops of the legs lie under the jacket: in the painter's sort they give way to it.
+  parts.push({ m: loftMesh(HIPS, cut(8, k, 4), cut(28, k, 10), hipInk), mat: DENIM, bias: -.03 });
+  const legs = [];
   for (const side of [-1, 1]) {
-    const x = side * .095, step = side * .075;
-    const leg = tube([[x, .0, .93], [x + .012, step - .025, .49], [x + .004, step, .062]], [[.078, .082], [.058, .06], [.05, .052]], [1, 0, 0], { capStart: true, capEnd: false, samples: 24 });
-    parts.push({ m: tubeMesh(leg, cut(10, k, 3), cut(16, k, 6), (s, t) => mix3(JEANS, [.28, .32, .4], .25 * (1 - Math.abs(Math.cos(t * TAU))) * (s > .4 ? 1 : .5))), mat: DENIM, tb: leg, name: 'leg' });
-    const turn = side * .12, fx = Math.sin(turn), fy = -Math.cos(turn);
-    const heel = [x - .01 * side, step + .055, .043], toe = [x + fx * .2, step + .055 + fy * .265, .029];
-    const shoe = tube([heel, mix3(heel, toe, .55), toe], [[.042, .042], [.05, .036], [.045, .026]], [Math.cos(turn), Math.sin(turn), 0], { samples: 20, shape: .8 });
-    parts.push({ bias: .004, m: tubeMesh(shoe, cut(8, k, 4), cut(14, k, 6), (s, t, p) => p[2] < .016 ? SOLE : SHOE), mat: CLOTH });
+    const tb = legTube(side), nS = cut(28, k, 6), m = tubeMesh(tb, nS, cut(20, k, 8), legInk(tb, side));
+    m.rowBias = Float64Array.from({ length: nS }, (_, i) => -.03 * (1 - ease((((i + .5) / nS) * tb.L - tb.r0 - .1) / .06)));
+    m.innerRows = openEnds(nS, 0, 2);
+    legs.push({ tb, m, side }); parts.push({ m, mat: DENIM });
+    parts.push({ m: shoeMesh(side, k), mat: SHOE_MAT, bias: .004, shoe: side });
   }
-  // The jacket over the torso, open at its hem, with the slope of the shoulders at its top.
-  const tz = [[.80, .19, .13], [1.0, .175, .125], [1.22, .19, .135], [1.36, .21, .12], [1.43, .19, .1]];
-  const torso = tube(tz.map(([z]) => [0, .005, z]), tz.map(([, w, h]) => [w, h]), [1, 0, 0], { capStart: false, capEnd: true, samples: 32, shape: .82, capLen: .045 });
-  parts.push({ m: tubeMesh(torso, cut(12, k, 4), cut(26, k, 8), (s, t, p) => p[2] > 1.44 ? JACKET_DARK : mix3(JACKET_INK, JACKET_DARK, ease((.84 - p[2]) / .04))), mat: JACKET, tb: torso, name: 'torso' });
-  const collar = tube([[0, .012, 1.425], [0, .02, 1.495]], [[.088, .08], [.083, .075]], [1, 0, 0], { capStart: false, capEnd: false, samples: 6 });
-  parts.push({ bias: .012, m: tubeMesh(collar, cut(2, k, 1), cut(20, k, 8), () => JACKET_DARK), mat: JACKET });
-  const neck = tube([[0, .018, 1.42], [0, .006, 1.58]], [[.058, .056], [.054, .05]], [1, 0, 0], { capStart: false, capEnd: false, samples: 6 });
-  parts.push({ bias: .008, m: tubeMesh(neck, cut(3, k, 1), cut(14, k, 6), () => FACE), mat: SKIN_MAT });
-  // The other arm hangs at his side.
-  const rArm = tube([RIGHT.s, RIGHT.e, RIGHT.w], [[.056, .056], [.048, .048], [.043, .042]], [0, 1, 0], { capEnd: false, samples: 24 });
-  parts.push({ bias: .01, m: tubeMesh(rArm, cut(12, k, 3), cut(14, k, 6), s => s > .93 ? JACKET_DARK : JACKET_INK), mat: JACKET });
-  bodyCache.set(level, parts);
-  return parts;
+  const nc = cut(4, k, 2), collar = grid(collarFn, nc, cut(26, k, 10), false, (s, t) => mix3(JACKET_DARK, JACKET_INK, .35 * s),
+    { A: Float64Array.from({ length: (nc + 1) * 3 }, (_, q) => q % 3 === 1 ? .018 : q % 3 === 2 ? 1.47 + .03 * Math.floor(q / 3) / nc : 0) });
+  // The collar's lowest row and the neck's ends lie inside the jacket and the head: in a tie
+  // they give way, so the line where they meet stays clean.
+  collar.rowBias = Float64Array.from({ length: nc }, (_, i) => i ? 0 : -.02);
+  parts.push({ m: collar, mat: JACKET });
+  const nn = cut(6, k, 3), neck = tubeMesh(NECK, nn, cut(16, k, 8), () => mix3(FACE, SKIN_RED, .12));
+  neck.rowBias = Float64Array.from({ length: nn }, (_, i) => -.03 * (i === 0 || i === nn - 1 ? 1 : .3));
+  parts.push({ m: neck, mat: SKIN_MAT });
+  const out = { parts, torso, legs, collar };
+  bodyCache.set(level, out);
+  return out;
 }
-// The upper arm on the lead's side moves with the hand, so it is cut each frame.
-function leftUpperArm(actor, level) {
-  const local = p => [p[0] - actor.u, p[1] - actor.v, p[2] - actor.z];
-  const arm = tube([local(leftShoulder(actor)), local(leftElbow(actor))], [[.057, .057], [.05, .05]], [0, 1, 0], { samples: 10 });
-  return tubeMesh(arm, cut(8, level, 3), cut(14, level, 6), () => JACKET_INK);
+const SHOE_MAT = { wrap: [.2, .2, .2], spec: .04, gloss: 10, rim: .12, glow: .02 };
+
+// A sleeve from inside the shoulder to the cuff at the wrist: one tube, bent at the elbow, the
+// deltoid round under the cloth, the forearm fuller below the elbow. Seen from any side it is
+// joined to the shoulder (its dome lies inside the jacket's) and to the hand (the wrist goes
+// into the cuff).
+const UPPER_TB = tube([[0, 0, 0], [UPPER * .45, 0, 0], [UPPER, 0, 0]], [[.064, .061], [.057, .055], [.052, .051]], [0, 1, 0], { samples: 24 });
+const FORE_TB = tube([[-.36, 0, 0], [-.27, 0, .001], [-.104, 0, .003]], [[.049, .048], [.05, .047], [.045, .041]], [0, 1, 0], { capEnd: false, samples: 24 });
+const RIGHT_E = [-.045, .03, -.3], RIGHT_C = [-.052, -.035, -.535];
+const RIGHT_TB = tube([[0, 0, 0], mix3([0, 0, 0], RIGHT_E, .45), RIGHT_E, mix3(RIGHT_E, RIGHT_C, .35), RIGHT_C],
+  [[.064, .061], [.057, .055], [.049, .048], [.05, .047], [.045, .041]], [0, 1, 0], { capEnd: false, fillet: 1.2, samples: 48 });
+function sleeveMesh(tb, k, n, { shoulder = false, cuff = false } = {}) {
+  const sCuff = cuff ? 1 - .05 / tb.L : 2, nS = cut(n, k, 6);
+  const m = tubeMesh(tb, nS, cut(20, k, 9), (s, t) => s > sCuff ? mix3(JACKET_DARK, JACKET_INK, .3) : mix3(JACKET_INK, JACKET_DARK, .25 * clamp(-Math.cos(t * TAU))));
+  // Where the sleeve is set into the shoulder the jacket's own surface wins a tie.
+  // Down the upper arm, where it lies against the jacket's side, the same.
+  if (shoulder) m.rowBias = Float64Array.from({ length: nS }, (_, i) => -.02 * (1 - ease(((i + .5) / nS * tb.L - tb.r0 - .2) / .1)));
+  // At the elbow the forearm's sleeve comes out of the upper one's rounded end.
+  if (tb === FORE_TB) m.rowBias = Float64Array.from({ length: nS }, (_, i) => (i + .5) / nS * tb.L < tb.r0 + .03 ? -.01 : 0);
+  m.innerRows = openEnds(nS, 0, cuff ? 2 : 0);
+  return m;
 }
-// His head, turned 18° toward the dog and tipped 9° down. Head 23 cm from chin to crown,
-// 15 cm across and 19.5 cm front to back (NASA-STD-3000, 50th-percentile man).
-const YAW = 18 * Math.PI / 180, PITCH = 9 * Math.PI / 180;
+const upperSleeve = k => cached('upperSleeve' + k, () => sleeveMesh(UPPER_TB, k, 16, { shoulder: true }));
+const foreSleeve = k => cached('foreSleeve' + k, () => sleeveMesh(FORE_TB, k, 16, { cuff: true }));
+const rightSleeve = k => cached('rightSleeve' + k, () => sleeveMesh(RIGHT_TB, k, 32, { shoulder: true, cuff: true }));
+// The arm that hangs at his right side, swinging a little with his sway, the hand relaxed and
+// its back turned out. Shoulder to elbow 30.5 cm, elbow to the cuff 26 cm.
+function rightArm(actor) {
+  const { sway } = actor, time = actor.time ?? 0, swing = .045 * Math.sin(time * .98 + .5);
+  const S = [-.19 + sway, .012, 1.385], c = Math.cos(swing), s = Math.sin(swing);
+  const rot = p => [p[0], p[1] * c - p[2] * s, p[1] * s + p[2] * c];
+  const E = add(S, rot(RIGHT_E)), C = add(S, rot(RIGHT_C));
+  const a = unit3(add(unit3(sub(C, E)), [0, -.1, 0])), n0 = [-1, .2, .05], n = unit3(sub(n0, mul(a, dot(n0, a)))), b = cross3(n, a);
+  return { S, E, C, swing, H: { a, b, n, origin: sub(add(C, mul(a, .104)), mul(n, .003)) } };
+}
+// His head, turned 24° toward the dog and tipped 12° down. 23.6 cm from chin to crown, 15 cm
+// across and 19.5 cm front to back (ANSUR II means).
+const YAW = 24 * Math.PI / 180, PITCH = 12 * Math.PI / 180;
 function headFrame(actor) {
   const face0 = [Math.sin(YAW), -Math.cos(YAW), 0], face = add(mul(face0, Math.cos(PITCH)), [0, 0, -Math.sin(PITCH)]);
   const up = add([0, 0, Math.cos(PITCH)], mul(face0, Math.sin(PITCH))), left = cross3(face, up).map(v => -v);
   // His left (x), back (y) and up (z) in street axes.
-  return { origin: [actor.u + actor.sway + .006, actor.v - .012, actor.z + 1.648], X: unit3(left), Y: mul(face, -1), Z: up };
+  return { origin: [actor.u + actor.sway + .006, actor.v - .008, actor.z + 1.652], X: unit3(left), Y: mul(face, -1), Z: up };
 }
 // A head: a sphere stretched to the head's proportions, the jaw and chin narrowed, the face
 // flattened, the back of the skull full. s from crown to chin, t round from his left.
@@ -707,72 +863,154 @@ function headFn(s, t) {
   const th = s * Math.PI, ph = t * TAU, st = Math.sin(th), ct = Math.cos(th);
   let x = st * Math.cos(ph), y = st * Math.sin(ph), z = ct;
   const front = clamp(-y), low = clamp(-z);
-  x *= HR[0] * (1 - .26 * low * low - .08 * front * low) * (1 + .05 * clamp(z) * (1 - front));
-  y *= HR[1] * (y < 0 ? .9 - .1 * low * (1 - Math.abs(x) / HR[0]) : 1 - .35 * low);
-  z *= HR[2] * (z < 0 ? 1 - .06 * (1 - front) : 1);
-  // The brow ridge and the chin.
-  y -= .006 * front * Math.exp(-(((z - .035) / .012) ** 2)) + .004 * front * Math.exp(-(((z + .1) / .012) ** 2));
+  const high = clamp(z);
+  x *= HR[0] * (1 - .24 * low * low - .1 * front * low) * (1 + .16 * high * (1 - high) + .04 * high * (1 - front));
+  y *= HR[1] * (y < 0 ? .9 - .1 * low * (1 - Math.abs(x) / HR[0]) : 1 - .35 * low) * (1 + .1 * high * (1 - high));
+  z *= z < 0 ? .126 * (1 - .07 * (1 - front)) : .11;
+  // The brow ridge, the cheekbones and the chin; the eyes sit a little deeper.
+  const ex = Math.abs(x);
+  y -= .005 * front * Math.exp(-(((z - .026) / .01) ** 2)) + .004 * front * Math.exp(-(((z + .1) / .012) ** 2));
+  y += .004 * front * Math.exp(-(((z - .002) / .01) ** 2) - (((ex - .033) / .014) ** 2));
+  x += Math.sign(x) * .003 * Math.exp(-(((z + .012) / .016) ** 2)) * clamp(front * 2);
+  // The nose, about 5 cm from its root to the base and 2 cm out at the tip, its wings 3.4 cm across.
+  const f2 = clamp(front * 1.6), hw = NOSE_W(z);
+  y -= f2 * (NOSE_P(z) * Math.exp(-((x / hw) ** 2)) + .006 * Math.exp(-(((ex - .012) / .0055) ** 2) - (((z + .037) / .006) ** 2)));
+  // The lips, the upper a little ahead of the lower, and the chin's point.
+  y -= f2 * (.004 * Math.exp(-(((z + .06) / .006) ** 2) - ((x / .024) ** 4)) + .003 * Math.exp(-(((z + .071) / .006) ** 2) - ((x / .021) ** 4)));
   return [x, y, z];
 }
+const NOSE_P = profile([[-.047, 0], [-.042, .006], [-.036, .016], [-.029, .019], [-.016, .013], [0, .008], [.014, .005], [.03, 0]]);
+const NOSE_W = profile([[-.047, .01], [-.04, .013], [-.031, .0105], [-.02, .008], [0, .0065], [.02, .006]]);
+// The head's grid runs closer together over the face, where its shape changes fastest.
+const warpS = s => s + .45 * Math.sin(TAU * s) / TAU, warpT = u => u - .6 * Math.sin(TAU * (u - .75)) / TAU;
+const unwarp = (w, d, x) => { let u = x; for (let q = 0; q < 6; q++) u -= (w(u) - x) / d(u); return u; };
+const headInv = (s, t) => [unwarp(warpS, u => 1 + .45 * Math.cos(TAU * u), s), unwarp(warpT, u => 1 - .6 * Math.cos(TAU * (u - .75)), t)];
 // Where on the head a direction from its middle comes out (for features).
 const headST = (x, y, z) => { const n = Math.hypot(x / HR[0], y / HR[1], z / HR[2]), th = Math.acos(clamp(z / HR[2] / n, -1, 1)), ph = Math.atan2(y / HR[1], x / HR[0]); return [th / Math.PI, ((ph / TAU) + 1) % 1]; };
-const capEdge = t => { const ph = t * TAU, front = clamp(-Math.sin(ph)); return .40 + .07 * (1 - front) - .02 * front; };
+// The cap comes down to about 3 cm above the brows, over the tops of the ears and low at the back.
+const capEdge = t => { const sn = Math.sin(t * TAU); return .4 - .07 * clamp(-sn) + .07 * clamp(sn); };
+// Short hair shows below the cap: at the temples, as sideburns, round the ears and at the nape.
+const hairLow = profile([[-.04, .08], [-.03, .04], [-.02, -.012], [0, -.016], [.03, -.036], [.06, -.066], [.1, -.078]]);
 function headInk(s, t) {
-  const front = clamp(-Math.sin(t * TAU)), side = Math.abs(Math.cos(t * TAU));
-  // Short dark hair below the cap at the back and sides, stubble on the jaw.
-  const hairLine = capEdge(t) + .12 * (1 - front) * (side > .75 ? .6 : 1);
-  if (s < hairLine && front < .35) return mix3(HAIR, FACE, ease((front - .15) / .2));
-  const jaw = ease((s - .74) / .1) * (front > .15 ? 1 : .6);
-  let c = mix3(FACE, [.72, .6, .54], .18 * jaw);
-  // Cheeks a little redder.
-  c = mix3(c, SKIN_RED, .25 * front * Math.exp(-(((s - .58) / .07) ** 2)) * side);
-  return c;
+  const [x, y, z] = headFn(s, t), ex = Math.abs(x), front = clamp(-y / .085);
+  let c = FACE;
+  // Warmer over the cheeks, nose and ears; shade in the eye sockets; a little stubble.
+  c = mix3(c, SKIN_RED, .18 * front * Math.exp(-(((z + .03) / .025) ** 2) - (((ex - .045) / .02) ** 2)) + .08 * front * Math.exp(-(((z + .03) / .012) ** 2) - ((ex / .01) ** 2)));
+  c = mix3(c, [.6, .42, .36], .16 * front * Math.exp(-(((z - .002) / .012) ** 2) - (((ex - .034) / .02) ** 2)));
+  c = mix3(c, LIPS, .55 * front * Math.exp(-(((z + .063) / .006) ** 2) - ((ex / .022) ** 4)));
+  const hair = ease((z - hairLow(y)) / .008) * ease((y + .028) / .01);
+  return mix3(c, HAIR, hair);
 }
 function capFn(s, t) {
-  const edge = capEdge(t), th = s * edge, p = headFn(th, t), band = ease((th / edge - .72) / .1), puff = 1.075 + .035 * band + .02 * (1 - th / edge);
-  return [p[0] * puff, p[1] * puff, p[2] * puff + .004 * (1 - band)];
+  const edge = capEdge(t), th = s * edge, p = headFn(th, t), f = th / edge;
+  // Knit about 6 mm thick, a soft fullness at the crown and the turned-up cuff, doubled.
+  const cuff = ease((f - .66) / .04), puff = 1.075 + .03 * cuff + .02 * (1 - f) * f * 2;
+  return [p[0] * puff, p[1] * puff, p[2] * puff + .004 * (1 - f) ** 2];
 }
 const headCache = new Map();
 function headParts(k) {
   if (headCache.has(k)) return headCache.get(k);
-  const zero = n => new Float64Array((n + 1) * 3), hs = cut(16, k, 6), cs = cut(9, k, 3), parts = { extra: [] };
-  parts.head = grid(headFn, hs, cut(24, k, 8), true, headInk, { A: zero(hs) });
-  parts.cap = grid(capFn, cs, cut(24, k, 8), true, s => s > .8 ? CAP_DARK : CAP_INK, { A: zero(cs) });
+  const zero = n => new Float64Array((n + 1) * 3), hs = cut(22, k, 9), cs = cut(12, k, 4), parts = { extra: [] };
+  parts.head = grid((s, t) => headFn(warpS(s), warpT(t)), hs, cut(32, k, 13), true, (s, t) => headInk(warpS(s), warpT(t)), { A: zero(hs), fn: headFn, inv: headInv });
+  parts.cap = grid(capFn, cs, cut(30, k, 12), true, s => s > .67 ? CAP_CUFF : CAP_INK, { A: zero(cs) });
   for (const side of [-1, 1]) {
-    const ear = tube([[side * .072, .006, .018], [side * .079, .016, .0], [side * .077, .012, -.03]], [[.012, .006], [.016, .008], [.011, .006]], [0, 1, 0], { samples: 12 });
-    parts.extra.push(tubeMesh(ear, cut(6, k, 3), cut(10, k, 5), () => mix3(FACE, SKIN_RED, .3)));
-    const wing = tube([[side * .008, -.09, -.02], [side * .011, -.092, -.025]], [[.005, .0045], [.0045, .004]], [0, 0, 1], { samples: 6 });
-    parts.extra.push(tubeMesh(wing, cut(3, k, 2), cut(8, k, 5), () => mix3(FACE, SKIN_RED, .25)));
+    // Ears, 6 cm long, their tops level with the brows.
+    const ear = tube([[side * .073, .011, .016], [side * .079, .018, .002], [side * .077, .014, -.016], [side * .072, .007, -.026]], [[.015, .007], [.017, .007], [.015, .007], [.011, .006]], [0, 1, 0], { samples: 16 });
+    parts.extra.push(tubeMesh(ear, cut(8, k, 4), cut(10, k, 6), () => mix3(FACE, SKIN_RED, .35)));
   }
-  // The nose: a wedge from between the eyes to its tip.
-  const nose = tube([[0, -.088, .014], [0, -.099, -.01], [0, -.1, -.022]], [[.005, .005], [.007, .0075], [.0095, .0085]], [1, 0, 0], { samples: 12, fillet: 1.4 });
-  parts.extra.push(tubeMesh(nose, cut(6, k, 3), cut(10, k, 5), () => mix3(FACE, SKIN_RED, .2)));
   headCache.set(k, parts);
   return parts;
 }
 function paintHead(pt, actor, px) {
-  const hf = headFrame(actor), fr = pt.frame(hf.origin, hf.X, hf.Y, hf.Z), parts = headParts(detailFor(px * 2.6)), { head, cap } = parts;
-  pt.mesh(fr, head, SKIN_MAT);
-  pt.mesh(fr, cap, { ...CLOTH, rim: .18 });
+  const hf = headFrame(actor), fr = pt.frame(hf.origin, hf.X, hf.Y, hf.Z), k = detailFor(Math.max(px * 5, 60)), parts = headParts(k), { head, cap } = parts;
+  // The face takes a little more of the signs' and the street's light than the hand does (its
+  // lower half faces down and away from the lamps), so it reads as the same skin.
+  pt.mesh(fr, head, FACE_MAT);
+  pt.mesh(fr, cap, { ...CLOTH, rim: .2, inner: rgb('#3d4045') });
   for (const m of parts.extra) pt.mesh(fr, m, SKIN_MAT);
-  // Eyes, brows and the mouth, drawn on the face.
-  const feat = ease((px - 18) / 30);
-  if (feat > 0) {
-    for (const side of [-1, 1]) {
-      const [s0, t0] = headST(side * .033, -.09, .014), lid = [], iris = [];
-      for (let q = 0; q < 12; q++) { const a = q / 12 * TAU; lid.push([s0 + .0135 * Math.sin(a) * (Math.sin(a) > 0 ? .85 : 1.1), t0 + .026 * Math.cos(a) * side - .003 * side * Math.sin(a)]); }
-      fillOn(pt, head, s0, t0, lid, '#e9ddd2', .75 * feat, ['#5a3a30', .65, Math.max(.6, px * .004)]);
-      for (let q = 0; q < 10; q++) { const a = q / 10 * TAU; iris.push([s0 + .001 + .0125 * Math.sin(a), t0 + .0105 * Math.cos(a) * side + .003 * side]); }
-      fillOn(pt, head, s0, t0 + .001, iris, '#4b3528', feat);
-      const brow = []; for (let q = 0; q <= 6; q++) brow.push([s0 - .05 - .01 * Math.sin(q / 6 * Math.PI), t0 + (q / 6 - .4) * .06 * side]);
-      drawOn(pt, head, brow, { ink: '#3d2a20', alpha: .85 * feat, width: z => .0055 * pt.F / z });
+  const feat = ease((px - 14) / 22), wd = m => z => m * pt.F / z;
+  if (feat <= 0) return;
+  for (const side of [-1, 1]) {
+    // An eye 3 cm wide: the white mostly in shade, a brown iris under the upper lid, the lids.
+    const [s0, t0] = headST(side * .034, -.09, .002), white = [], iris = [], lid = [];
+    for (let q = 0; q < 14; q++) { const a = q / 14 * TAU, up = Math.sin(a) < 0; white.push([s0 + (up ? .011 : .009) * Math.sin(a), t0 + .024 * Math.cos(a) * side + (up ? .004 : -.002) * side * (1 - Math.abs(Math.cos(a)))]); }
+    fillOn(pt, head, s0, t0, white, '#cdbdb2', .8 * feat);
+    for (let q = 0; q < 12; q++) { const a = q / 12 * TAU; iris.push([s0 + .0015 + .0085 * Math.sin(a), t0 + .0075 * Math.cos(a) * side + .002 * side]); }
+    fillOn(pt, head, s0, t0 + .001 * side, iris, '#3b2a20', feat);
+    for (let q = 0; q <= 8; q++) { const a = Math.PI + q / 8 * Math.PI; lid.push([s0 + .011 * Math.sin(a) - .001, t0 + .025 * Math.cos(a) * side]); }
+    drawOn(pt, head, lid, { ink: '#3a2620', alpha: .9 * feat, width: wd(.0022) });
+    drawOn(pt, head, lid.map(([s, t]) => [s - .012, t]), { ink: '#8a5a4a', alpha: .35 * feat, width: wd(.0012) });
+    const brow = []; for (let q = 0; q <= 7; q++) brow.push([s0 - .045 - .012 * Math.sin(q / 7 * Math.PI * .9), t0 + (q / 7 - .35) * .058 * side]);
+    drawOn(pt, head, brow, { ink: '#2f221c', alpha: .9 * feat, width: wd(.0065) });
+    // The nostril, and the fold from the nose to the corner of the mouth.
+    const [sn, tn] = headST(side * .0075, -.09, -.043), nos = [];
+    for (let q = 0; q < 8; q++) { const a = q / 8 * TAU; nos.push([sn + .003 * Math.sin(a), tn + .0055 * Math.cos(a)]); }
+    fillOn(pt, head, sn, tn, nos, '#5e3a30', .8 * feat);
+    const fold = []; for (let q = 0; q <= 6; q++) { const g = q / 6; fold.push(headST(side * (.018 + .012 * g), -.088 + .006 * g, -.04 - .03 * g)); }
+    drawOn(pt, head, fold, { ink: '#9a6a56', alpha: .35 * feat, width: wd(.0018) });
+  }
+  // The mouth, 5 cm wide: the line between the lips and the lower lip's lit edge.
+  const mouth = []; for (let q = 0; q <= 10; q++) { const g = q / 10 - .5; mouth.push(headST(g * .05, -.087 + .012 * g * g, -.064 + .004 * g * g)); }
+  drawOn(pt, head, mouth, { ink: '#5d342c', alpha: .85 * feat, width: wd(.0022) });
+  const lower = []; for (let q = 0; q <= 8; q++) { const g = q / 8 - .5; lower.push(headST(g * .034, -.087, -.072)); }
+  drawOn(pt, head, lower, { ink: '#d39a86', alpha: .35 * feat, width: wd(.002) });
+  // The cap's knit: ribs all round, the fold of the cuff and a seam to the crown.
+  const knit = ease((px - 45) / 60);
+  if (knit > 0) {
+    for (let q = 0; q < 64; q++) drawOn(pt, cap, [[.69, q / 64], [.84, q / 64], [1, q / 64]], { ink: '#4f5358', alpha: .45 * knit, width: wd(.0016) });
+    drawOn(pt, cap, Array.from({ length: 41 }, (_, q) => [.665, q / 40]), { ink: '#4a4e53', alpha: .7 * knit, width: wd(.0025) });
+    for (let q = 0; q < 6; q++) drawOn(pt, cap, Array.from({ length: 8 }, (_, r) => [.06 + r / 7 * .55, q / 6 + .02]), { ink: '#5d6166', alpha: .3 * knit, width: wd(.0015) });
+  }
+}
+
+// Seams, pockets and stitching on his clothes, painted on their surfaces once he is big enough.
+function paintClothes(pt, B, arms, tall) {
+  const show = ease((tall - 110) / 90);
+  if (show <= 0) return;
+  const { torso, legs } = B, wd = m => z => m * pt.F / z, on = (m, pts, ink, a, width) => drawOn(pt, m, pts, { ink, alpha: a * show, width: wd(width) });
+  const line = (pts, ink, a, width, back) => on(torso, pts.map(([x, z]) => torsoST(torso, x, z, back)), ink, a, width);
+  const run = (x0, z0, x1, z1, n = 8) => Array.from({ length: n + 1 }, (_, q) => [lerp(x0, x1, q / n), lerp(z0, z1, q / n)]);
+  // The zip under its storm flap, up the middle to where the jacket stands open.
+  line(run(0, .805, 0, 1.315, 12), SEAM, .8, .003);
+  line(run(.016, .805, .016, 1.31, 12), '#6f8798', .35, .0015);
+  for (const side of [-1, 1]) {
+    line(run(0, 1.315, side * .1, 1.48, 6), '#1f2c36', .85, .0035);
+    // Flap pockets on the chest and lower down, each a little darker under its flap.
+    for (const [x0, x1, z0, z1, fz] of [[.045, .15, 1.155, 1.285, 1.25], [.035, .165, .87, 1.025, .99]]) {
+      const box = [...run(side * x0, z1, side * x1, z1, 4), ...run(side * x1, z1, side * x1, fz, 2), ...run(side * x1, fz, side * x0, fz, 4), ...run(side * x0, fz, side * x0, z1, 2)];
+      const [s0, t0] = torsoST(torso, side * (x0 + x1) / 2, (fz + z1) / 2);
+      fillOn(pt, torso, s0, t0, box.map(([x, z]) => torsoST(torso, x, z)), '#3b5265', .75 * show, [SEAM, .7 * show, Math.max(.6, wd(.002)(pt.on(torso, s0, t0)[2]))]);
+      line(run(side * x0, fz, side * x0, z0, 4), SEAM, .55, .002); line(run(side * x1, fz, side * x1, z0, 4), SEAM, .55, .002);
+      line(run(side * x0, z0, side * x1, z0, 4), SEAM, .4, .002);
     }
-    const [sm, tm] = headST(0, -.09, -.058), mouth = [];
-    for (let q = 0; q <= 8; q++) mouth.push([sm + .008 * Math.sin(q / 8 * Math.PI), tm + (q / 8 - .5) * .09]);
-    drawOn(pt, head, mouth, { ink: '#7b4a40', alpha: .6 * feat, width: z => .0022 * pt.F / z });
-    drawOn(pt, head, mouth.map(([s, t]) => [s + .016, t]).slice(2, 7), { ink: css(LIPS), alpha: .25 * feat, width: z => .004 * pt.F / z });
-    // Ribs of the knitted cap.
-    if (px > 90) for (let q = 0; q < 40; q++) drawOn(pt, cap, [[.82, q / 40], [.9, q / 40], [1, q / 40]], { ink: '#5c2a1c', alpha: .4 * ease((px - 90) / 120), width: z => .0022 * pt.F / z });
+    // Side seams, and the yoke across the back.
+    on(torso, Array.from({ length: 9 }, (_, q) => torsoST(torso, side * .3, .81 + q * .065, true)), SEAM, .5, .0025);
+  }
+  line(run(-.17, 1.365, .17, 1.365, 10), SEAM, .5, .0025, true);
+  // The drawstring channel round the hem.
+  on(torso, Array.from({ length: 33 }, (_, q) => [(.846 - TORSO.z0) / (TORSO.z1 - TORSO.z0), q / 32]), SEAM, .6, .003);
+  // Sleeves: the seam where each is set into the shoulder, the cuff's edge and its tab, and
+  // creases in the crook of the elbow.
+  for (const { tb, m, shoulder, cuff, elbow } of arms) {
+    if (shoulder) on(m, Array.from({ length: 25 }, (_, q) => [(tb.r0 + .05) / tb.L, q / 24]), SEAM, .55, .0025);
+    if (cuff) { const sCuff = 1 - .05 / tb.L; on(m, Array.from({ length: 25 }, (_, q) => [sCuff, q / 24]), SEAM, .6, .0025); on(m, [[sCuff + .004, .2], [.997, .2]], SEAM, .5, .004); }
+    if (elbow) {
+      const f = tb.at(elbow), mid = tb.at((elbow + 1) / 2).c, inward = sub(mid, f.c), ang = Math.atan2(dot(inward, f.U), dot(inward, f.S)) / TAU;
+      for (let q = 0; q < 3; q++) on(m, Array.from({ length: 7 }, (_, r) => [elbow + q * .03 + .01 * Math.sin(r / 6 * Math.PI), ang + (r / 6 - .5) * .28]), '#2a3b48', .45, .002);
+    }
+  }
+  // Jeans: the outer and inner seams, creases behind the knees, the hems' stitching.
+  for (const { tb, m, side } of legs) {
+    const outer = side > 0 ? 0 : .5;
+    on(m, Array.from({ length: 13 }, (_, q) => [.06 + q / 12 * .93, outer]), '#7d8aa3', .35, .0018);
+    on(m, Array.from({ length: 9 }, (_, q) => [.45 + q / 8 * .54, outer + .5]), '#1c2333', .4, .0018);
+    for (let q = 0; q < 3; q++) on(m, Array.from({ length: 7 }, (_, r) => [tb.jointS[2] + (q - 1) * .03 + .01 * Math.sin(r / 6 * Math.PI), .75 + (r / 6 - .5) * .3]), '#1e2638', .4, .002);
+    on(m, Array.from({ length: 25 }, (_, q) => [.985, q / 24]), '#a08a5a', .4, .0012);
+  }
+  // Laces on the shoes.
+  if (tall > 380) for (const p of B.parts) if (p.shoe) {
+    const lace = []; for (let q = 0; q <= 8; q++) lace.push([.42 + q * .036, .25 + (q % 2 ? .05 : -.05)]);
+    on(p.m, lace, '#d8d4c8', .8, .0035);
   }
 }
 
@@ -780,20 +1018,39 @@ function paintHead(pt, actor, px) {
 export function drawWalker(ctx, actor, at, scr, near, focal, w, h, alpha) {
   const { u, v, z, sway } = actor, pt = new Painter(at, w, h, focal, near);
   const body = pt.frame([u, v, z], [1, 0, 0], [0, 1, 0], [0, 0, 1]);
-  const mid = pt.cam(body, [0, 0, 1]), tall = pt.px(mid, 1.75);
+  const mid = pt.cam(body, [0, 0, 1]), tall = pt.px(mid, 1.78);
   // Far away a few strokes are enough, and cheap.
   if (tall < 24 && mid[2] > near * 4) return drawTiny(ctx, actor, at, scr, near, focal, w, h, alpha);
-  const level = detailFor(tall);
-  for (const p of bodyParts(level)) pt.mesh(body, p.m, p.mat, sway, p.bias || 0);
-  pt.mesh(body, leftUpperArm(actor, level), JACKET, 0, .01);
-  paintHead(pt, actor, pt.px(pt.cam(body, [sway, -.02, 1.64]), .23));
-  // The hand at his side, relaxed, and the one round the lead.
-  const rw = [RIGHT.w[0] + lean(sway, RIGHT.w[2]), RIGHT.w[1], RIGHT.w[2]], re = [RIGHT.e[0] + lean(sway, RIGHT.e[2]), RIGHT.e[1], RIGHT.e[2]];
-  const ra = unit3(sub(add(rw, [0, -.01, -.06]), re)), rn = unit3(sub([-1, -.25, .1], mul(ra, dot([-1, -.25, .1], ra)))), rb = cross3(rn, ra);
-  const rOrigin = add([u, v, z], add(rw, mul(ra, .095)));
-  paintHand(pt, { a: ra, b: rb, n: rn, origin: rOrigin }, 'relaxed', -1, false);
+  const B = bodyParts(detailFor(tall));
+  for (const p of B.parts) pt.mesh(body, p.m, p.mat, sway, p.bias || 0);
+  // The sleeves, cut each frame, as finely as their nearest part needs.
+  const local = p => [p[0] - u, p[1] - v, p[2] - z];
   const H = handFrame(actor); H.origin = actor.hand;
-  paintHand(pt, H, 'fist', 1, true);
+  const R = rightArm(actor), RH = { ...R.H, origin: add([u, v, z], R.H.origin) };
+  // Each piece of sleeve is rigid in a frame of its own, so its mesh is cut once per level of
+  // detail and only turned into place each frame.
+  const arms = [];
+  { // The lead arm: the upper sleeve from the shoulder to the elbow (always 32 cm), and the
+    // forearm's, which moves with the hand. Their rounded ends overlap inside the elbow.
+    const S = leftShoulder(actor), X = unit3(sub(H.elbow, S)), Y = unit3(cross3(X, [1, 0, 0])), Z = cross3(X, Y);
+    const up = pt.frame(S, X, Y, Z), k = Math.max(partLevel(pt, up, [0, 0, 0], .3, 14), partLevel(pt, up, [UPPER, 0, 0], .3, 14));
+    const m = upperSleeve(k); pt.mesh(up, m, JACKET);
+    arms.push({ tb: UPPER_TB, m, shoulder: true });
+    const fr = pt.frame(H.origin, H.a, H.b, H.n), kf = Math.max(partLevel(pt, fr, [-.36, 0, 0], .26, 14), partLevel(pt, fr, [-.104, 0, 0], .26, 14));
+    const mf = foreSleeve(kf); pt.mesh(fr, mf, JACKET);
+    arms.push({ tb: FORE_TB, m: mf, cuff: true, elbow: FORE_TB.r0 / FORE_TB.L + .03 });
+  }
+  { // The arm at his side, one sleeve swinging about the shoulder.
+    const c = Math.cos(R.swing), sn = Math.sin(R.swing), fr = pt.frame(add([u, v, z], R.S), [1, 0, 0], [0, c, sn], [0, -sn, c]);
+    const k = Math.max(...[[0, 0, 0], RIGHT_E, RIGHT_C].map(p => partLevel(pt, fr, p, .3, 16)));
+    const m = rightSleeve(k); pt.mesh(fr, m, JACKET);
+    arms.push({ tb: RIGHT_TB, m, shoulder: true, cuff: true, elbow: RIGHT_TB.jointS[2] });
+  }
+  paintHead(pt, actor, pt.px(pt.cam(body, [sway, -.02, 1.65]), .236));
+  // The hand at his side, relaxed, and the one round the lead.
+  paintHand(pt, RH, 'relaxed', -1, false);
+  paintHand(pt, H, 'fist', 1, false);
+  paintClothes(pt, B, arms, tall);
   if (actor.dog) paintLead(pt, H, collarPoint(actor.dog, actor.dog.time ?? actor.time ?? 0));
   if (!pt.items.length) return null;
   pt.flush(ctx, alpha);
@@ -804,7 +1061,7 @@ export function drawWalker(ctx, actor, at, scr, near, focal, w, h, alpha) {
 // The figure when he is under about 24 pixels tall.
 function drawTiny(ctx, actor, at, scr, near, focal, w, h, alpha) {
   const { u, v, z, sway } = actor, world = (x, y, height) => at(u + x, v + y, z + height);
-  const foot = world(0, 0, 0), cap = world(sway, 0, 1.75);
+  const foot = world(0, 0, 0), cap = world(sway, 0, 1.78);
   if (Math.min(foot[2], cap[2]) <= near) return null;
   const size = focal / foot[2], heel = scr(foot), crown = scr(cap), reach = size * .5;
   if (Math.max(heel[0], crown[0]) + reach < 0 || Math.min(heel[0], crown[0]) - reach > w ||
@@ -813,12 +1070,12 @@ function drawTiny(ctx, actor, at, scr, near, focal, w, h, alpha) {
   const point = (p, pad) => { const s = scr(p); bounds[0] = Math.min(bounds[0], s[0] - pad); bounds[1] = Math.min(bounds[1], s[1] - pad); bounds[2] = Math.max(bounds[2], s[0] + pad); bounds[3] = Math.max(bounds[3], s[1] + pad); return s; };
   const stroke = (points, diameter, color) => { const width = Math.max(.65, diameter * size); ctx.strokeStyle = color; ctx.lineWidth = width; ctx.beginPath(); points.forEach((p, i) => { const s = point(p, width / 2); if (i) ctx.lineTo(...s); else ctx.moveTo(...s); }); ctx.stroke(); };
   ctx.save(); ctx.globalAlpha = alpha; ctx.lineJoin = ctx.lineCap = 'round';
-  for (const side of [-1, 1]) stroke([world(side * .095 + sway * .1, 0, .9), world(side * .1, side * .075, .06)], .14, '#363e4c');
-  stroke([world(sway * .2, 0, .95), world(sway, 0, 1.36)], .36, '#4b657a');
-  stroke([world(sway + .17, 0, 1.36), world(.31 + sway, -.18, .89)], .1, '#4b657a');
-  stroke([world(sway - .17, 0, 1.36), world(-.21, -.03, .86)], .1, '#4b657a');
-  stroke([world(sway, -.01, 1.55), world(sway, -.01, 1.66)], .19, '#d4a283');
-  stroke([world(sway, 0, 1.7), world(sway, 0, 1.74)], .17, '#8a4632');
+  for (const side of [-1, 1]) { const [ax, ay] = FEET[side]; stroke([world(side * .093 + sway * .1, 0, .9), world(ax, ay, .08)], .15, '#2e3a50'); stroke([world(ax, ay, .03), world(ax + side * .02, ay - .2, .03)], .07, '#33405a'); }
+  stroke([world(sway * .2, 0, .9), world(sway, 0, 1.38)], .38, '#4b657a');
+  stroke([world(sway + .18, 0, 1.38), world(.31 + sway, -.18, .89)], .1, '#4b657a');
+  stroke([world(sway - .18, 0, 1.38), world(-.22 + sway, -.02, .86)], .1, '#4b657a');
+  stroke([world(sway, -.01, 1.56), world(sway, -.01, 1.66)], .17, '#d3a185');
+  stroke([world(sway, 0, 1.69), world(sway, 0, 1.75)], .17, '#80858c');
   ctx.restore();
   return bounds;
 }
@@ -879,7 +1136,7 @@ function dogParts(k) {
   const nose = tube([[.094, 0, -.008], [.107, 0, -.009]], [[.0125, .0105], [.011, .009]], [0, 1, 0], { samples: 8 });
   parts.nose = tubeMesh(nose, cut(5, k, 3), cut(10, k, 6), () => DOG_NOSE);
   parts.eyes = [-1, 1].map(side => tubeMesh(tube([[.03, side * .029, .014], [.036, side * .03, .014]], [[.0085, .0085], [.0085, .0085]], [0, 0, 1], { samples: 8 }), cut(5, k, 3), cut(10, k, 6), () => DOG_EYE));
-  const paw = tube([[-.012, 0, -.004], [.024, 0, -.009]], [[.02, .015], [.019, .012]], [0, 1, 0], { samples: 8, shape: .85 });
+  const paw = tube([[-.008, 0, -.002], [.022, 0, -.006]], [[.019, .015], [.018, .011]], [0, 1, 0], { samples: 10, shape: .85 });
   parts.paw = tubeMesh(paw, cut(6, k, 3), cut(10, k, 5), () => WHITE);
   dogCache.set(k, parts);
   return parts;
@@ -900,7 +1157,7 @@ function paintDog(pt, t) {
     seg([.1, 0, .24], h, .07, '#b86d30'); seg(h, inHead(P, [.09, 0, -.012]), .045, '#efe6d6'); seg([-.13, 0, .26], [-.17, P.wag, .41], .02, '#2a2420');
     return { px, nose: pt.cam(fr, inHead(P, [.1, 0, -.009])), head: pt.cam(fr, h) };
   }
-  const k = detailFor(px * 3), trot = P.trot, parts = dogParts(k), lk = detailFor(px * 1.6);
+  const k = detailFor(px * 7), trot = P.trot, parts = dogParts(k), lk = detailFor(px * 4);
   const toStreet = p => [0, 1, 2].map(i => f.origin[i] + f.X[i] * p[0] + f.Y[i] * p[1] + f.Z[i] * p[2]);
   const sub3 = (o, X, Y, Z) => pt.frame(toStreet(o), sub(toStreet(X), f.origin), sub(toStreet(Y), f.origin), sub(toStreet(Z), f.origin));
   pt.mesh(sub3([0, 0, trot], [1, 0, 0], [0, 1, 0], [0, 0, 1]), parts.body, FUR);
@@ -925,19 +1182,22 @@ function paintDog(pt, t) {
     const ear = tube(line, [[.004, .016], [.004, .023], [.004, .025], [.004, .018]], [0, side, 0], { samples: 20 });
     pt.mesh(fr, tubeMesh(ear, cut(12, lk, 4), cut(10, lk, 6), (s, tt) => mix3(TAN, EAR_DARK, ease((s - .55) / .4) * .7 + .2 * ease((Math.abs(Math.sin(tt * TAU)) - .7) / .3))), FUR);
   }
-  // Legs, trotting; thighs full, paws big.
+  // Legs, trotting, each one tube from inside the body to the paw: the front legs straight
+  // down through the elbow and wrist; the hind legs with a full thigh, the knee forward and the
+  // hock bent back. Paws big, as a puppy's are.
   for (const [x0, side, ph, hind] of [[.07, -1, 0, false], [.07, 1, Math.PI, false], [-.085, -1, Math.PI, true], [-.085, 1, 0, true]]) {
     const g = t.gait + ph, fwd = Math.sin(g) * P.step, lift = Math.max(0, Math.cos(g)) * P.step * .55, y = side * .042;
     const pts = hind
-      ? [[x0, y, .215 + trot], [x0 + .04 + fwd * .3, y * 1.12, .13], [x0 - .03 + fwd * .7, y, .07 + lift * .5], [x0 - .005 + fwd, y, .025 + lift]]
-      : [[x0, y, .225 + trot], [x0 - .015 + fwd * .3, y * 1.06, .13], [x0 - .005 + fwd * .8, y, .06 + lift * .6], [x0 + .005 + fwd, y, .025 + lift]];
-    const radii = hind ? [[.036, .046], [.022, .026], [.016, .017], [.016, .016]] : [[.03, .036], [.019, .021], [.016, .016], [.016, .016]];
-    const leg = tube(pts, radii, [0, 1, 0], { samples: 20, capEnd: false });
-    pt.mesh(fr, tubeMesh(leg, cut(10, lk, 3), cut(10, lk, 5), (s, tt) => coat(hind ? 'thigh' : 'leg', leg.fn(s, tt), s, tt)), FUR, 0, .012);
+      ? [[x0 + .005, y * .85, .21 + trot], [x0 + .036 + fwd * .3, y * 1.1, .128], [x0 - .034 + fwd * .7, y, .064 + lift * .5], [x0 - .022 + fwd, y, .017 + lift]]
+      : [[x0 + .008, y * .9, .2 + trot], [x0 - .012 + fwd * .3, y * 1.04, .125], [x0 + fwd * .8, y, .052 + lift * .6], [x0 + .01 + fwd, y, .017 + lift]];
+    const radii = hind ? [[.04, .048], [.025, .03], [.0135, .016], [.015, .013]] : [[.031, .036], [.019, .021], [.0145, .015], [.015, .013]];
+    const leg = tube(pts, radii, [0, 1, 0], { samples: 24, capEnd: true, fillet: 1.3 }), nS = cut(14, lk, 5), m = tubeMesh(leg, nS, cut(12, lk, 7), (s, tt) => coat(hind ? 'thigh' : 'leg', leg.fn(s, tt), s, tt));
+    m.rowBias = Float64Array.from({ length: nS }, (_, i) => i < nS * .3 ? -.01 : 0);
+    pt.mesh(fr, m, FUR, 0, .004);
     pt.mesh(sub3(pts[3], [1, 0, 0], [0, 1, 0], [0, 0, 1]), parts.paw, FUR);
   }
   // Tail, carried up and wagging, its tip white.
-  const tail = tube([[-.13, 0, .255 + trot], [-.17, P.wag * .4, .31 + trot], [-.185, P.wag * .8, .37 + trot], [-.175, P.wag, .42 + trot]], [[.017, .018], [.012, .012], [.0095, .0095], [.0085, .0085]], [0, 1, 0], { samples: 20, fillet: 2 });
+  const tail = tube([[-.125, 0, .25 + trot], [-.165, P.wag * .4, .31 + trot], [-.182, P.wag * .8, .37 + trot], [-.175, P.wag, .415 + trot]], [[.021, .022], [.015, .015], [.011, .011], [.008, .008]], [0, 1, 0], { samples: 20, fillet: 2 });
   pt.mesh(fr, tubeMesh(tail, cut(8, lk, 3), cut(8, lk, 5), s => coat('tail', null, s, 0)), FUR);
   // From close up: a highlight in each eye, the line of the mouth, fur.
   const close = ease((px - 120) / 160);
@@ -961,3 +1221,6 @@ export function drawDog(ctx, t, at, near, focal, w, h, alpha) {
   pt.flush(ctx, alpha);
   return { box: pt.box, k: focal / Math.max(near, d.head[2]), nose: d.nose[2] > near ? pt.scr(d.nose) : null };
 }
+
+// The painter and its meshes, for other street things drawn the same way (litter-basket.js).
+export { Painter, grid, tube, tubeMesh, drawOn, detailFor, cut, rgb, CLOTH };

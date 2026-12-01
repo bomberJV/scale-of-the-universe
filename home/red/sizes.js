@@ -446,7 +446,10 @@ const redSizes = (() => {
     // The explorer draws its pigeon in the street camera, perched on the barrier.
     if (view.explorer) return;
     const a = between(view.S, 7, 4, .78, .58); if (a > .01) flier(B, t, PIGEON, a, B.focus, 'Rock pigeon · about 32 cm, wings 60 cm across'); }
-  function sparrow(B, t, view) { const a = view.explorer ? presence(SPARROW.span, view.S, [1, 2.4]) : between(view.S, 3, 1.8, .36, .27); if (a > .01) flier(B, t, SPARROW, a, B.focus, 'House sparrow · about 16 cm long'); }
+  function sparrow(B, t, view) {
+    // The explorer has no sparrow (Brandon, 2026-11-30: "remove the other bird").
+    if (view.explorer) return;
+    const a = between(view.S, 3, 1.8, .36, .27); if (a > .01) flier(B, t, SPARROW, a, B.focus, 'House sparrow · about 16 cm long'); }
   // How the things in the air move (Brandon, 2026-11-21: "how things come in and where they are
   // placed like the birds flying in and the mosquito it feels kinda clunky"). None crosses the
   // frame with the scroll any more. Each has its own place in the street's air, round the point
@@ -2817,7 +2820,7 @@ const redSizes = (() => {
     { key:'basal', title:'Basal layer', note:'Where new skin cells are made', span:2.4e-5, travel:12, hold:HOLD, centre:add(depthPoint(71), times(SKIN.T2, 5e-6)) },
     { key:'mitosis', title:'Dividing cell', note:'A basal cell in metaphase: 46 chromosomes lined up on the spindle', span:1.5e-5, travel:12, hold:HOLD, centre:SKIN.M },
   ];
-  const explorerStops = STOPS.flatMap(s => s.key==='droplet' ? HAND_STOPS : s.key==='cell' ? [] : s.key==='nucleus' ? [chromosomeStop, chromatidStop]
+  const explorerStops = STOPS.flatMap(s => s.key==='droplet' ? HAND_STOPS : s.key==='cell' || s.key==='sparrow' ? [] : s.key==='pigeon' ? [{ ...s, span: 2.6 }] : s.key==='nucleus' ? [chromosomeStop, chromatidStop]
     : s.key==='pore' ? [loopStop,{...s,note:'A channel in the nuclear envelope of the cell next door, with viruses alongside for scale.'},chromatinStop] : [s]);
   // Red's film in marks from the start of the zoom (red/story.js keeps the same schedule): each
   // stop's travel, eased in log width, to its span, then its hold, narrowing by 15%. `centre`

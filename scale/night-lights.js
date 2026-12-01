@@ -13,6 +13,15 @@
 // The regional chart is one ground quad in the chart's own camera (city.js `view`), so the lights
 // sit on the same metres east and north of Times Square as the state and borough outlines. Without
 // WebGL, or after the context is lost, a small canvas is painted on the processor instead.
+//
+// Closer than about 200 km the satellite's pixels (about 750 m across, and saturated over the whole
+// metro) can no longer show what a photograph from the Space Station shows: lit street grids, with the
+// rivers, the bays, the parks and the airports' fields dark between them. So below 200 km the
+// satellite map is turned down to a dim glow, kept to the land and to where there are roads, and the
+// streets themselves become the light: the Census Bureau's TIGER/Line roads (tools/street_lights.py,
+// data/street-lights/), each as bright as the satellite measured at that place times a weight for its
+// class, on the night side only, with the same twilight. In Manhattan the streets are the city's own
+// grid (city.js), so they meet its streets when the city takes over.
 import { now, sunDirection } from './sun.js';
 import { boroughMapImage, BOROUGH_MAP_EXTENT as BM } from './boroughs.js';
 
@@ -23,6 +32,9 @@ const FILES = {
   'earth-lights-8192': '../data/night-lights/earth-lights-8192.webp',
   'ny-lights-1km': '../data/night-lights/ny-lights-1km.webp',
   'ny-lights-500m': '../data/night-lights/ny-lights-500m.webp',
+  'ny-streets-16m': '../data/street-lights/ny-streets-16m.webp',
+  'ny-streets-64m': '../data/street-lights/ny-streets-64m.webp',
+  'ny-land-500m': '../data/street-lights/ny-land-500m.webp',
 };
 export const ASSET_NAMES = Object.keys(FILES);
 export const assetURL = name => (globalThis.SCALE_ASSETS && globalThis.SCALE_ASSETS[name]) || FILES[name];
@@ -31,6 +43,11 @@ const NY1 = { name: 'ny-lights-1km', box: [-82, -66, 35, 47], size: [1920, 1440]
 const NY5 = { name: 'ny-lights-500m', box: [-80, -68, 37, 45], size: [2880, 1920] };
 // The chart's ground: metres east and north of Times Square (tools/scale_boundaries.py).
 const HERE = { lat: 40.758, lon: -73.9855 }, M_LAT = 111200, M_LON = 111320 * Math.cos(HERE.lat * Math.PI / 180);
+// The street maps (data/street-lights/street-lights.json): squares centered on Times Square, half
+// their width in metres. The 64 m map holds its values doubled (MID_GAIN); the land map is red for
+// land and green where the roads are known.
+const S16 = { name: 'ny-streets-16m', half: 16384 }, S64 = { name: 'ny-streets-64m', half: 65536, gain: 2 }, AREA = { name: 'ny-land-500m', half: 262144 };
+const STREET_MAPS = [S16.name, S64.name, AREA.name];
 
 const RAD = Math.PI / 180;
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
@@ -120,14 +137,13 @@ const groundFS = (precision, derivatives) => `${derivatives ? '#extension GL_OES
 varying vec2 en;
 uniform vec4 geo;
 uniform vec3 sun;
-uniform sampler2D globe, globeHi, ny1, ny5;
-uniform vec4 use;
-uniform float hiMix, pass, veil, lit, far, onLand;
-uniform vec2 eye;
-uniform sampler2D land;
-uniform vec4 landBox;
+uniform sampler2D globe, globeHi, ny1, ny5, land, s16, s64, area, grid;
+uniform vec4 use, look, landBox, gridBox;
+uniform float hiMix, pass, veil, lit, far, onLand, mpp, towers;
+uniform vec2 eye, turn;
 ${LIGHT_GLSL}
 float inside(vec2 u) { return smoothstep(0., .04, u.x) * smoothstep(0., .04, 1. - u.x) * smoothstep(0., .05, u.y) * smoothstep(0., .05, 1. - u.y); }
+float within(vec2 u, float m) { vec2 a = smoothstep(0., m, u) * smoothstep(0., m, 1. - u); return a.x * a.y; }
 // The regional maps repeat many of their pixels in pairs and carry the compression's blocks;
 // four taps two pixels apart smooth those steps out (the sensor's own footprint is about 750 m).
 float soft(sampler2D t, vec2 u, vec2 size) {
@@ -137,10 +153,19 @@ float soft(sampler2D t, vec2 u, vec2 size) {
 float sharp(vec2 u, vec2 size, float jsWeight) {
 ${derivatives ? '  vec2 f = fwidth(u) * size; return jsWeight * (1. - smoothstep(1.3, 2.6, max(f.x, f.y)));' : '  return jsWeight;'}
 }
+// The share of a pixel px metres wide covered by lines hw metres either side of every multiple of gap,
+// x metres along; once a pixel spans the gap, the lines' average share.
+float lines(float x, float gap, float hw, float px) {
+  float d = abs(fract(x / gap + .5) - .5) * gap, h = .5 * px;
+  float a = clamp((min(d + h, hw) - max(d - h, -hw)) / px, 0., 1.) + clamp((min(gap - d + h, hw) - max(gap - d - h, -hw)) / px, 0., 1.);
+  return mix(min(a, 1.), 2. * hw / gap, smoothstep(.3 * gap, gap, px));
+}
 void main() {
   float lon = geo.x + en.x * geo.z, lat = geo.y + en.y * geo.w;
   float cl = cos(lat * ${RAD}), s = dot(vec3(cl * cos(lon * ${RAD}), cl * sin(lon * ${RAD}), sin(lat * ${RAD})), sun);
   if (pass < .5) { float a = veil * darkness(s); gl_FragColor = vec4(vec3(.01, .016, .03) * a, a); return; }
+  float night = shows(s) * lit;
+  if (night < .002) { gl_FragColor = vec4(0.); return; }
   vec2 ug = vec2((lon + 180.) / 360., (90. - lat) / 180.);
   float v = mix(texture2D(globe, ug).r, texture2D(globeHi, ug).r, hiMix);
   vec2 u1 = vec2((lon + 82.) / 16., (47. - lat) / 12.), u5 = vec2((lon + 80.) / 12., (45. - lat) / 8.);
@@ -150,8 +175,40 @@ void main() {
   // Close in, the glow the sensor spread over the rivers and the harbor is kept to the land.
   vec2 ul = vec2((en.x - landBox.x) * landBox.z, (landBox.y - en.y) * landBox.w);
   vec2 edge = smoothstep(0., .12, ul) * smoothstep(0., .12, 1. - ul);
-  haze *= mix(1., smoothstep(.12, .55, texture2D(land, clamp(ul, 0., 1.)).r), onLand * edge.x * edge.y);
-  vec3 c = glow(v) * shows(s) * lit * haze;
+  float shore = mix(1., smoothstep(.12, .55, texture2D(land, clamp(ul, 0., 1.)).r), onLand * edge.x * edge.y);
+  vec3 c = glow(v) * look.x * shore;
+  if (look.x < .999 || look.z > 0.) {
+    // Below 200 km: a dim glow on the land where there are roads, and the streets as the light.
+    vec2 ua = vec2(en.x / ${(2 * AREA.half).toFixed(1)} + .5, .5 - en.y / ${(2 * AREA.half).toFixed(1)});
+    vec2 u64 = vec2(en.x / ${(2 * S64.half).toFixed(1)} + .5, .5 - en.y / ${(2 * S64.half).toFixed(1)});
+    vec2 u16 = vec2(en.x / ${(2 * S16.half).toFixed(1)} + .5, .5 - en.y / ${(2 * S16.half).toFixed(1)});
+    vec3 A = texture2D(area, ua).rgb;
+    float known = A.g * within(u64, .12) * use.w, k16 = within(u16, .06) * use.z;
+    float dense = texture2D(s64, u64, 2.5).r * ${(1 / S64.gain).toFixed(3)};
+    float ground = mix(A.r, smoothstep(.008, .09, dense), known) * shore;
+    float r = mix(texture2D(s64, u64).r * ${(1 / S64.gain).toFixed(3)}, texture2D(s16, u16).r, k16);
+    float halo = mix(texture2D(s64, u64, 1.5).r * ${(1 / S64.gain).toFixed(3)}, texture2D(s16, u16, 2.).r, k16);
+    // Manhattan: the city's grid, 29 degrees from north, avenues 280 m apart, streets 80 m.
+    vec2 g = vec2(en.x * turn.x - en.y * turn.y, en.x * turn.y + en.y * turn.x);
+    vec2 ug2 = (g - gridBox.xy) * gridBox.zw;
+    float island = texture2D(grid, clamp(ug2, 0., 1.)).r * within(ug2, .01), gm = island * look.w;
+    if (gm > .002) {
+${derivatives ? '      float px = max(max(fwidth(g.x), fwidth(g.y)), .5);' : '      float px = mpp;'}
+      float gr = max(.72 * lines(g.x, 280., 11., px), .42 * lines(g.y, 80., 7., px));
+      r = mix(r, gr, gm); halo = mix(halo, mix(gr, .72 * 22. / 280. + .42 * 14. / 80., .7), gm);
+    }
+    float lamp = pow(v, .6) * look.z;
+    // A power above one keeps the blocks between the streets dark where the map averages them.
+    float L = lamp * (pow(r, 1.5) + .06 * halo) * known;
+    // Where the roads are not known, the dimmed satellite carries on with their average light.
+    float base = look.y * pow(v, 1.6) * ground + lamp * .055 * (1. - known) * A.r * shore;
+    vec3 street = mix(vec3(1., .5, .16), vec3(1., .86, .66), smoothstep(.6, 1.8, L)) * (1. - exp(-1.4 * L));
+    // From high above, Manhattan's lit windows (the city's own, city.js) add up to a glow over the
+    // island; it hands over to the windows themselves as they come in.
+    street += vec3(1., .8, .55) * .16 * towers * island * pow(v, .6);
+    c += vec3(1., .47, .14) * base * (1. - look.x) + street;
+  }
+  c *= night * haze;
   gl_FragColor = vec4(c, max(c.r, max(c.g, c.b)));
 }`;
 
@@ -170,23 +227,23 @@ function make() {
     return { p, corner: g.getAttribLocation(p, 'corner'), u: Object.fromEntries(names.map(n => [n, g.getUniformLocation(p, n)])) };
   };
   const globe = program(QUAD_VS, globeFS(precision), ['M', 'sun', 'disc', 'box', 'lo', 'hi', 'hiMix', 'lit', 'veil', 'low', 'gain', 'gamma', 'warm']);
-  const ground = program(GROUND_VS, groundFS(precision, derivatives), ['V', 'T', 'lens', 'depth', 'near', 'geo', 'sun', 'globe', 'globeHi', 'ny1', 'ny5', 'use', 'hiMix', 'pass', 'veil', 'lit', 'far', 'eye', 'gain', 'gamma', 'warm', 'land', 'landBox', 'onLand']);
+  const ground = program(GROUND_VS, groundFS(precision, derivatives), ['V', 'T', 'lens', 'depth', 'near', 'geo', 'sun', 'globe', 'globeHi', 'ny1', 'ny5', 'use', 'hiMix', 'pass', 'veil', 'lit', 'far', 'eye', 'gain', 'gamma', 'warm', 'land', 'landBox', 'onLand', 's16', 's64', 'area', 'grid', 'look', 'gridBox', 'mpp', 'turn', 'towers']);
   const quad = g.createBuffer(); g.bindBuffer(g.ARRAY_BUFFER, quad); g.bufferData(g.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), g.STATIC_DRAW);
   const R = 9e6, plane = g.createBuffer(); g.bindBuffer(g.ARRAY_BUFFER, plane); g.bufferData(g.ARRAY_BUFFER, new Float32Array([-R, -R, R, -R, -R, R, R, R]), g.STATIC_DRAW);
   // A black one-pixel map stands in for any map not yet loaded.
   const blank = g.createTexture(); g.bindTexture(g.TEXTURE_2D, blank); g.texImage2D(g.TEXTURE_2D, 0, g.LUMINANCE, 1, 1, 0, g.LUMINANCE, g.UNSIGNED_BYTE, new Uint8Array([0]));
   g.disable(g.DEPTH_TEST); g.disable(g.BLEND); g.clearColor(0, 0, 0, 0);
-  return { canvas, g, globe, ground, quad, plane, blank, textures: {}, maxSize: g.getParameter(g.MAX_TEXTURE_SIZE) };
+  return { canvas, g, globe, ground, quad, plane, blank, textures: {}, maxSize: g.getParameter(g.MAX_TEXTURE_SIZE), units: g.getParameter(g.MAX_TEXTURE_IMAGE_UNITS) };
 }
-function texture(name) {
+function texture(name, rgb = false) {
   if (gl.textures[name]) return gl.textures[name];
   const e = want(name); if (!e || !e.img) return null;
-  const g = gl.g, t = g.createTexture(), img = e.img, pot = !(img.width & (img.width - 1)) && !(img.height & (img.height - 1));
+  const g = gl.g, t = g.createTexture(), img = e.img, pot = !(img.width & (img.width - 1)) && !(img.height & (img.height - 1)), f = rgb ? g.RGB : g.LUMINANCE;
   g.bindTexture(g.TEXTURE_2D, t);
   g.pixelStorei(g.UNPACK_FLIP_Y_WEBGL, false); g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-  g.texImage2D(g.TEXTURE_2D, 0, g.LUMINANCE, g.LUMINANCE, g.UNSIGNED_BYTE, img);
+  g.texImage2D(g.TEXTURE_2D, 0, f, f, g.UNSIGNED_BYTE, img);
   g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAG_FILTER, g.LINEAR);
-  if (pot) { g.generateMipmap(g.TEXTURE_2D); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.LINEAR_MIPMAP_LINEAR); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, g.REPEAT); }
+  if (pot) { g.generateMipmap(g.TEXTURE_2D); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.LINEAR_MIPMAP_LINEAR); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, name.startsWith('earth') ? g.REPEAT : g.CLAMP_TO_EDGE); }
   else { g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.LINEAR); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE); }
   g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE);
   // The decoded picture is no longer needed once the card holds it.
@@ -225,7 +282,58 @@ function size(ctx, w, h) {
 /** Give the drawing canvas's memory back when a frame drew no lights (Safari counts it). */
 export function endLightsFrame() {
   if (!used && gl && gl.canvas.width > 1) { gl.canvas.width = gl.canvas.height = 1; }
-  used = false;
+  used = false; releaseStreets();
+}
+
+// Manhattan's grid as city.js lays it out: the island (less Central Park) as a mask in the grid's
+// own axes, u across the avenues and v up them, about 30 m a pixel.
+let streetGrid = null;
+/** city.js: { rings: [Float64Array of east, north, ...], angle (radians from north), park: [u0, v0, u1, v1] }. */
+export function setStreetGrid(grid) { streetGrid = grid; }
+function gridTexture() {
+  if (gl.textures.grid) return gl.textures.grid;
+  if (!streetGrid || typeof document === 'undefined') return null;
+  const { rings, angle, park } = streetGrid, c = Math.cos(angle), sn = Math.sin(angle);
+  let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+  for (const r of rings) for (let i = 0; i < r.length; i += 2) {
+    const u = r[i] * c - r[i + 1] * sn, v = r[i] * sn + r[i + 1] * c;
+    u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v);
+  }
+  u0 -= 300; u1 += 300; v0 -= 300; v1 += 300;
+  const cw = 256, ch = 1024, k = document.createElement('canvas'); k.width = cw; k.height = ch;
+  const g2 = k.getContext('2d', { willReadFrequently: true }), sx = cw / (u1 - u0), sy = ch / (v1 - v0);
+  g2.fillStyle = '#fff'; g2.beginPath();
+  for (const r of rings) for (let i = 0; i < r.length; i += 2) {
+    const x = (r[i] * c - r[i + 1] * sn - u0) * sx, y = (r[i] * sn + r[i + 1] * c - v0) * sy;
+    i ? g2.lineTo(x, y) : g2.moveTo(x, y);
+  }
+  g2.fill('evenodd');
+  g2.fillStyle = '#000'; g2.fillRect((park[0] - u0) * sx, (park[1] - v0) * sy, (park[2] - park[0]) * sx, (park[3] - park[1]) * sy);
+  const rgba = g2.getImageData(0, 0, cw, ch).data, mask = new Uint8Array(cw * ch);
+  for (let i = 0; i < mask.length; i++) mask[i] = rgba[i * 4];
+  k.width = k.height = 0;
+  const g = gl.g, t = g.createTexture(); g.bindTexture(g.TEXTURE_2D, t);
+  g.pixelStorei(g.UNPACK_ALIGNMENT, 1);
+  g.texImage2D(g.TEXTURE_2D, 0, g.LUMINANCE, cw, ch, 0, g.LUMINANCE, g.UNSIGNED_BYTE, mask);
+  for (const [a, b] of [[g.TEXTURE_MIN_FILTER, g.LINEAR], [g.TEXTURE_MAG_FILTER, g.LINEAR], [g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE], [g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE]]) g.texParameteri(g.TEXTURE_2D, a, b);
+  gl.gridBox = [u0, v0, 1 / (u1 - u0), 1 / (v1 - v0)];
+  return gl.textures.grid = t;
+}
+// The street maps are drawn only while the frame is under 400 km (the 16 m one under 80 km, and never
+// on old phones), fetched from 2,000 km (400 km), and given back after 8 s unused: about 17 MB of the graphics memory with
+// their mipmaps, 11 MB without the 16 m map.
+const lastUse = {};
+function streetMap(name, wanted, rgb = false) {
+  if (!wanted) return null;
+  lastUse[name] = performance.now();
+  return texture(name, rgb);
+}
+function releaseStreets() {
+  if (!gl) return;
+  const t = performance.now();
+  for (const name of STREET_MAPS) if (gl.textures[name] && t - (lastUse[name] || 0) > 8000) {
+    gl.g.deleteTexture(gl.textures[name]); delete gl.textures[name]; delete images[name];
+  }
 }
 
 // The global map: the 8192 one where the frame would magnify the 4096 one and the device can hold it.
@@ -283,11 +391,29 @@ export function drawNightSide(ctx, w, h, x, y, r, P, alpha = 1) {
   cpuGlobe(ctx, x, y, r, x0, y0, x1, y1, P, sun, alpha, t);
 }
 
+// Below about 200 km the satellite's saturated glow gives way to the near look: far is the share of
+// the satellite's own glow (all of it above 400 km, none under 80 km); base the gain of the dim glow
+// that stays on the land between the streets (.125 at 200 km, .04 at 25 km, .015 at 3 km); roads the
+// streets' gain, coming in from 350 km, which grows with the metres a pixel spans (a pixel holds
+// more dark ground between lit streets the farther it is, as an exposure would); inner the share of
+// the 16 m street map (under 40 km); grid the share of the city's own Manhattan grid (under 7 km).
+const GRID_TURN = 29 * RAD;
+function looks(W, mpp) {
+  return {
+    far: 1 - below(W, 8e4, 4e5),
+    base: .015 + .11 * Math.pow(clamp(Math.log(W / 3e3) / Math.log(2e5 / 3e3)), 1.6),
+    roads: below(W, 1e5, 3.5e5) * clamp(1.1 * Math.pow(mpp / 8, .5), 1.1, 4.5),
+    inner: below(W, 4e4, 7e4),
+    grid: below(W, 7e3, 1.4e4),
+    on: below(W, 1e5, 3.5e5),
+  };
+}
+
 /**
  * The lights on the regional chart's ground, in its camera: cam = { V, Te, Tn, Tz, d, F, near }
  * as city.js builds them. veil darkens the chart on the night side; lit scales the lights.
  */
-export function drawGroundLights(ctx, w, h, W, cam, veil, lit) {
+export function drawGroundLights(ctx, w, h, W, cam, veil, lit, towers = 0) {
   if (veil < .005 && lit < .005) return;
   const sun = sunDirection(now()), pxPerKm = 1000 * w / W, t = tone(pxPerKm);
   // The sharper maps take over once their pixels are at least about one screen point.
@@ -306,9 +432,23 @@ export function drawGroundLights(ctx, w, h, W, cam, veil, lit) {
       g.uniform1f(u.depth, cam.d); g.uniform1f(u.near, cam.near);
       g.uniform4f(u.geo, HERE.lon, HERE.lat, 1 / M_LON, 1 / M_LAT); g.uniform3fv(u.sun, sun);
       const onLand = below(W, 2.5e4, 9e4), land = onLand > 0 ? landTexture() : null;
-      bind(0, u.globe, lo); bind(1, u.globeHi, hi); bind(2, u.ny1, n1); bind(3, u.ny5, n5); bind(4, u.land, land);
+      // Below 400 km, the streets (see looks()).
+      const k = looks(W, W / (w * s)), near = W < 4e5;
+      // Fetched a little ahead, so they have arrived by the time they are wanted.
+      if (W < 2e6) { want(S64.name); want(AREA.name); }
+      if (W < 4e5 && !LOW) want(S16.name);
+      const m64 = streetMap(S64.name, near), area = streetMap(AREA.name, near, true), m16 = streetMap(S16.name, W < 8e4 && !LOW);
+      const grid = near && (k.grid > 0 || towers > 0) ? gridTexture() : null, on = m64 && area ? Math.min(level(S64.name), level(AREA.name)) : 0;
+      // A phone with only the 8 texture units WebGL promises reads the global map once.
+      const few = gl.units < 9;
+      bind(0, u.globe, lo); if (few) g.uniform1i(u.globeHi, 0); else bind(8, u.globeHi, hi);
+      bind(1, u.grid, grid); bind(2, u.ny1, n1); bind(3, u.ny5, n5); bind(4, u.land, land);
+      bind(5, u.s16, m16); bind(6, u.s64, m64); bind(7, u.area, area);
       g.uniform4f(u.landBox, BM.WEST, BM.NORTH, 1 / BM.WIDTH, 1 / BM.HEIGHT); g.uniform1f(u.onLand, land ? onLand : 0);
-      g.uniform4f(u.use, k1 * level(NY1.name), k5 * level(NY5.name), 0, 0); g.uniform1f(u.hiMix, hiMix);
+      g.uniform4f(u.use, k1 * level(NY1.name), k5 * level(NY5.name), m16 ? k.inner * level(S16.name) : 0, 1); g.uniform1f(u.hiMix, few ? 0 : hiMix);
+      g.uniform4f(u.look, 1 - (1 - k.far) * on, k.base, k.roads * on, grid ? k.grid : 0);
+      const gb = gl.gridBox || [0, 0, 1, 1]; g.uniform4f(u.gridBox, gb[0], gb[1], gb[2], gb[3]);
+      const turn = streetGrid ? streetGrid.angle : GRID_TURN; g.uniform2f(u.turn, Math.cos(turn), Math.sin(turn)); g.uniform1f(u.mpp, W / (w * s)); g.uniform1f(u.towers, grid ? towers * k.on : 0);
       g.uniform1f(u.lit, lit * level('earth-lights-4096')); g.uniform1f(u.veil, veil); g.uniform1f(u.far, far); g.uniform2f(u.eye, eye[0], eye[1]);
       g.uniform1f(u.gain, t.gain); g.uniform1f(u.gamma, t.gamma); g.uniform1f(u.warm, t.warm);
       g.bindBuffer(g.ARRAY_BUFFER, gl.plane); g.enableVertexAttribArray(corner); g.vertexAttribPointer(corner, 2, g.FLOAT, false, 0, 0);
@@ -321,7 +461,7 @@ export function drawGroundLights(ctx, w, h, W, cam, veil, lit) {
       return;
     } catch { failed = true; gl = null; }
   }
-  cpuGround(ctx, w, h, cam, sun, veil, lit, t, eye, far);
+  cpuGround(ctx, w, h, cam, sun, veil, lit, t, eye, far, looks(W, W / w));
 }
 
 // ---- Without WebGL: the same arithmetic on a small canvas, smoothed up to size.
@@ -369,7 +509,8 @@ function cpuGlobe(ctx, x, y, r, x0, y0, x1, y1, P, sun, alpha, t) {
   ctx.save(); ctx.globalAlpha = alpha; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.clip();
   ctx.imageSmoothingEnabled = true; ctx.drawImage(c, 0, 0, cw, ch, x0, y0, cw * step, ch * step); ctx.restore();
 }
-function cpuGround(ctx, w, h, cam, sun, veil, lit, t, eye, far) {
+// Without WebGL the streets are left out; below 200 km the satellite is dimmed as on the GPU.
+function cpuGround(ctx, w, h, cam, sun, veil, lit, t, eye, far, look) {
   const map = lum('earth-lights-4096', 1024), ny = lum(NY1.name, 960), on = map ? level('earth-lights-4096') : 0;
   const step = Math.max(3, w / 130), cw = Math.ceil(w / step), ch = Math.ceil(h / step), V = cam.V, cx = w / 2, cy = h / 2;
   const camQ = [-cam.d * V[2][0], -cam.d * V[2][1], -cam.d * V[2][2]];
@@ -386,7 +527,8 @@ function cpuGround(ctx, w, h, cam, sun, veil, lit, t, eye, far) {
     const u1 = (lon + 82) / 16, v1 = (47 - lat) / 12, inNY = ny && u1 > .02 && u1 < .98 && v1 > .02 && v1 < .98;
     const v = inNY ? sample(ny, u1, v1) : sample(map, (lon + 180) / 360, (90 - lat) / 180);
     const haze = 1 - smooth(.7, 1, Math.hypot(e - eye[0], n - eye[1]) / far), L = glowRGB(v, t), f = lightsShow(s) * lit * on * haze;
-    glows[at * 3] = L[0] * f; glows[at * 3 + 1] = L[1] * f; glows[at * 3 + 2] = L[2] * f;
+    const b = (1 - look.far) * look.base * 1.6 * Math.pow(v, 1.6);
+    glows[at * 3] = (L[0] * look.far + b) * f; glows[at * 3 + 1] = (L[1] * look.far + .47 * b) * f; glows[at * 3 + 2] = (L[2] * look.far + .14 * b) * f;
   }
   ctx.save(); ctx.imageSmoothingEnabled = true;
   if (veil >= .005) { const c = paint(cw, ch, d => { for (let i = 0; i < veils.length; i++) { d.set(SHADE, i * 4); d[i * 4 + 3] = 255 * veils[i]; } }); ctx.drawImage(c, 0, 0, cw, ch, 0, 0, cw * step, ch * step); }

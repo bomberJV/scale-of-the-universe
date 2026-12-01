@@ -21,7 +21,7 @@ import * as facadeArt from "./facades.js";
 import { drawBuildingField } from "./building-field.js";
 import { cityActivity } from "./city-activity.js";
 import { streetVehicles, crosswalk, signalPhase, drawRouteTraffic } from "./street-traffic.js";
-import { drawGroundLights } from "./night-lights.js";
+import { drawGroundLights, setStreetGrid } from "./night-lights.js";
 
 const RAD = Math.PI / 180, TAU = Math.PI * 2;
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
@@ -143,6 +143,8 @@ const BOROUGHS = newYork.boroughs.map(b => ({
   rings: b.rings.map(r => { const out = new Float64Array(r.length); for (let i = 0; i < r.length; i += 2) { out[i] = r[i] * U - E0; out[i + 1] = r[i + 1] * U - N0; } return out; }),
 }));
 const MANHATTAN = BOROUGHS[0].rings;
+// The night lights (night-lights.js) light this same grid's streets from orbit down to the city.
+setStreetGrid({ rings: MANHATTAN, angle: GRID, park: PARK });
 const CENTRES = BOROUGHS.map(b => {
   const r = b.rings.reduce((a, x) => x.length > a.length ? x : a); let e = 0, n = 0;
   for (let i = 0; i < r.length; i += 2) { e += r[i]; n += r[i + 1]; }
@@ -438,18 +440,24 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     things.push({ kind: 'basket', u: BASKET.u, v: BASKET.v, z: BASKET.z + .4 });
   }
   // The Earth's lights at night (night-lights.js) on this same ground, lit by the real Sun. They
-  // come in with the chart as the globe hands over to it (2,000 to 4,500 km across) and give way
-  // to the city's own windows, lamps and traffic between 7 km and 450 m. The night side of the
-  // chart is dimmed under them so they read, and the outlines and names stay on top of the dimming.
-  const chart = below(W, 2e6, 4.5e6), satellite = chart * (1 - below(W, 450, 7000));
+  // come in with the chart as the globe hands over to it (2,000 to 4,500 km across); below 200 km
+  // the streets carry them, and they give way to the city's own windows, lamps and traffic between
+  // 5 km and 1.5 km. The night side of the chart is dimmed under them so they read (more once the
+  // streets carry them, as in a photograph from orbit), and the names stay on top of the dimming.
+  const chart = below(W, 2e6, 4.5e6), satellite = chart * (1 - below(W, 1500, 5000));
   // The city's own lit windows come up over the same range, from 9 km across to 1.2 km, both in
   // the distant mesh (building-field.js) and in the painted blocks, so no block's lights switch on
   // at one step.
   const windowGlow = below(W, 1200, 9000);
+  // Above 12 km the night (its dimming and its lights) is laid over the distant buildings too: from
+  // that high their roofs are a pixel or less, and Manhattan is the brightest place in the frame,
+  // not a grey block. Between 12 and 6 km it moves back down into the streets between them.
+  const overMesh = (1 - below(W, 6000, 12000)) * below(W, 35000, 85000);
   let lightsDrawn = layer === 'pair';
+  const lightCamera = { V, Te, Tn, Tz, d, F, near: NEAR }, nightVeil = alpha * satellite * (.5 + .3 * below(W, 1e5, 3.5e5));
   const groundLights = () => {
     if (lightsDrawn) return; lightsDrawn = true;
-    drawGroundLights(ctx, w, h, W, { V, Te, Tn, Tz, d, F, near: NEAR }, alpha * satellite * .5, alpha * satellite);
+    drawGroundLights(ctx, w, h, W, lightCamera, nightVeil * (1 - overMesh), alpha * satellite * (1 - overMesh));
   };
   if (!(avenues > .001 || below(W,35000,85000) > .001)) groundLights();
   if (avenues > .001 || below(W,35000,85000) > .001) {
@@ -589,6 +597,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         writeBuildings(plan,pixels,localBuildings*haze,things,visibleParcel);
       }
     }
+    if (overMesh > .002 && layer !== 'pair') drawGroundLights(ctx, w, h, W, lightCamera, nightVeil * overMesh, alpha * satellite * overMesh, 1);
     if (localBuildings > .002) {
       // The Statue of Liberty on its island: pedestal, then the figure.
       const lib = LANDMARKS.find(l => l.name === 'Statue of Liberty'), [lu, lv] = uv(lib.e, lib.n);

@@ -2,7 +2,7 @@
 // is in city.js. Measured: the coastlines (Natural Earth 1:110m), and the night side and its lights
 // (the real Sun, sun.js; NASA's Black Marble, night-lights.js).
 import { drawNightSide } from "./night-lights.js";
-import { now, sunDirection } from "./sun.js";
+import { now, sunDirection, earthVector } from "./sun.js";
 const RAD = Math.PI / 180, TAU = Math.PI * 2, IDENTITY = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
 const ease = x => { x = clamp(x); return x * x * (3 - 2 * x); };
@@ -49,6 +49,37 @@ const LAND = atlasLand.map(polygon => polygon.map(ring => {
   return { pts, centre: [cx, cy, cz], radius: Math.acos(clamp(far, -1, 1)), sense: Math.sign(ax * cx + ay * cy + az * cz) };
 }));
 const FLIP = 1;
+// Where "Lights at night" points: one of the large cities that shine brightest on NASA's Black
+// Marble, the one on the night side (the Sun 10° or more below its horizon) nearest the middle of
+// the disc. New York has its own name. The choice is kept until that city leaves the night or the
+// near side, or another is much nearer the middle, and the leader slides between cities.
+const NIGHT_CITIES = [
+  [41.88, -87.63], [34.05, -118.24], [29.76, -95.37], [32.78, -96.8], [33.75, -84.39], [25.76, -80.19], [38.91, -77.04],
+  [42.36, -71.06], [39.95, -75.17], [43.65, -79.38], [45.5, -73.57], [42.33, -83.05], [37.77, -122.42], [47.61, -122.33],
+  [33.45, -112.07], [39.74, -104.99], [19.43, -99.13], [4.71, -74.07], [-12.05, -77.04], [-23.55, -46.63], [-22.91, -43.17],
+  [-34.6, -58.38], [-33.45, -70.67], [51.51, -.13], [48.86, 2.35], [40.42, -3.7], [52.52, 13.4], [45.46, 9.19], [55.76, 37.62],
+  [41.01, 28.98], [30.04, 31.24], [6.52, 3.38], [-26.2, 28.05], [24.71, 46.68], [25.2, 55.27], [35.69, 51.39], [24.86, 67.01],
+  [28.61, 77.21], [19.08, 72.88], [22.57, 88.36], [23.81, 90.41], [13.76, 100.5], [39.9, 116.41], [31.23, 121.47],
+  [23.13, 113.26], [37.57, 126.98], [35.68, 139.69], [34.69, 135.5], [14.6, 120.98], [-6.21, 106.85], [-33.87, 151.21], [-37.81, 144.96],
+].map(([lat, lon]) => earthVector(lat, lon));
+const NIGHT_SIN = Math.sin(-10 * RAD);
+let nightPick = -1, nightAt = null;
+function nightCity(P, u) {
+  const facing = v => P[2][0] * v[0] + P[2][1] * v[1] + P[2][2] * v[2];
+  const off = v => Math.hypot(P[0][0] * v[0] + P[0][1] * v[1] + P[0][2] * v[2], P[1][0] * v[0] + P[1][1] * v[1] + P[1][2] * v[2]);
+  const ok = v => v[0] * u[0] + v[1] * u[1] + v[2] * u[2] < NIGHT_SIN && facing(v) < -.35;
+  let best = -1, bestOff = Infinity;
+  NIGHT_CITIES.forEach((v, i) => { if (ok(v) && off(v) < bestOff) { best = i; bestOff = off(v); } });
+  if (best < 0) return null;
+  if (!(nightPick >= 0 && ok(NIGHT_CITIES[nightPick]) && off(NIGHT_CITIES[nightPick]) < bestOff + .25)) nightPick = best;
+  const target = NIGHT_CITIES[nightPick];
+  if (!nightAt) nightAt = target.slice();
+  else {
+    const m = nightAt.map((a, k) => a + (target[k] - a) * .25), n = Math.hypot(...m) || 1;
+    nightAt = m.map(a => a / n);
+  }
+  return nightAt;
+}
 const GRATICULE = (() => {
   const lines = [];
   for (let lon = -180; lon < 180; lon += 30) lines.push(Array.from({ length: 61 }, (_, i) => turned(lon, -90 + i * 3)));
@@ -114,7 +145,11 @@ export function globe(ctx, w, h, x, y, r, alpha = 1, R = IDENTITY, opts = {}) {
   // The night side's name, on it, while the globe is whole in the frame and night is a good part of it.
   const share = ease((sun[2] + .25) / .5), size = ease((r - 50) / 30) * (1 - ease((r - .42 * Math.min(w, h)) / (.12 * Math.min(w, h))));
   if (opts.night !== false && share * size > .03) {
-    const n = Math.hypot(sun[0], sun[1]), k = sun[2] > 0 ? Math.min(.55, n) / Math.max(n, 1e-6) : .55 / Math.max(n, 1e-6);
-    tag(ctx, x - sun[0] * r * k, y - sun[1] * r * k, 'Lights at night', alpha * share * size, w);
+    const c = nightCity(P, u);
+    if (c) tag(ctx, x + (P[0][0] * c[0] + P[0][1] * c[1] + P[0][2] * c[2]) * r, y + (P[1][0] * c[0] + P[1][1] * c[1] + P[1][2] * c[2]) * r, 'Lights at night', alpha * share * size, w);
+    else {
+      const n = Math.hypot(sun[0], sun[1]), k = sun[2] > 0 ? Math.min(.55, n) / Math.max(n, 1e-6) : .55 / Math.max(n, 1e-6);
+      tag(ctx, x - sun[0] * r * k, y - sun[1] * r * k, 'Lights at night', alpha * share * size, w);
+    }
   }
 }

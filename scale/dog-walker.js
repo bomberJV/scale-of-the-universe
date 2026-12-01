@@ -67,6 +67,12 @@ export const handPoint = actor => handFrame(actor).at(-.036, 0, DORSUM_TOP(-.036
 // (south), a cool fill from the screens up the avenue, the sky above and the pavement below.
 const KEY = unit3([-.35, -.6, .72]), FILL = unit3([.55, .8, .1]), KEY_INK = [1.06, .99, .9], FILL_INK = [.36, .4, .54];
 const SKY_INK = [.26, .27, .31], GROUND_INK = [.12, .1, .09];
+// By day (city.js sets it each frame from daylight.js): the Sun from where it really is over
+// Times Square, its color, the sky's light and the light off the pavement; night is the share the
+// street's lamps and screens keep. Unset, the street is lit as at night.
+const light = { night: 1, sun: [0, 0, 1], sunInk: [0, 0, 0], sky: [0, 0, 0], ground: [0, 0, 0] };
+/** The street's light for this frame: { night, sun (u, v, up), sunInk, sky, ground } (city.js). */
+export function setStreetLight(o) { Object.assign(light, o); }
 
 // Meshes are grids of points (rows along s, columns round t), sampled once for each level of
 // detail with their normals; each frame only turns them into the camera and lights them.
@@ -75,6 +81,8 @@ class Painter {
     this.w = w; this.h = h; this.F = F; this.near = near; this.cx = w / 2; this.cy = h / 2; this.items = [];
     const o = at(0, 0, 0), dir = v => unit3(sub(at(v[0], v[1], v[2]), o));
     this.key = dir(KEY); this.fill = dir(FILL); this.up = dir([0, 0, 1]); this.at = at;
+    this.sun = dir(light.sun); this.night = light.night; this.sunInk = light.sunInk; this.skyInk = light.sky; this.groundInk = light.ground;
+    this.day = this.sunInk[0] + this.sunInk[1] + this.sunInk[2] + this.skyInk[0] > .002;
     this.box = [Infinity, Infinity, -Infinity, -Infinity];
   }
   // A frame in the street (origin and three axes, in u, v, height) as camera space.
@@ -92,10 +100,20 @@ class Painter {
     const nk = nx * K[0] + ny * K[1] + nz * K[2], nf = nx * Fl[0] + ny * Fl[1] + nz * Fl[2], nu = nx * U[0] + ny * U[1] + nz * U[2];
     let hx = K[0] + vx, hy = K[1] + vy, hz = K[2] + vz; const hl = Math.hypot(hx, hy, hz) || 1;
     const nh = (nx * hx + ny * hy + nz * hz) / hl, spec = nh > 0 ? mat.spec * specK * nh ** mat.gloss : 0;
-    const nv = nx * vx + ny * vy + nz * vz, rim = mat.rim * (1 - (nv > 0 ? nv : 0)) ** 3, fill = nf > 0 ? nf : 0, sky = .5 + .5 * nu, w = mat.wrap;
+    const nv = nx * vx + ny * vy + nz * vz, rim = mat.rim * (1 - (nv > 0 ? nv : 0)) ** 3, fill = nf > 0 ? nf : 0, sky = .5 + .5 * nu, w = mat.wrap, N = this.night;
+    // The Sun: wrapped diffuse as for the lamps, and its own highlight.
+    let ns = 0, specS = 0;
+    if (this.day) {
+      const S = this.sun; ns = nx * S[0] + ny * S[1] + nz * S[2];
+      let gx = S[0] + vx, gy = S[1] + vy, gz = S[2] + vz; const gl = Math.hypot(gx, gy, gz) || 1;
+      const ng = (nx * gx + ny * gy + nz * gz) / gl; specS = ng > 0 && ns > 0 ? mat.spec * specK * ng ** mat.gloss : 0;
+    }
+    const SI = this.sunInk, SK = this.skyInk, GI = this.groundInk;
     for (let i = 0; i < 3; i++) {
       let diff = (nk + w[i]) / (1 + w[i]); diff = diff < 0 ? 0 : diff > 1 ? 1 : diff;
-      out[o + i] = base[b + i] * (KEY_INK[i] * diff * .9 + FILL_INK[i] * fill + SKY_INK[i] * sky + GROUND_INK[i] * (1 - sky) + mat.glow) + spec * KEY_INK[i] + rim * FILL_INK[i];
+      let sd = (ns + w[i] * .6) / (1 + w[i] * .6); sd = sd < 0 ? 0 : sd > 1 ? 1 : sd;
+      out[o + i] = base[b + i] * (N * (KEY_INK[i] * diff * .9 + FILL_INK[i] * fill + SKY_INK[i] * sky + GROUND_INK[i] * (1 - sky) + mat.glow) + SI[i] * sd + SK[i] * (.35 + .65 * sky) + GI[i] * (1 - sky))
+        + N * (spec * KEY_INK[i] + rim * FILL_INK[i]) + specS * SI[i] * 1.4 + rim * SK[i] * .5;
     }
   }
   // Put a mesh's visible quads in the list. shear leans points sideways by height (the body's sway).

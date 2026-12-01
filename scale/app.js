@@ -7,6 +7,7 @@ import { now as sunNow, sunDirection, earthInGalaxy } from "./sun.js";
 import { prefetchLights, onLightsReady, lightsBusy, endLightsFrame } from "./night-lights.js";
 import { city as street, cityViews, handTarget, handFacing, TARGET } from "./city.js";
 import { cityActivity } from "./city-activity.js";
+import { daylight } from "./daylight.js";
 import { prepareBoroughMap } from "./boroughs.js";
 import { chromosomeFigure } from "./chromosome-figure.js";
 import { WheelZoom, wheelTravel } from "./wheel-zoom.js";
@@ -252,7 +253,7 @@ function draw() {
         seenPuppy = cityFound && cityFound.puppy; listenToStreet = background.listen;
         ctx.save(); ctx.globalAlpha = keep; if (soft > .5) ctx.filter = `blur(${(soft * s).toFixed(1)}px)`; ctx.drawImage(back, 0, 0, w, h); ctx.restore();
         // A veil, so what is in focus stands out.
-        ctx.save(); ctx.globalAlpha = keep * clamp(soft / 14, 0, .45); ctx.fillStyle = "#0a120f"; ctx.fillRect(0, 0, w, h); ctx.restore();
+        ctx.save(); ctx.globalAlpha = keep * clamp(soft / 14, 0, .45) * (1 - .5 * daylight().day); ctx.fillStyle = "#0a120f"; ctx.fillRect(0, 0, w, h); ctx.restore();
       }
       // The walker and his dog stay sharp: the lens is focused on his hand. They are drawn whole
       // until the skin of his hand (drawn over them by the shared zoom, opaque from 2.4 cm on the

@@ -37,7 +37,10 @@ function makeArt(w,h) {
   return canvas;
 }
 
-function elevation(style,variant,shaded) {
+// Two versions of each wall: at night its walls darken and the occupied offices are lit; by day
+// every window is glass holding the sky, a little of the room behind it showing (city.js lays the
+// day one over the night one as the Sun rises, and lights it by the Sun's direction).
+function elevation(style,variant,shaded,day) {
   const canvas=makeArt(8*BAY,10*STOREY), g=canvas.getContext('2d'), w=canvas.width, h=canvas.height;
   if (!g) return null;
   const [base,light,joint,pale]=TINT[style], masonry=style===1||style===4;
@@ -63,6 +66,7 @@ function elevation(style,variant,shaded) {
       polygon(g,ghost,[[x,roof+13],[x+18,roof-1],[x+35,roof-2],[x+38,h],[x-15,h]]);
     }
   }
+  if(!day)rect(g,glazed?'#0a1218b8':'#0a1116a0',0,0,w,h);
   for(let row=0;row<10;row++){
     const y=row*STOREY;
     if(glazed){
@@ -76,7 +80,7 @@ function elevation(style,variant,shaded) {
     for(let col=0;col<8;col++){
       const x=col*BAY, group=Math.floor(col/2);
       // Adjacent offices share their light and blinds. The floor above has its own tenant.
-      const occupied=seed(variant,row,group)>.64, lamp=occupied?(seed(variant,group,row+10)>.62?'#cfb789':'#ad9f7f'):'#496571';
+      const occupied=seed(variant,row,group)>.64&&!day, lamp=occupied?(seed(variant,group,row+10)>.62?'#cfb789':'#ad9f7f'):day?(seed(variant,group,row+10)>.5?'#41596a':'#4b6676'):'#496571';
       if(glazed){
         if(occupied){
           const top=style===3?10:5;
@@ -84,6 +88,8 @@ function elevation(style,variant,shaded) {
           rect(g,'#d8d6b584',x+4,y+top+2,32,1);
           rect(g,'#60666381',x+4,y+25,31,1.6);
           if(seed(row,variant,col)>.45){rect(g,'#5b656870',x+10,y+20,7,5);rect(g,'#5b656870',x+25,y+21,4,4);}
+        }else if(day&&seed(variant,row,group)>.64){
+          rect(g,'#2a3d4a55',x+2,y+5,37,25);rect(g,'#9db3bd2e',x+4,y+7,32,1);
         }else if(seed(col,variant,row)>.76){
           rect(g,'#aeb6ad60',x+3,y+5,35,5);rect(g,'#66797d',x+3,y+10,35,1);
         }
@@ -231,7 +237,7 @@ function escape() {
 function tileFor(a){
   if(artCache.has(a.key))return artCache.get(a.key);
   let tile;
-  if(a.kind==='wall')tile=elevation(a.style,a.variant,a.shade);
+  if(a.kind==='wall')tile=elevation(a.style,a.variant,a.shade,a.day);
   else if(a.kind==='shop')tile=storefront(a.style,a.variant,a.bays,a.shade);
   else if(a.kind==='display')tile=display(a.variant);
   else tile=escape();
@@ -278,9 +284,9 @@ function filtered(tile,scale){
 
 // Phase is measured from the street, so courses continue at the same elevation
 // around setbacks and across the different renderers for near and far walls.
-export function elevationArt(t,side,length,bottom,top){
-  const style=t.style,variant=Math.floor(seed(t.key,87,side)*3),shade=side===2||side===3?1:0;
-  return {kind:'wall',key:`w${style}.${variant}.${shade}`,style,variant,shade,
+export function elevationArt(t,side,length,bottom,top,day=false){
+  const style=t.style,variant=Math.floor(seed(t.key,87,side)*3),shade=!day&&(side===2||side===3)?1:0;
+  return {kind:'wall',key:`w${style}.${variant}.${shade}${day?'d':''}`,style,variant,shade,day,
     across:length/(4*8),down:(top-bottom)/(3.6*10),phase:-top/(3.6*10)};
 }
 

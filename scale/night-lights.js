@@ -67,6 +67,9 @@ const BIG_OK = !LOW && (NAV.deviceMemory !== undefined ? NAV.deviceMemory >= 4 :
 // show through from 1° below and are at full strength by 12° below.
 const SIN = d => Math.sin(d * RAD);
 const TWI = { dayHi: SIN(25), dayLo: SIN(2), civil: SIN(-6), astro: SIN(-18), litLo: SIN(-1), litHi: SIN(-12) };
+// The city below about 20 km across (daylight.js) uses these same two curves at Times Square, so
+// its windows, street lamps and headlights come on with the streets' lights here, and its walls
+// darken with the chart's veil: the hand-over between them holds at every hour.
 export function darkness(s) { return 1 - (.82 * smooth(TWI.civil, TWI.dayLo, s) + .18 * smooth(TWI.astro, TWI.civil, s)); }
 export function lightsShow(s) { return smooth(TWI.litLo, TWI.litHi, s); }
 

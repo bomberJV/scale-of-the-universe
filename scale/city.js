@@ -8,20 +8,24 @@
 // Manhattan's grid (turned 29° from north, 80 m between streets, 280 m between avenues) and Central
 // Park's place on it. Drawn, not measured: the buildings (heights between 20 and 245 m, Midtown's
 // tallest are about this), carrying the grid over the whole island, the lit windows and screens, and
-// the traffic and people, which are only the right size.
+// the traffic and people, which are only the right size. The light is the real Sun's over Times
+// Square at this moment (daylight.js, from sun.js): daylight, twilight or night, the buildings'
+// lit and shaded faces and the shadows they cast on the street.
 import { tag } from "./earth.js";
 import { streetAim } from "./surface-camera.js";
 import { BOUNDARIES } from "./boundaries.js";
 import { BOROUGH_ROUTES, drawBoroughMap } from "./boroughs.js";
 import { PERCH, REFUGE, createPigeon, drawRefuge, drawPerch, drawPigeon } from "./pigeon.js";
-import { dogWalk, drawWalker, drawDog, handPoint, handFrame } from "./dog-walker.js";
+import { dogWalk, drawWalker, drawDog, handPoint, handFrame, setStreetLight } from "./dog-walker.js";
 import { BASKET, drawBasket } from "./litter-basket.js";
-import { MATERIALS, wallTones, solidTones, landmarkMaterial, profileFor, makeBlock, writeBuildings, drawCrown, parcelView, roofEquipment, orderStreetScene } from "./architecture.js";
+import { MATERIALS, wallTones, solidTones, landmarkMaterial, profileFor, makeBlock, writeBuildings, drawCrown, parcelView, roofEquipment, orderStreetScene, inkInfo } from "./architecture.js";
 import * as facadeArt from "./facades.js";
 import { drawBuildingField } from "./building-field.js";
 import { cityActivity } from "./city-activity.js";
 import { streetVehicles, crosswalk, signalPhase, drawRouteTraffic } from "./street-traffic.js";
 import { drawGroundLights, setStreetGrid } from "./night-lights.js";
+import { now as sunNow } from "./sun.js";
+import { daylight, buildingInks, thingInks, thingInk, groundInk, skyInks, shadowFill, faceTint, canyonSun, canyonMean, hazeShare, GLASS_DAY, rgbHex } from "./daylight.js";
 
 const RAD = Math.PI / 180, TAU = Math.PI * 2;
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
@@ -195,6 +199,53 @@ function height(u, v, s) {
   return 20 + (s ** 1.7) * (110 + 115 * mid);
 }
 
+// ---- The Sun's shadows. Each lot is a stack of boxes (its setbacks, architecture.js profileFor);
+// a point in the street is in shadow when the line from it toward the Sun (daylight.js) passes
+// through one. The edge is softened over the width the Sun's half-degree disc gives a shadow at
+// that distance. Remembered for the second the Sun holds still, at a quarter metre (grain 4) or a
+// metre (grain 1, for the people and the traffic, who move).
+const DISC = .0093;
+const sunlitMemo = new Map(); let sunlitFor = -1;
+function occlusion(q, pu, pv, pz, soft) {
+  let occ = 0;
+  for (const [hf, l, r, f, b] of profileFor(q)) {
+    const top = q.top * hf; if (top <= pz - soft) continue;
+    const into = Math.min(pu - (q.u + l * q.bw), q.u + q.bw * (1 - r) - pu, pv - (q.v + f * q.bh), q.v + q.bh * (1 - b) - pv);
+    if (into <= -soft) continue;
+    occ = Math.max(occ, ease((into + soft) / (2 * soft)) * ease((top - pz + soft) / (2 * soft)));
+  }
+  return occ;
+}
+function sunlitAt(u, v, z, L, grain = 4) {
+  if (L.sun < .002 || L.dir[2] <= .002) return 0;
+  if (sunlitFor !== L.version || sunlitMemo.size > 6000) { sunlitMemo.clear(); sunlitFor = L.version; }
+  const key = Math.round(u * grain) + ',' + Math.round(v * grain) + ',' + Math.round(z * 4);
+  let lit = sunlitMemo.get(key); if (lit !== undefined) return lit;
+  const hl = Math.hypot(L.dir[0], L.dir[1]) || 1e-9, du = L.dir[0] / hl, dv = L.dir[1] / hl, rise = L.dir[2] / hl;
+  const reach = Math.min(1500, Math.max(0, (480 - z) / rise));       // the tallest tower is 472 m
+  lit = 1;
+  for (let d = .3; d < reach && lit > .003; d += Math.max(.5, d * .05)) {
+    const pu = u + du * d, pv = v + dv * d, pz = z + rise * d, soft = .12 + DISC * d / 2;
+    if (pz < 260) {
+      const plan = blockAt(Math.floor(pu / AVENUE), Math.floor(pv / STREET));
+      if (plan) for (const q of plan.plots) if (pu > q.u - soft && pu < q.u + q.bw + soft && pv > q.v - soft && pv < q.v + q.bh + soft) lit *= 1 - occlusion(q, pu, pv, pz, soft);
+    }
+    for (const t of SKYLINE) if (pu > t.u - soft && pu < t.u + t.bw + soft && pv > t.v - soft && pv < t.v + t.bh + soft) lit *= 1 - occlusion(t, pu, pv, pz, soft);
+  }
+  sunlitMemo.set(key, lit); return lit;
+}
+// A lot's shadow on the ground: each of its boxes swept away from the Sun (by ou, ov), as one
+// outline: the box's corners, those on its sides facing away from the Sun moved along.
+const BOX_NORMALS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+function sweptBox(u0, v0, u1, v1, ou, ov, out) {
+  const c = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]], away = BOX_NORMALS.map(n => n[0] * ou + n[1] * ov > 0), poly = [];
+  for (let i = 0; i < 4; i++) {
+    const before = away[(i + 3) % 4], after = away[i], p = c[i], q = [p[0] + ou, p[1] + ov];
+    if (before && after) poly.push(q); else if (!before && !after) poly.push(p); else if (before) poly.push(q, p); else poly.push(p, q);
+  }
+  out.push(poly);
+}
+
 // Vehicles at real models' sizes, shared with red's street: red/vehicles.js.
 const VEHICLES = redVehicles.KINDS;
 const INKS = { glass: '#1c2a33', dark: '#1d2422', light: '#f4e7a1', stripe: '#2f63b0' };
@@ -235,6 +286,8 @@ const FURNITURE = (() => {
   out.push(['newsstand', 12.4, 28], ['cart', -10.7, 19], ['cart', 10.9, -62], ['shelter', 11, -96], ['subway', -12.3, -47], ['bikes', 38, -7.6]);
   return out;
 })();
+// The day version of a painted wall (facades.js elevationArt): every window glass, no baked shade.
+const dayArt = a => ({ key: 'w' + a.style + '.' + a.variant + '.0d', shade: 0, day: true });
 const FURNITURE_NAMES = { lamp: 'Street lamp', hydrant: 'Fire hydrant', tree: 'Street tree', kiosk: 'LinkNYC kiosk', bench: 'Bench', signal: 'Traffic signal', newsstand: 'Newsstand', cart: 'Hot dog cart', shelter: 'Bus shelter', subway: 'Subway entrance', bikes: 'Citi Bike station' };
 
 // Lit windows: a tile of 8 bays (4 m) by 12 storeys (3.6 m), at 8 or 24 pixels a storey. Near walls
@@ -244,15 +297,20 @@ const TILES = {};
 if(typeof pageTheme!=='undefined')pageTheme.onChange(()=>{for(const key of Object.keys(TILES))delete TILES[key];});
 const windowLight = Array.from({ length: 12 }, (_, floor) =>
   Array.from({ length: 8 }, (_, bay) => hash(bay, floor, 7)));
-function tile(ctx, cell, style) {
-  const key = cell * MATERIALS.length + style;
+// Three tiles for each material: the lit windows, the unlit ones at night, and by day every
+// window as glass holding the sky (daylight.js GLASS_DAY).
+const TILE_KINDS = ['lamp', 'dim', 'glass'];
+function tile(ctx, cell, style, kind = 'lamp') {
+  const key = (cell * MATERIALS.length + style) * 3 + TILE_KINDS.indexOf(kind);
   if (TILES[key]) return TILES[key];
   const material = MATERIALS[style], [wide,tall] = material.pane;
   const c = document.createElement('canvas'); c.width = 8 * cell; c.height = 12 * cell; const g = c.getContext('2d');
   if (!g) return material.dim;
   for (let i = 0; i < 8; i++) for (let j = 0; j < 12; j++) {
     const r = windowLight[j][i];
-    if (r > .7) g.fillStyle = material.lamps[r > .96 ? 2 : r > .86 ? 1 : 0]; else if (r > .25) g.fillStyle = material.dim+'cc'; else continue;
+    if (kind === 'glass') g.fillStyle = r > .7 ? '#41586a' : GLASS_DAY;
+    else if (kind === 'lamp') { if (r > .7) g.fillStyle = material.lamps[r > .96 ? 2 : r > .86 ? 1 : 0]; else continue; }
+    else if (r > .25 && r <= .7) g.fillStyle = material.dim+'cc'; else continue;
     g.fillRect((i + (1-wide)/2)*cell,(j + (1-tall)/2)*cell,wide*cell,tall*cell);
   }
   return TILES[key] = ctx.createPattern(c, 'repeat');
@@ -263,7 +321,7 @@ function tile(ctx, cell, style) {
 // tile's own coordinates through ctx.transform (no pattern transforms, which phones handle
 // unevenly). Where storeys shrink below a few pixels the windows fade into the wall's glow
 // rather than flicker.
-function wallWindows(ctx, w, h, p, L, top, off, lift, a0, style) {
+function wallWindows(ctx, w, h, p, L, top, off, lift, layers, style) {
   const patch = (s0, s1, q0, q1, n) => {
     const A = p(s0, q0), B = p(s1, q0), D = p(s0, q1), C = p(s1, q1);
     const xs = [A[0], B[0], C[0], D[0]], ys = [A[1], B[1], C[1], D[1]];
@@ -276,23 +334,24 @@ function wallWindows(ctx, w, h, p, L, top, off, lift, a0, style) {
       return;
     }
     const storey = Math.min(Math.hypot(D[0] - A[0], D[1] - A[1]), Math.hypot(C[0] - B[0], C[1] - B[1])) / dZ * 3.6;
-    const a = a0 * ease((storey - 3) / 3); if (a < .02) return;
+    const k = ease((storey - 3) / 3); if (k < .02) return;
     const cell = storey > 9 ? 24 : 8, kx = cell / 4, ky = cell / 3.6;
     // Tile pixel (tx, ty) ↔ wall metres: tx = (S + off)·kx, ty = −(Z + lift)·ky.
     const ux = (B[0] - A[0]) / (dS * kx), uy = (B[1] - A[1]) / (dS * kx), vx = -(D[0] - A[0]) / (dZ * ky), vy = -(D[1] - A[1]) / (dZ * ky);
     if (Math.abs(ux * vy - uy * vx) < 1e-7) return;
     const tx0 = (s0 * L + off) * kx, ty0 = -(q0 * top + lift) * ky;
     ctx.save(); ctx.transform(ux, uy, vx, vy, A[0] - tx0 * ux - ty0 * vx, A[1] - tx0 * uy - ty0 * vy);
-    ctx.globalAlpha = a; ctx.fillStyle = tile(ctx, cell, style); ctx.fillRect(tx0, ty0 - dZ * ky, dS * kx, dZ * ky);
+    for (const [kind, a0] of layers) if (a0 * k >= .02) { ctx.globalAlpha = a0 * k; ctx.fillStyle = tile(ctx, cell, style, kind); ctx.fillRect(tx0, ty0 - dZ * ky, dS * kx, dZ * ky); }
     ctx.restore();
   };
   // Whole bays and whole storeys only, as the drawn windows have them.
   const bays = Math.floor(L / 4) * 4 / L, floors = Math.floor(top / 3.6) * 3.6 / top;
-  if (bays > 0 && floors > 3.6 / top) patch(0, bays, 3.6 / top, floors, 0);
+  if (bays > 0 && floors > 3.6 / top && layers.some(l => l[1] >= .02)) patch(0, bays, 3.6 / top, floors, 0);
 }
 // Street furniture's faces: south, east, north, west (darker round the sides), then the top.
 const METAL = ['#2f3d37', '#35443d', '#2a3732', '#26322d', '#3a4a42'];
-const solid = (ink, k = 1) => [0, 1, 2, 3, 4].map(i => mixInk(ink, i === 4 ? '#ffffff' : '#000000', i === 4 ? .12 : [.1, 0, .25, .35][i] * k));
+const solids = new Map();
+const solid = (ink, k = 1) => { const key = ink + k; let v = solids.get(key); if (!v) { v = [0, 1, 2, 3, 4].map(i => mixInk(ink, i === 4 ? '#ffffff' : '#000000', i === 4 ? .12 : [.1, 0, .25, .35][i] * k)); if (solids.size < 400) solids.set(key, v); } return v; };
 
 // A context that draws nothing, for working out a frame without painting it.
 const NO_INK = new Proxy({}, { get: (o, k) => k in o ? o[k] : k === 'createRadialGradient' || k === 'createLinearGradient' || k === 'createPattern' ? () => ({ addColorStop() {} }) : k === 'measureText' ? () => ({ width: 0 }) : () => {}, set: (o, k, v) => { o[k] = v; return true; } });
@@ -307,6 +366,22 @@ export function handFacing(time) { const { n } = handFrame(dogWalk(time).walker)
 export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false, centre = crossing, layer = null) {
   const found = { puppy: null };
   if (alpha < .01) return found;
+  // The light now (daylight.js): the Sun over Times Square, the sky, and how much the city's own
+  // lights show; the same curves as the lights seen from orbit (night-lights.js).
+  const L = daylight(sunNow()), lightsOn = L.lights;
+  // By day every window is glass holding the sky, at night the unlit ones are dark: one gives way
+  // to the other through the middle of civil twilight, so at most a short while draws both.
+  const glassW = ease((L.day - .15) / .45), darkW = 1 - glassW;
+  // How much of the Sun reaches a box being drawn (the traffic and the furniture set it).
+  let boxSun = 1;
+  // (The haze counts only the low air a line of sight crosses: daylight.js hazeShare, by the eye's height.)
+  const lightInks = (inks, distance = 0, sunlit = boxSun) => { const info = inkInfo.get(inks); return info ? buildingInks(inks, info.style, distance * hazeShare(altitude), info.windows) : thingInks(inks, sunlit); };
+  // The walker, his dog and the basket in the same light. As the frame closes on the back of his
+  // hand (12 to 3 cm across) the exposure settles to the even light the skin's close-ups are drawn
+  // in (home/red/sizes.js), as a camera's would on a subject filling its frame, so the dive into
+  // the skin carries on without a jump at any hour.
+  const settle = below(W, .03, .12), keep = 1 - settle;
+  const streetLight = sunlit => setStreetLight({ night: L.night + (1 - L.night) * settle, sun: L.dir, sunInk: L.direct.map(c => c * sunlit * .62 * keep), sky: L.skyLight.map(c => c * .5 * keep), ground: L.ground.map(c => c * .2 * keep) });
   const real = ctx; if (layer === 'pair') ctx = NO_INK;
   // Every drawn object, with its box on screen, so a press on it can name it.
   let pick = null;
@@ -378,9 +453,25 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   const sky = half(-1);
   if (sky.length > 2 && lock > .01) {
     // The horizon's height on screen, for the glow over the city.
-    const hy = Math.max(...sky.map(p => p[1])), g = ctx.createLinearGradient(0, hy - h * .6, 0, hy);
-    g.addColorStop(0, '#070b14'); g.addColorStop(.7, '#102028'); g.addColorStop(1, '#2c3c34');
-    ctx.globalAlpha = alpha * lock; ctx.fillStyle = g; ctx.beginPath(); sky.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.fill(); ctx.globalAlpha = alpha;
+    const hy = Math.max(...sky.map(p => p[1])), g = ctx.createLinearGradient(0, hy - h * .6, 0, hy), [zenith, mid, low] = skyInks();
+    g.addColorStop(0, zenith); g.addColorStop(.7, mid); g.addColorStop(1, low);
+    ctx.globalAlpha = alpha * lock; ctx.fillStyle = g; ctx.beginPath(); sky.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.fill();
+    // The Sun, where it is, with the glow round it: wide and warm near the horizon, at sunset and
+    // in twilight, small and white when it is high. Its disc is half a degree across.
+    const sunE = L.dir[0] * UX + L.dir[1] * VX, sunN = L.dir[0] * UY + L.dir[1] * VY, sunZ = L.dir[2];
+    const sc = [V[0][0] * sunE - V[0][1] * sunN - V[0][2] * sunZ, V[1][0] * sunE - V[1][1] * sunN - V[1][2] * sunZ, V[2][0] * sunE - V[2][1] * sunN - V[2][2] * sunZ];
+    const elev = L.elevation, warm = ease((elev + 7) / 6) * (1 - ease((elev - 4) / 16)), white = ease((elev - 2) / 10) * L.sun;
+    if (sc[2] > .05 && (warm > .01 || white > .01)) {
+      const sx = cx + sc[0] * F / sc[2], sy = cy + sc[1] * F / sc[2], R = Math.max(w, h);
+      ctx.save(); ctx.beginPath(); sky.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.clip();
+      const tone = L.sunColor, peak = Math.max(...tone), glowInk = rgbHex(tone.map(c => .35 + .65 * c / peak));
+      if (warm > .01) { const r = ctx.createRadialGradient(sx, Math.max(sy, hy - 4), 0, sx, Math.max(sy, hy - 4), R * .7); r.addColorStop(0, glowInk + 'b0'); r.addColorStop(.35, glowInk + '40'); r.addColorStop(1, glowInk + '00'); ctx.globalAlpha = alpha * lock * warm * .8; ctx.fillStyle = r; ctx.fillRect(0, 0, w, h); }
+      if (white > .01) { const r = ctx.createRadialGradient(sx, sy, 0, sx, sy, R * .25); r.addColorStop(0, '#fffdf2d0'); r.addColorStop(.2, '#fff8e040'); r.addColorStop(1, '#fff8e000'); ctx.globalAlpha = alpha * lock * white * .9; ctx.fillStyle = r; ctx.fillRect(0, 0, w, h); }
+      const disc = Math.max(1.6, F * Math.tan(.267 * RAD));
+      if (L.sun > .01) { ctx.globalAlpha = alpha * lock * L.sun; ctx.fillStyle = rgbHex(tone.map(c => .75 + .25 * c / peak)); ctx.beginPath(); ctx.arc(sx, sy, disc, 0, TAU); ctx.fill(); }
+      ctx.restore();
+    }
+    ctx.globalAlpha = alpha;
   }
   const ground = half(1);
   const water = below(W, 6e4, 2e5);
@@ -413,7 +504,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   const mapInk = (1 - below(W, 1800, 6500)) * below(W, 100000, 240000);
   if (mapInk > .005) {
     drawBoroughMap(ctx, view, scr, NEAR, F, w, h, alpha * mapInk);
-    drawRouteTraffic(ctx, BOROUGH_ROUTES, view, scr, NEAR, F, w, h, W, time, alpha * mapInk);
+    drawRouteTraffic(ctx, BOROUGH_ROUTES, view, scr, NEAR, F, w, h, W, time, alpha * mapInk, lightsOn);
   }
 
   // The ground the camera can see, on the grid, with room for tall buildings standing just outside it.
@@ -430,7 +521,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
 
   const avenues = below(W, 2.2e4, 4.5e4), streets = below(W, 7e3, 1.4e4), blocks = below(W, 1.2e4, 2.6e4), paving = below(W, 2400, 5200), detail = below(W, 500, 1100), near = below(W, 150, 350);
   // Vehicles stay until they are a pixel or two long.
-  const traffic = below(W, 2300, 8500), activity = cityActivity();
+  const traffic = below(W, 2300, 8500), activity = cityActivity(sunNow());
   const ship = below(W, 9e3, 1.8e4) * (1 - below(W, 130, 310));      // the whole crossing is open at street level
   let things = [];
   const pigeon = pigeonAt(time);
@@ -463,7 +554,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   if (avenues > .001 || below(W,35000,85000) > .001) {
     ctx.save(); ctx.beginPath(); for (const r of MANHATTAN) path(ring(r)); ctx.clip('evenodd');
     if (paving > .04) {
-      ctx.globalAlpha = alpha * paving; ctx.fillStyle = '#111a17'; ctx.fillRect(0, 0, w, h);
+      ctx.globalAlpha = alpha * paving; ctx.fillStyle = groundInk('#111a17', 'asphalt'); ctx.fillRect(0, 0, w, h);
       // Pavements and the plots, block by block.
       ctx.beginPath();
       const bw = AVENUE - 2 * ROAD, bh = STREET - 2 * CROSS;
@@ -480,9 +571,9 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         path([a,b,b.map((n,k) => n+dv[k]),d0], false);
         if (W < 360 && Math.abs(v - cv) < 310 && Math.min(Math.abs(u-cu),Math.abs(u+bw-cu)) < 110) raised.push([u,v]);
       }
-      ctx.fillStyle = '#393e3e'; ctx.fill();
+      ctx.fillStyle = groundInk('#393e3e', 'concrete'); ctx.fill();
       if (raised.length) {
-        ctx.beginPath(); ctx.lineWidth = .7; ctx.strokeStyle = '#202c30'; ctx.globalAlpha = alpha * below(W, 160, 360) * .8;
+        ctx.beginPath(); ctx.lineWidth = .7; ctx.strokeStyle = groundInk('#202c30', 'asphalt'); ctx.globalAlpha = alpha * below(W, 160, 360) * .8;
         for (const [u,v] of raised) for (const edge of [u,u+bw]) {
           const inner = edge === u ? edge+5 : edge-5;
           for (let y = v+2; y < v+bh; y += 3.8) segment(at(edge,y), at(inner,y));
@@ -495,10 +586,10 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     ctx.stroke();
     if (streets > .01) { ctx.globalAlpha = alpha * streets * (1 - paving * .85) * .6; ctx.beginPath(); for (let j = j0; j <= j1; j++) segment(at(umin, j * STREET), at(umax, j * STREET)); ctx.stroke(); }
     // Central Park.
-    ctx.globalAlpha = alpha * avenues; ctx.fillStyle = '#24492f'; ctx.beginPath(); path([at(PARK[0], PARK[1]), at(PARK[2], PARK[1]), at(PARK[2], PARK[3]), at(PARK[0], PARK[3])]); ctx.fill();
+    ctx.globalAlpha = alpha * avenues; ctx.fillStyle = thingInk('#24492f'); ctx.beginPath(); path([at(PARK[0], PARK[1]), at(PARK[2], PARK[1]), at(PARK[2], PARK[3]), at(PARK[0], PARK[3])]); ctx.fill();
     if (blocks > .01) {
       // Trees in the park, as soft dots, once they would show.
-      ctx.globalAlpha = alpha * blocks * .55; ctx.fillStyle = '#2f6a3c'; ctx.beginPath();
+      ctx.globalAlpha = alpha * blocks * .55; ctx.fillStyle = thingInk('#2f6a3c'); ctx.beginPath();
       for (let k = 0; k < 700; k++) { const p = at(PARK[0] + hash(k, 1) * (PARK[2] - PARK[0]), PARK[1] + hash(k, 2) * (PARK[3] - PARK[1])); if (p[2] < NEAR) continue; const [x, y] = scr(p), r = (5 + hash(k, 3) * 6) * F / p[2]; if (r < .6 || x < -r || x > w + r || y < -r || y > h + r) continue; ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, TAU); }
       ctx.fill();
     }
@@ -506,7 +597,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       // Repeat the crossing and its approach markings on each visible Midtown block.
       // All dashes are measured from their intersection, even while the camera moves.
       const stripe = (u0,v0,u1,v1) => path([at(u0,v0),at(u1,v0),at(u1,v1),at(u0,v1)],false);
-      ctx.globalAlpha = alpha * detail * .65; ctx.fillStyle = '#d7d9ce'; ctx.beginPath();
+      ctx.globalAlpha = alpha * detail * .65; ctx.fillStyle = groundInk('#d7d9ce', 'paint'); ctx.beginPath();
       for (let i=Math.max(-4,i0); i<=Math.min(4,i1); i++) for (let j=Math.max(-17,j0); j<=Math.min(17,j1); j++) {
         const u=i*AVENUE, v=j*STREET, p=at(u,v);
         // The north and east dashes extend into the next block.
@@ -527,13 +618,36 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       }
       ctx.fill();
       // Outline the pedestrian island nose on the approach to the rail.
-      ctx.globalAlpha=alpha*detail*.78; ctx.strokeStyle='#dfbd71';
+      ctx.globalAlpha=alpha*detail*.78; ctx.strokeStyle=groundInk('#dfbd71', 'paint');
       ctx.beginPath(); segment(at(-1.2,-10.5),at(0,-17.2)); segment(at(0,-17.2),at(1.2,-10.5));
       ctx.lineWidth=1;ctx.stroke();
     }
     if (near > .001) {
       ctx.globalAlpha = alpha * near;
-      drawRefuge(ctx, at, path);
+      drawRefuge(ctx, at, path, ink => thingInk(ink, sunlitAt(0, -7.5, .3, L)));
+    }
+    // The buildings' shadows on the street: every lot near enough to throw one into the frame,
+    // swept away from the Sun, filled as one shape so where shadows overlap they are no darker.
+    const shade = L.sun * below(W, 2500, 4800) * paving;
+    if (shade > .01 && L.dir[2] > .01 && layer !== 'pair') {
+      const hl = Math.hypot(L.dir[0], L.dir[1]) || 1e-9, run = hl / L.dir[2], su = -L.dir[0] / hl, sv = -L.dir[1] / hl;
+      const reach = Math.min(1500, 260 * run), polys = [];
+      const a0 = Math.floor((umin - Math.max(0, su) * reach) / AVENUE), a1 = Math.ceil((umax - Math.min(0, su) * reach) / AVENUE);
+      const b0 = Math.floor((vmin - Math.max(0, sv) * reach) / STREET), b1 = Math.ceil((vmax - Math.min(0, sv) * reach) / STREET);
+      const lots = [];
+      if ((a1 - a0) * (b1 - b0) < 2400) for (let i = Math.max(-12, a0); i <= Math.min(12, a1); i++) for (let j = Math.max(-150, b0); j <= Math.min(150, b1); j++) { const plan = blockAt(i, j); if (plan) lots.push(...plan.plots); }
+      lots.push(...SKYLINE);
+      for (const q of lots) {
+        const len = q.top * run;
+        const su0 = q.u + Math.min(0, su * len), sv0 = q.v + Math.min(0, sv * len), su1 = q.u + q.bw + Math.max(0, su * len), sv1 = q.v + q.bh + Math.max(0, sv * len);
+        if (su1 < umin || su0 > umax || sv1 < vmin || sv0 > vmax || !visibleParcel(su0, sv0, su1 - su0, sv1 - sv0, 0)) continue;
+        for (const [hf, l, r, f, b] of profileFor(q)) { const z = q.top * hf * run; sweptBox(q.u + l * q.bw, q.v + f * q.bh, q.u + q.bw * (1 - r), q.v + q.bh * (1 - b), su * z, sv * z, polys); }
+      }
+      const { alpha: dark, ink } = shadowFill();
+      ctx.globalAlpha = alpha * shade * dark; ctx.fillStyle = ink; ctx.beginPath();
+      // Left open: fill closes each outline, and closing thousands of them one by one is slow.
+      for (const poly of polys) path(poly.map(([u, v]) => at(u, v, .02)), false);
+      ctx.fill('nonzero');
     }
     ctx.restore();
     groundLights();
@@ -582,7 +696,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       if(regions.length) {
         // These chunks lie entirely beyond meshDepth. Give their depth buffer
         // the precision of a distant near plane even at street level.
-        const frame={gridU,gridV,gridZ,origin:at(0,0,0),focal:F,near:Math.max(NEAR,meshDepth*.5),eye:[cu,cv],horizon,glow:windowGlow};
+        const frame={gridU,gridV,gridZ,origin:at(0,0,0),focal:F,near:Math.max(NEAR,meshDepth*.5),eye:[cu,cv],horizon,glow:windowGlow*lightsOn,light:L.mesh,hazeShare:hazeShare(altitude)};
         if(drawBuildingField(ctx,w,h,frame,regions,alpha*localBuildings)) {
           for(const t of distantLandmarks)t.inMesh=true;
         } else {
@@ -643,7 +757,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         const ink = CAR_INKS[Math.floor(car.paint * CAR_INKS.length)];
         const first = Math.abs(u) < 65 && Math.abs(v) < 60 && car.opacity > .6 && !named.has(type);
         if (first) named.add(type);
-        things.push({ ...car, kind:'car', type, ink, label:first ? VEHICLES[type].name : null });
+        things.push({ ...car, kind:'car', type, ink, label:first ? VEHICLES[type].name : null, sunlit: L.sun > .002 && W < 1500 ? sunlitAt(u, v, 1.2, L, 1) : 1 });
       });
     }
     if (detail > .01) {
@@ -660,26 +774,34 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         // Walk around the end of the refuge where it meets the south crosswalk.
         if (across && pv < 0) pv += Math.max(0, REFUGE.back + .34 - pv) * (1 - ease((Math.abs(pu) - 1.6) / 3));
         const visible = opacity * (1 - hullCover(pu, pv));
-        if (visible > .001) things.push({kind:'person',id,u:pu,v:pv,coat,phase:hash(u,v)*TAU,walking,opacity:visible});
+        if (visible > .001) things.push({kind:'person',id,u:pu,v:pv,coat,phase:hash(u,v)*TAU,walking,opacity:visible,sunlit:L.sun > .002 ? sunlitAt(pu, pv, 1.2, L, 1) : 1});
       }
       const pair = dogWalk(time);
       // Their shadows lie on the pavement, so they stay with the street when the pair is drawn apart.
       if (near > .01) {
-        ctx.save(); ctx.globalAlpha = near * alpha; ctx.fillStyle = '#20272452';
-        for (const [t, ru, rv] of [[pair.walker,.25,.21],[pair.dog,.29,.13]]) {
-          const shadow = [];
+        // Under them, the shade of the sky they hide; in sunlight, their shadows cast away from the
+        // Sun as long as their height makes them (1.78 m and 0.4 m tall).
+        ctx.save();
+        const hl = Math.hypot(L.dir[0], L.dir[1]) || 1e-9, run = Math.min(8, hl / Math.max(.05, L.dir[2])), su = -L.dir[0] / hl, sv = -L.dir[1] / hl;
+        for (const [t, ru, rv, tall] of [[pair.walker,.25,.21,1.78],[pair.dog,.29,.13,.4]]) {
+          const lit = L.sun * sunlitAt(t.u, t.v, tall * .6, L), shadow = [], cast = [];
           for (let i=0;i<16;i++) {
             const x = ru * Math.cos(i * TAU / 16), y = rv * Math.sin(i * TAU / 16);
             const du = t.kind === 'dog' ? t.way*x - t.side*y : x, dv = t.kind === 'dog' ? t.side*x + t.way*y : y;
             shadow.push(at(t.u + du, t.v + dv, t.z + .001));
+            // The cast shadow: the same outline, narrowed across and drawn out along the Sun's line.
+            const a = i * TAU / 16, along = (Math.cos(a) + 1) / 2 * tall * run, across = Math.sin(a) * Math.min(ru, rv) * .9;
+            cast.push(at(t.u + su * along - sv * across, t.v + sv * along + su * across, t.z + .001));
           }
+          ctx.globalAlpha = near * alpha * (1 - .55 * lit); ctx.fillStyle = '#20272452';
           ctx.beginPath(); if (path(shadow)) ctx.fill();
+          if (lit > .01) { const { alpha: dark, ink } = shadowFill(); ctx.globalAlpha = near * alpha * lit * dark; ctx.fillStyle = ink; ctx.beginPath(); if (path(cast)) ctx.fill(); }
         }
         ctx.restore();
       }
       if (layer !== 'nopair') things.push(pair.walker, pair.dog);
     }
-    if (near > .01) for (const [what, u, v, k] of FURNITURE) things.push({ kind: 'furniture', what, u, v, k });
+    if (near > .01) for (const [what, u, v, k] of FURNITURE) things.push({ kind: 'furniture', what, u, v, k, sunlit: L.sun > .002 ? sunlitAt(u, v, 2, L, 1) : 1 });
   }
 
   // Everything that stands up, farthest first.
@@ -746,6 +868,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   if (layer === 'pair') { ctx = real; ctx.save(); ctx.globalAlpha = alpha; things = things.filter(t => t.kind === 'walker' || t.kind === 'dog'); }
   for (const t of things) {
     if (t.kind === 'walker') {
+      streetLight(L.sun > .002 ? sunlitAt(t.u, t.v, 1.2, L) : 0);
       const box = drawWalker(ctx, t, at, scr, NEAR, F, w, h, alpha * detail);
       if (box) {
         objects.push([...box, 'Man walking the puppy']);
@@ -757,14 +880,16 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     }
     if (t.kind === 'perch') {
       ctx.globalAlpha = alpha * near;
-      drawPerch(ctx, at, scr, NEAR, F, w, h);
+      const lit = sunlitAt(PERCH.u, PERCH.v, PERCH.top, L);
+      drawPerch(ctx, at, scr, NEAR, F, w, h, ink => thingInk(ink, lit));
       continue;
     }
     if (t.kind === 'pigeon') {
       // It stays perched and is never faded: a bird near the lens is cut by the near plane
       // like everything else in the street.
       ctx.globalAlpha = alpha * near;
-      const box = drawPigeon(ctx, t, at, scr, NEAR, F, w, h);
+      const lit = sunlitAt(t.u, t.v, t.z, L);
+      const box = drawPigeon(ctx, t, at, scr, NEAR, F, w, h, ink => thingInk(ink, lit));
       if (box) {
         objects.push([...box, 'Rock pigeon']);
         const [x0, y0, x1, y1] = box, span = x1 - x0;
@@ -777,6 +902,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     }
     if (t.kind === 'basket') {
       ctx.globalAlpha = alpha * near;
+      streetLight(L.sun > .002 ? sunlitAt(BASKET.u, BASKET.v, BASKET.z + .5, L) : 0);
       const box = drawBasket(ctx, at, NEAR, F, w, h, alpha * near);
       if (box) {
         objects.push([...box, 'Litter basket']);
@@ -788,7 +914,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       }
       continue;
     }
-    if (t.kind === 'tower') tower(t); else if (t.kind === 'solid') { pick = mark(t.name); box(t.u, t.v, t.bw, t.bh, t.top, t.inks, t.shade, t.z0); pick = null; } else if (t.kind === 'statue') statue(t); else if (t.kind === 'car') car(t); else if (t.kind === 'dog') dog(t); else if (t.kind === 'furniture') furniture(t); else person(t);
+    if (t.kind === 'tower') tower(t); else if (t.kind === 'solid') { pick = mark(t.name); box(t.u, t.v, t.bw, t.bh, t.top, t.inks, t.shade, t.z0); pick = null; } else if (t.kind === 'statue') statue(t); else if (t.kind === 'car') { boxSun = t.sunlit; car(t); boxSun = 1; } else if (t.kind === 'dog') dog(t); else if (t.kind === 'furniture') { boxSun = t.sunlit; furniture(t); boxSun = 1; } else person(t);
   }
 
   function box(u, v, bw, bh, top, inks, shade = 1, z0 = 0) {
@@ -805,20 +931,41 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     }
     // Which walls face the camera: south, east, north, west.
     const faces = [cv < v, cu > u + bw, cv > v + bh, cu < u];
+    inks = lightInks(inks, (base[0][2] + roof[2][2]) / 2);
     ctx.globalAlpha = alpha * shade;
     if (front) {
       // Wholly in front of the camera: the corners on screen are enough.
       const quad = (A, B, C, D) => { ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.lineTo(C[0], C[1]); ctx.lineTo(D[0], D[1]); ctx.closePath(); };
-      for (let k = 0; k < 4; k++) if (faces[k]) { const j = (k + 1) % 4; quad(pb[k], pb[j], pr[j], pr[k]); ctx.fillStyle = inks[k]; ctx.fill(); }
+      for (let k = 0; k < 4; k++) if (faces[k]) { const j = (k + 1) % 4; quad(pb[k], pb[j], pr[j], pr[k]); ctx.fillStyle = wallSun(inks, k, z0, top, pb[k], pb[j], pr[j], pr[k]); ctx.fill(); }
       if (cam[2] > top) { quad(pr[0], pr[1], pr[2], pr[3]); ctx.fillStyle = inks[4]; ctx.fill(); }
       if (pick) { let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const q of pb) { if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; } for (const q of pr) { if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; } pick(x0, y0, x1, y1); }
     } else {
-      for (let k = 0; k < 4; k++) if (faces[k]) { const j = (k + 1) % 4; ctx.beginPath(); if (path([base[k], base[j], roof[j], roof[k]])) { ctx.fillStyle = inks[k]; ctx.fill(); } }
+      for (let k = 0; k < 4; k++) if (faces[k]) { const j = (k + 1) % 4; ctx.beginPath(); if (path([base[k], base[j], roof[j], roof[k]])) { ctx.fillStyle = wallSun(inks, k, z0, top); ctx.fill(); } }
       if (cam[2] > top) { ctx.beginPath(); if (path(roof)) { ctx.fillStyle = inks[4]; ctx.fill(); } }
     }
     return { base, roof, faces, pb, pr, front };
   }
 
+  // A building's wall in the Sun: lit from the height the Sun clears the street's canyon
+  // (daylight.js canyonSun), shaded below, as a gradient up the wall; a flat mean where the wall
+  // is small or cut by the camera's near plane. A, B at its foot and C, D at its top, on screen.
+  function wallSun(inks, k, low, high, A, B, C, D) {
+    if (!inks.shade || !(inks.lam[k] > .01) || L.sun < .002) return inks[k];
+    return canyonFill(inks.shade[k], inks[k], low, high, A, B, C, D);
+  }
+  function canyonFill(dark, bright, low, high, A, B, C, D) {
+    const [z0, span] = L.canyon;
+    if (high <= z0) return dark;
+    if (low >= z0 + span) return bright;
+    if (!A) return mixInk(dark, bright, canyonMean(low, high));
+    const za = Math.max(low, z0), zb = Math.min(high, z0 + span), fa = (za - low) / (high - low), fb = (zb - low) / (high - low);
+    const fx = f => ((A[0] + B[0]) * (1 - f) + (D[0] + C[0]) * f) / 2, fy = f => ((A[1] + B[1]) * (1 - f) + (D[1] + C[1]) * f) / 2;
+    const xa = fx(fa), ya = fy(fa), xb = fx(fb), yb = fy(fb);
+    if (Math.hypot(xb - xa, yb - ya) < 3) return mixInk(dark, bright, canyonMean(low, high));
+    const g = ctx.createLinearGradient(xa, ya, xb, yb);
+    for (const t of [0, .25, .5, .75, 1]) g.addColorStop(t, mixInk(dark, bright, canyonSun(za + (zb - za) * t)));
+    return g;
+  }
   function statue(t) {
     pick = mark(t.name);
     box(t.u, t.v, t.bw, t.bh, 47, ['#9a967f', '#a7a38c', '#8a8670', '#7f7b66', '#b3af97'], blocks);
@@ -874,7 +1021,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         if(clarity>.035) upperWindows(t,tier,site,last,z);
         if(clarity>.025) {
           // Upper storeys continue around the setbacks; this band stays attached to its floor.
-          ctx.globalAlpha=alpha*clarity*.6;ctx.fillStyle=material.frame;
+          ctx.globalAlpha=alpha*clarity*.6;ctx.fillStyle=thingInk(material.frame);
           for(let k=0;k<4;k++) if(tier.faces[k]) {
             const j=(k+1)%4, a=tier.base[k], b=tier.base[j], qa=tier.roof[k], qb=tier.roof[j];
             const along=(p,q,f)=>p.map((n,o)=>n+(q[o]-n)*f);
@@ -884,9 +1031,9 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       }
       last=z;
     }
-    const antenna=drawCrown(ctx,t,at,path,alpha*t.shade);
+    const antenna=drawCrown(ctx,t,at,path,alpha*t.shade,ink=>thingInk(ink));
     if(t.tip>antenna) {
-      ctx.globalAlpha=alpha*t.shade;ctx.strokeStyle='#c6d2cb';ctx.lineWidth=Math.max(.4,2.2*F/Math.max(NEAR,mid[2]));
+      ctx.globalAlpha=alpha*t.shade;ctx.strokeStyle=thingInk('#c6d2cb');ctx.lineWidth=Math.max(.4,2.2*F/Math.max(NEAR,mid[2]));
       ctx.beginPath();segment(at(t.u+t.bw/2,t.v+t.bh/2,antenna),at(t.u+t.bw/2,t.v+t.bh/2,t.tip));ctx.stroke();
     }
     if(t.name)return;
@@ -904,10 +1051,10 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         ctx.globalAlpha=alpha*clear;
         for(let i=0;i<8;i++) {const j=(i+1)%8, vx=Math.cos((i+.5)*TAU/8), vy=Math.sin((i+.5)*TAU/8);
           if(vx*(cu-x)+vy*(cv-y)<0)continue;
-          ctx.fillStyle=i%3===0?'#78614a':'#695644';ctx.beginPath();if(path([low[i],low[j],high[j],high[i]]))ctx.fill();
-          ctx.fillStyle='#444c48';ctx.beginPath();if(path([high[i],high[j],hat]))ctx.fill();
+          ctx.fillStyle=thingInk(i%3===0?'#78614a':'#695644');ctx.beginPath();if(path([low[i],low[j],high[j],high[i]]))ctx.fill();
+          ctx.fillStyle=thingInk('#444c48');ctx.beginPath();if(path([high[i],high[j],hat]))ctx.fill();
         }
-        ctx.strokeStyle='#4f5550';ctx.lineWidth=Math.max(.45,.16*roofScale);ctx.beginPath();
+        ctx.strokeStyle=thingInk('#4f5550');ctx.lineWidth=Math.max(.45,.16*roofScale);ctx.beginPath();
         for(const side of [-1,1])segment(at(x+side*r*.65,y,t.top),at(x+side*r*.65,y,t.top+1.4));ctx.stroke();
       }
     }
@@ -916,7 +1063,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       const {u,v,w:width,h:depth,z}=unit, top=t.top+z;
       const r=box(u,v,width,depth,top,unit.tones,clear,t.top);
       if(!r || cam[2]<=top || unit.type!=='fan' || roofScale*.94<1.5)continue;
-      ctx.globalAlpha=alpha*clear*ease((roofScale*.94-1.5)/3);ctx.fillStyle='#454e4e';
+      ctx.globalAlpha=alpha*clear*ease((roofScale*.94-1.5)/3);ctx.fillStyle=thingInk('#454e4e');
       for(const offset of [.26,.72]){
         const cy=v+depth*offset, cx=u+width/2, vent=[];
         for(let n=0;n<8;n++)vent.push(at(cx+.84*Math.cos(n*TAU/8),cy+.84*Math.sin(n*TAU/8),top+.014));
@@ -927,13 +1074,14 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       // A coping runs along the actual parapet and stays on the roof as it recedes.
       const outline=[[site.u+.26,site.v+.26],[site.u+site.w-.26,site.v+.26],
         [site.u+site.w-.26,site.v+site.h-.26],[site.u+.26,site.v+site.h-.26]];
-      ctx.globalAlpha=alpha*clear*ease((roofScale-1.3)/2)*.7;ctx.strokeStyle=material.frame;
+      ctx.globalAlpha=alpha*clear*ease((roofScale-1.3)/2)*.7;ctx.strokeStyle=thingInk(material.frame);
       ctx.lineWidth=Math.min(2.6,Math.max(.45,roofScale*.19));ctx.beginPath();
       outline.forEach(([u,v],i)=>{const n=outline[(i+1)%4];segment(at(u,v,t.top+.09),at(n[0],n[1],t.top+.09));});ctx.stroke();
     }
   }
   function distantBox(u,v,bw,bh,low,top,tones,shade,bounds) {
     const origin=at(u,v,low), height=top-low;
+    tones=lightInks(tones,Math.hypot(origin[0],origin[1],origin[2]));
     let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
     for(let i=0;i<8;i++) {
       const k=i&3, x=k===1 || k===2 ? bw : 0, y=k>=2 ? bh : 0, z=i>=4 ? height : 0;
@@ -947,8 +1095,9 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       Math.abs(projectedX[6]-projectedX[2]),Math.abs(projectedY[6]-projectedY[2]));
     if(rise>.25) {
       ctx.globalAlpha=alpha*shade*ease((rise-.25)/1.05);
-      if(cv<v) paintFace(0,1,5,4,tones[0]); else if(cv>v+bh) paintFace(2,3,7,6,tones[2]);
-      if(cu>u+bw) paintFace(1,2,6,5,tones[1]); else if(cu<u) paintFace(3,0,4,7,tones[3]);
+      const face=(k,a,b,c,d)=>wallSun(tones,k,low,top,[projectedX[a],projectedY[a]],[projectedX[b],projectedY[b]],[projectedX[c],projectedY[c]],[projectedX[d],projectedY[d]]);
+      if(cv<v) paintFace(0,1,5,4,face(0,0,1,5,4)); else if(cv>v+bh) paintFace(2,3,7,6,face(2,2,3,7,6));
+      if(cu>u+bw) paintFace(1,2,6,5,face(1,1,2,6,5)); else if(cu<u) paintFace(3,0,4,7,face(3,3,0,4,7));
     }
     if(cam[2]>top) {ctx.globalAlpha=alpha*shade;paintFace(4,5,6,7,tones[4]);}
     if(bounds && maxX-minX>2 && maxY-minY>2)bounds(minX,minY,maxX,maxY);
@@ -970,22 +1119,26 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       const offset=Math.floor(hash(t.key,k,5)*8)*4;
       const lift=(Math.floor(bottom/3.6)+Math.floor(hash(k,t.key,6)*12))*3.6;
       if(tier.front && finish<.995){
-        wallWindows(ctx,w,h,(s,z)=>scr(point(s,z)),length,height,offset,lift,alpha*t.shade*(1-finish)*windowGlow,t.style);
+        const a=alpha*t.shade*(1-finish);
+        wallWindows(ctx,w,h,(s,z)=>scr(point(s,z)),length,height,offset,lift,[['glass',a*glassW],['dim',a*windowGlow*darkW],['lamp',a*windowGlow*lightsOn]],t.style);
       }
       // A high setback can cross the eye plane while several of its windows
       // still occupy the screen. Clip its panes instead of removing the wall.
       if(!tier.front && finish<.995) {
-      const material=MATERIALS[t.style], panes=[new Path2D(),new Path2D(),new Path2D(),new Path2D()];
+      const material=MATERIALS[t.style], panes=[new Path2D(),new Path2D(),new Path2D(),new Path2D(),new Path2D()], glazing=glassW>.003;
       for(let row=0;row<Math.floor(height/3.6);row++)for(let bay=0;bay<Math.floor(length/4);bay++) {
         const lamp=windowLight[11-(row+Math.round(lift/3.6))%12][(bay+offset/4)%8];
-        if(lamp<.25)continue;
+        if(lamp<.25 && !glazing)continue;
         const x=(bay+(1-material.pane[0])/2)*4/length,y=(row+(1-material.pane[1])/2)*3.6/height;
         const x1=x+4*material.pane[0]/length,y1=y+3.6*material.pane[1]/height;
         const pane=clip([point(x,y),point(x1,y),point(x1,y1),point(x,y1)]);
-        const layer=panes[lamp<=.7?3:lamp>.96?2:lamp>.86?1:0];
+        const layer=panes[lamp<.25?4:lamp<=.7?3:lamp>.96?2:lamp>.86?1:0];
         for(let n=0;n<pane.length;n++){const [px,py]=scr(pane[n]);if(n)layer.lineTo(px,py);else layer.moveTo(px,py);}
       }
-      panes.forEach((layer,i)=>{ctx.globalAlpha=alpha*t.shade*(1-finish)*(i===3?1:windowGlow);ctx.fillStyle=i===3?material.dim:material.lamps[i];ctx.fill(layer);});
+      // By day every pane is glass; at night the unlit ones are dark and the lit ones glow.
+      const a=alpha*t.shade*(1-finish);
+      if(glazing){ctx.globalAlpha=a*glassW;ctx.fillStyle=GLASS_DAY;panes.forEach(layer=>ctx.fill(layer));}
+      panes.forEach((layer,i)=>{if(i===4 || (i===3&&darkW<.003))return;ctx.globalAlpha=a*(i===3?darkW:windowGlow*lightsOn);ctx.fillStyle=i===3?material.dim:material.lamps[i];ctx.fill(layer);});
       }
       if(finish>.008) facadeArt.paintFacadeArt(ctx,[a,b,tier.roof[j],c],facadeArt.elevationArt(t,k,length,bottom,top),w,h,F,NEAR,alpha*t.shade*finish);
     }
@@ -994,10 +1147,10 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     const {base,roof,faces}=b;
     const storey=3.6*F/Math.max(NEAR,Math.min(...base.map(p=>p[2]),...roof.map(p=>p[2])));
     if(storey<3)return;
-    const fade=ease((storey-3)/3)*t.shade*detail, paths=[new Path2D(),new Path2D(),new Path2D()], dim=new Path2D(), signs=[];
+    const fade=ease((storey-3)/3)*t.shade*detail, paths=[new Path2D(),new Path2D(),new Path2D()], dim=new Path2D(), unlit=new Path2D(), signs=[], glazing=glassW>.003, walls=[];
     for (let k = 0; k < 4; k++) {
       if (!faces[k]) continue;
-      const j = (k + 1) % 4, A = base[k], S = base[j], T = roof[k], L = k % 2 ? t.bh : t.bw, nb = Math.max(1, Math.floor(L / 4)), nf = Math.floor(top / 3.6);
+      const j = (k + 1) % 4, A = base[k], S = base[j], T = roof[k], Lw = k % 2 ? t.bh : t.bw, nb = Math.max(1, Math.floor(Lw / 4)), nf = Math.floor(top / 3.6);
       const q = (s, z) => [A[0] + (S[0] - A[0]) * s + (T[0] - A[0]) * z, A[1] + (S[1] - A[1]) * s + (T[1] - A[1]) * z, A[2] + (S[2] - A[2]) * s + (T[2] - A[2]) * z], p = (s, z) => scr(q(s, z));
       // A wall that passes behind the camera has each window cut at the near plane.
       const inFront = [A, S, T, roof[j]].every(c => c[2] > NEAR);
@@ -1011,7 +1164,8 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       const close = 3.6 * F / Math.max(NEAR, Math.min(A[2], S[2], T[2], roof[j][2]));
       if (close < 16 && inFront && close * nb * nf / 3 >= 60) {
         const off = Math.floor(hash(t.key, k, 5) * 8) * 4, lift = Math.floor(hash(k, t.key, 6) * 12) * 3.6;
-        wallWindows(ctx, w, h, p, L, top, off, lift, alpha * t.shade * windowGlow, t.style);
+        const a = alpha * t.shade;
+        wallWindows(ctx, w, h, p, Lw, top, off, lift, [['glass', a * glassW], ['dim', a * windowGlow * darkW], ['lamp', a * windowGlow * lightsOn]], t.style);
       } else if (close < 17 || !t.shape || top < 4.3) {
         // Every window drawn, lit or not exactly as the tile has it on this wall, so a wall looks
         // the same whichever way it is drawn as the view turns.
@@ -1032,10 +1186,10 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
           }
           if (low >= high) continue;
           const lights = windowLight[11 - (f + lift) % 12];
-          const end = Math.min(Math.floor(L / 4), Math.ceil(high * L / 4));
-          for (let n = Math.floor(low * L / 4); n < end; n++) {
-            const r = lights[(n + off) % 8], s0=(n+(1-material.pane[0])/2)*4/L, s1=(n+(1+material.pane[0])/2)*4/L;
-            if (r > .7) win(paths[r > .96 ? 2 : r > .86 ? 1 : 0], s0, s1, z0, z1); else if (r > .25) win(dim, s0, s1, z0, z1);
+          const end = Math.min(Math.floor(Lw / 4), Math.ceil(high * Lw / 4));
+          for (let n = Math.floor(low * Lw / 4); n < end; n++) {
+            const r = lights[(n + off) % 8], s0=(n+(1-material.pane[0])/2)*4/Lw, s1=(n+(1+material.pane[0])/2)*4/Lw;
+            if (r > .7) win(paths[r > .96 ? 2 : r > .86 ? 1 : 0], s0, s1, z0, z1); else if (r > .25) win(dim, s0, s1, z0, z1); else if (glazing) win(unlit, s0, s1, z0, z1);
           }
         }
       }
@@ -1067,19 +1221,42 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
           signs.push({corners,ink,strength});
         }
       };
-      facadeArt.dressFacade(t,k,L,top,close,time,panel);
+      facadeArt.dressFacade(t,k,Lw,top,close,time,panel);
+      walls.push([k, [A, S, roof[j], T], ease((close-6)/11)*t.shape]);
     }
-    ctx.globalAlpha=alpha*fade*.8;ctx.fillStyle=material.dim;ctx.fill(dim);
-    paths.forEach((path,i)=>{ctx.globalAlpha=alpha*fade*windowGlow;ctx.fillStyle=material.lamps[i];ctx.fill(path);});
+    // By day every pane is glass holding the sky; at night the unlit ones are dark and the lit ones glow.
+    if(glazing){ctx.globalAlpha=alpha*fade*glassW;ctx.fillStyle=GLASS_DAY;ctx.fill(unlit);ctx.fill(dim);paths.forEach(p=>ctx.fill(p));}
+    if(darkW>.003){ctx.globalAlpha=alpha*fade*.8*darkW;ctx.fillStyle=material.dim;ctx.fill(dim);}
+    paths.forEach((path,i)=>{ctx.globalAlpha=alpha*fade*windowGlow*lightsOn;ctx.fillStyle=material.lamps[i];ctx.fill(path);});
+    // The painted walls (facades.js): the night version, the day one over it as the Sun comes up;
+    // then the daylight on each wall, from the Sun's direction; then the screens, which make their
+    // own light and so stay as bright by day, only less so against the daylit street.
+    const glowing=[];
     for(const patch of signs) {
       const opacity=alpha*fade*patch.strength;
-      if(patch.art) facadeArt.paintFacadeArt(ctx,patch.corners,patch.art,w,h,F,NEAR,opacity);
+      if(patch.art?.kind==='display'){glowing.push(patch);continue;}
+      if(patch.art) {
+        if(patch.art.kind==='wall'){
+          if(glassW<.997) facadeArt.paintFacadeArt(ctx,patch.corners,patch.art,w,h,F,NEAR,opacity);
+          if(glassW>.003) facadeArt.paintFacadeArt(ctx,patch.corners,{...patch.art,...dayArt(patch.art)},w,h,F,NEAR,opacity*(glassW<.997?glassW:1));
+        } else facadeArt.paintFacadeArt(ctx,patch.corners,patch.art,w,h,F,NEAR,opacity);
+      }
       else {
         ctx.globalAlpha=opacity;ctx.fillStyle=patch.ink;
         if(patch.inkPath)ctx.fill(patch.inkPath);
         else {ctx.beginPath();if(path(patch.corners))ctx.fill();}
       }
     }
+    if(L.day>.003 && signs.length) {
+      ctx.save();ctx.globalCompositeOperation='multiply';
+      for(const [k,corners,upper] of walls) if(upper>.01){
+        const inFront=corners.every(c=>c[2]>NEAR), [a,b,c,d]=inFront?corners.map(scr):[];
+        ctx.globalAlpha=alpha*fade*upper*L.day;ctx.fillStyle=L.lams[k]>.01&&L.sun>.002?canyonFill(faceTint(k,true),faceTint(k),0,top,a,b,c,d):faceTint(k,true);
+        ctx.beginPath();if(path(corners))ctx.fill();
+      }
+      ctx.restore();
+    }
+    for(const patch of glowing) facadeArt.paintFacadeArt(ctx,patch.corners,patch.art,w,h,F,NEAR,alpha*fade*patch.strength);
   }
 
   // A vehicle: its boxes, then the bands painted on its sides, then its rear lights.
@@ -1096,9 +1273,10 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       if (q[2] <= NEAR) return;
       const [ex,ey] = scr(q);
       ctx.save(); ctx.globalAlpha = alpha * opacity * ease((pixelLength-.45)/1.15);
-      ctx.lineWidth = Math.max(.8, Wd*F/p[2]); ctx.lineCap='round'; ctx.strokeStyle=T.ink || ink;
+      ctx.lineWidth = Math.max(.8, Wd*F/p[2]); ctx.lineCap='round'; ctx.strokeStyle=thingInk(T.ink || ink, t.sunlit);
       ctx.beginPath(); ctx.moveTo(2*x-ex,2*y-ey); ctx.lineTo(ex,ey); ctx.stroke();
-      ctx.fillStyle=t.stopped?'#ed6554':'#edcf91'; ctx.fillRect(t.stopped?2*x-ex:ex,t.stopped?2*y-ey:ey,.9,.9);
+      // Its lamps: the brake lights when it waits, the headlights after dark (dim running lights by day).
+      ctx.fillStyle=t.stopped?'#ed6554':'#edcf91'; ctx.globalAlpha = alpha * opacity * ease((pixelLength-.45)/1.15) * (t.stopped ? 1 : .2 + .8 * lightsOn); ctx.fillRect(t.stopped?2*x-ex:ex,t.stopped?2*y-ey:ey,.9,.9);
       ctx.restore(); return;
     }
     const rear = (along ? t.v : t.u) - d * L / 2;
@@ -1112,7 +1290,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     }
     if (T.bands && main?.front) for (const [x0, x1, z0, z1, k] of T.bands) {
       const [u, v, bw, bh] = span(x0, x1, -.004), c = [[u, v], [u + bw, v], [u + bw, v + bh], [u, v + bh]], faces = [cv < v, cu > u + bw, cv > v + bh, cu < u];
-      ctx.globalAlpha = alpha * opacity; ctx.fillStyle = tone(k);
+      ctx.globalAlpha = alpha * opacity; ctx.fillStyle = thingInk(tone(k), t.sunlit);
       for (let f = 0; f < 4; f++) if (faces[f]) { const g = (f + 1) % 4, q = [at(...c[f], z0 * H), at(...c[g], z0 * H), at(...c[g], z1 * H), at(...c[f], z1 * H)]; if (q.some(p => p[2] < NEAR)) continue; ctx.beginPath(); q.map(scr).forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath(); ctx.fill(); }
     }
     pick = null;
@@ -1120,8 +1298,9 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     const [u, v, bw, bh] = span(0, 1, 0), corners = [[u, v], [u + bw, v], [u + bw, v + bh], [u, v + bh]], back = along ? (d > 0 ? 0 : 2) : (d > 0 ? 3 : 1), faces = [cv < v, cu > u + bw, cv > v + bh, cu < u];
     if (faces[back] && main?.front) {
       const A = corners[back], B = corners[(back + 1) % 4], r = Math.max(.8, .12 * F / Math.max(NEAR, main.base[back][2]));
-      ctx.fillStyle = t.stopped ? '#ff3b30' : '#a8302a';
-      for (const s of [.12, .88]) { const p = at(A[0] + (B[0] - A[0]) * s, A[1] + (B[1] - A[1]) * s, H * .3); if (p[2] < NEAR) continue; const [x, y] = scr(p); ctx.globalAlpha = alpha * opacity; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill(); if (t.stopped) { ctx.globalAlpha = alpha * opacity * .25; ctx.beginPath(); ctx.arc(x, y, r * 4, 0, TAU); ctx.fill(); } }
+      // Tail lights on after dark (by day the lens's own red), brake lights whenever it waits.
+      ctx.fillStyle = t.stopped ? '#ff3b30' : mixInk(thingInk('#7a2622', t.sunlit), '#a8302a', lightsOn);
+      for (const s of [.12, .88]) { const p = at(A[0] + (B[0] - A[0]) * s, A[1] + (B[1] - A[1]) * s, H * .3); if (p[2] < NEAR) continue; const [x, y] = scr(p); ctx.globalAlpha = alpha * opacity; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill(); if (t.stopped) { ctx.globalAlpha = alpha * opacity * (.1 + .15 * lightsOn); ctx.beginPath(); ctx.arc(x, y, r * 4, 0, TAU); ctx.fill(); } }
     }
     if (t.label) label(at(t.u, t.v, H * 1.05), t.label, ease(Math.log(L * 9 / W) / Math.log(2.2)) * opacity);
   }
@@ -1130,20 +1309,24 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   function pole(u, v, z0, z1, r, ink, a = 1) {
     const p = at(u, v, z0), q = at(u, v, z1); if (p[2] < NEAR && q[2] < NEAR) return null;
     const k = F / Math.max(NEAR, Math.min(p[2], q[2]));
-    ctx.globalAlpha = alpha * near * a; ctx.strokeStyle = ink; ctx.lineWidth = Math.max(.6, 2 * r * k); ctx.lineCap = 'round'; ctx.beginPath(); segment(p, q); ctx.stroke();
+    ctx.globalAlpha = alpha * near * a; ctx.strokeStyle = thingInk(ink, boxSun); ctx.lineWidth = Math.max(.6, 2 * r * k); ctx.lineCap = 'round'; ctx.beginPath(); segment(p, q); ctx.stroke();
     return p[2] > NEAR && q[2] > NEAR ? [scr(p), scr(q)] : null;
   }
   function ball(u, v, z, r, ink, a = 1, flat = 1) {
     const p = at(u, v, z); if (p[2] < NEAR) return null;
     const [x, y] = scr(p), R = r * F / p[2]; if (R < .5 || x < -R || x > w + R || y < -R || y > h + R) return null;
+    ink = thingInk(ink, boxSun);
     const g = ctx.createRadialGradient(x - R * .35, y - R * .35, R * .05, x, y, R); g.addColorStop(0, mixInk(ink, '#ffffff', .25)); g.addColorStop(.6, ink); g.addColorStop(1, mixInk(ink, '#000000', .45));
     ctx.globalAlpha = alpha * near * a; ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(x, y, R, R * flat, 0, 0, TAU); ctx.fill();
     return [x, y, R];
   }
-  function lit(u, v, z, r, ink, a = 1) {
+  // A lamp: its glass, and its glow, which shows against the dark (glow: how much it has now).
+  function lit(u, v, z, r, ink, a = 1, glow = 1) {
     const p = at(u, v, z); if (p[2] < NEAR) return;
     const [x, y] = scr(p), R = Math.max(1, r * F / p[2]);
     ctx.globalAlpha = alpha * near * a; ctx.fillStyle = ink; ctx.beginPath(); ctx.arc(x, y, R, 0, TAU); ctx.fill();
+    if (glow < .01) return;
+    ctx.globalAlpha = alpha * near * a * glow;
     const g = ctx.createRadialGradient(x, y, 0, x, y, R * 5); g.addColorStop(0, ink + '70'); g.addColorStop(1, ink + '00'); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, R * 5, 0, TAU); ctx.fill();
   }
   function furniture(t) {
@@ -1151,20 +1334,20 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     const k = F / base[2]; if (k < 1.2) return;
     pick = mark(FURNITURE_NAMES[what]);
     const s = u > 0 ? 1 : -1;                                                     // the side of the avenue; toward the road is -s
-    if (what === 'lamp') { pole(u, v, 0, 8.6, .09, '#3a4842'); pole(u, v, 8.5, 8.5, .05, '#3a4842'); const p = at(u, v, 8.6), q = at(u - s * 1.6, v, 8.55); ctx.lineWidth = Math.max(.6, .1 * k); ctx.beginPath(); segment(p, q); ctx.stroke(); lit(u - s * 1.6, v, 8.4, .18, '#ffd59a', .95); }
+    if (what === 'lamp') { pole(u, v, 0, 8.6, .09, '#3a4842'); pole(u, v, 8.5, 8.5, .05, '#3a4842'); const p = at(u, v, 8.6), q = at(u - s * 1.6, v, 8.55); ctx.lineWidth = Math.max(.6, .1 * k); ctx.beginPath(); segment(p, q); ctx.stroke(); lit(u - s * 1.6, v, 8.4, .18, mixInk(thingInk('#b9b8ae', boxSun), '#ffd59a', lightsOn), .95, lightsOn); }
     else if (what === 'tree') { const h = 5 + t.k * .28, cr = 1.6 + t.k * .08; pole(u, v, 0, h * .45, .03 + t.k * .004, '#3b2e22'); for (const [du, dv, dz, f] of [[0, 0, .72, 1], [.6, .3, .62, .7], [-.5, .4, .66, .72], [.2, -.6, .82, .62]]) ball(u + du * cr * .6, v + dv * cr * .6, h * dz, cr * f, '#2f5f3a', .92); }
     else if (what === 'hydrant') { box(u - .11, v - .11, .22, .22, .62, solid('#b8362c'), near); ball(u, v, .66, .13, '#c94236'); pole(u - .2, v, .48, .48, .05, '#b8362c'); }
-    else if (what === 'kiosk') { box(u - .15, v - .43, .3, .86, 2.9, solid('#1c2622'), near); const p = at(u - s * .16, v, 1.65); if (p[2] > NEAR) { const S1 = scr(at(u - s * .16, v - .36, .95)), S2 = scr(at(u - s * .16, v + .36, 2.35)); ctx.globalAlpha = alpha * near * .9; ctx.fillStyle = '#7fd0ff'; ctx.fillRect(Math.min(S1[0], S2[0]), Math.min(S1[1], S2[1]), Math.abs(S2[0] - S1[0]) + 1, Math.abs(S2[1] - S1[1])); } }
+    else if (what === 'kiosk') { box(u - .15, v - .43, .3, .86, 2.9, solid('#1c2622'), near); const p = at(u - s * .16, v, 1.65); if (p[2] > NEAR) { const S1 = scr(at(u - s * .16, v - .36, .95)), S2 = scr(at(u - s * .16, v + .36, 2.35)); ctx.globalAlpha = alpha * near * .9; ctx.fillStyle = mixInk('#5aa6d0', '#7fd0ff', lightsOn); ctx.fillRect(Math.min(S1[0], S2[0]), Math.min(S1[1], S2[1]), Math.abs(S2[0] - S1[0]) + 1, Math.abs(S2[1] - S1[1])); } }
     else if (what === 'bench') { box(u - .24, v - .9, .48, 1.8, .47, METAL, near); box(u + s * .2, v - .9, .06, 1.8, .86, METAL, near); }
     else if (what === 'signal') {
       pole(u, v, 0, 3.4, .07, '#3a4842'); box(u - .17, v - .17, .34, .34, 4.3, solid('#2c2b20'), near, 3.3);
       const red = signalPhase(time) < 40, face = v > 0 ? -1 : 1;                       // the avenue waits; the cross street goes
-      for (const [z, ink, on] of [[4.05, '#ff3b30', red], [3.8, '#ffcc33', false], [3.55, '#3dff8a', !red]]) lit(u, v + face * .18, z, .08, on ? ink : '#2a2a22', on ? 1 : .8);
+      for (const [z, ink, on] of [[4.05, '#ff3b30', red], [3.8, '#ffcc33', false], [3.55, '#3dff8a', !red]]) lit(u, v + face * .18, z, .08, on ? ink : '#2a2a22', on ? 1 : .8, on ? .35 + .65 * lightsOn : 0);
     }
     else if (what === 'newsstand') { box(u - .72, v - 1.7, 1.44, 3.4, 2.45, solid('#2e5a44'), near); box(u - .9, v - 1.85, 1.8, 3.7, 2.58, METAL, near, 2.45); }
     else if (what === 'cart') { box(u - .45, v - .8, .9, 1.6, .95, solid('#c8ccc6'), near, .25); pole(u, v, .95, 2.2, .03, '#555'); ball(u, v, 2.25, 1.1, (Math.floor(time) % 2 ? '#e8b31d' : '#d9472f'), .95, .38); ball(u - .3, v + .7, .25, .25, '#1a1a1a'); }
     else if (what === 'shelter') { for (const [du, dv] of [[-.7, -2.6], [.7, -2.6], [-.7, 2.6], [.7, 2.6]]) pole(u + du, v + dv, 0, 2.55, .04, '#3a4842'); box(u - .82, v - 2.7, 1.64, 5.4, 2.68, METAL, near, 2.55); box(u + s * .7, v - 2.6, .04, 5.2, 2.4, solid('#6f9fb0', .4).map(c => c), near * .45, .15); }
-    else if (what === 'subway') { for (const dv of [-3, -1.5, 0, 1.5, 3]) for (const du of [-.85, .85]) pole(u + du, v + dv, 0, 1.05, .025, '#2e5a44'); for (const du of [-.85, .85]) pole(u + du, v, 1.05, 1.05, .03, '#2e5a44'); for (const du of [-.95, .95]) { pole(u + du, v - 3.1, 0, 2.15, .04, '#2e5a44'); lit(u + du, v - 3.1, 2.3, .17, '#5dfc9b'); } }
+    else if (what === 'subway') { for (const dv of [-3, -1.5, 0, 1.5, 3]) for (const du of [-.85, .85]) pole(u + du, v + dv, 0, 1.05, .025, '#2e5a44'); for (const du of [-.85, .85]) pole(u + du, v, 1.05, 1.05, .03, '#2e5a44'); for (const du of [-.95, .95]) { pole(u + du, v - 3.1, 0, 2.15, .04, '#2e5a44'); lit(u + du, v - 3.1, 2.3, .17, '#5dfc9b', 1, .3 + .7 * lightsOn); } }
     else if (what === 'bikes') { box(u - 9, v - .22, 18, .44, .05, METAL, near); box(u - 9.3, v - .25, .25, .5, 1.9, solid('#2a7ac0'), near); for (let n = 0; n < 22; n++) { const du = -8.4 + n * .78; pole(u + du, v, .05, .8, .05, '#55605a'); if (hash(n, 4) < .6) { ball(u + du, v + .35, .33, .33, '#1a1d1c', .9); ball(u + du, v + 1.45, .33, .33, '#1a1d1c', .9); pole(u + du, v + .45, .4, 1.0, .03, '#2a7ac0'); pole(u + du, v + 1.2, .4, .95, .03, '#2a7ac0'); } } }
     pick = null;
     // A box round it on screen, for pressing it.
@@ -1177,6 +1360,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   // with the walker's hand.
   function dog(t) {
     t.bark = bark; t.time = time;
+    streetLight(L.sun > .002 ? sunlitAt(t.u, t.v, .3, L) : 0);
     const d = drawDog(ctx, t, at, NEAR, F, w, h, alpha * detail);
     if (!d) return;
     const x0 = Math.max(-w, d.box[0]), y0 = Math.max(-h, d.box[1]), x1 = Math.min(2 * w, d.box[2]), y1 = Math.min(2 * h, d.box[3]);
@@ -1199,10 +1383,11 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     if (fx < -20 || fx > w + 20 || ny > h + 20 || fy < -20) return;
     const step = t.walking ? Math.sin(time * 6 + t.phase) * .16 * k : 0;
     ctx.globalAlpha = alpha * detail * (t.opacity ?? 1); ctx.lineCap = 'round';
-    ctx.strokeStyle = '#1d1f24'; ctx.lineWidth = Math.max(.8, .14 * k); ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(fx - step, fy); ctx.moveTo(hx, hy); ctx.lineTo(fx + step, fy); ctx.stroke();
-    ctx.strokeStyle = t.coat; ctx.lineWidth = Math.max(1, .42 * k); ctx.beginPath(); ctx.moveTo(hx, hy - .05 * k); ctx.lineTo(sx, sy); ctx.stroke();
-    ctx.fillStyle = '#c99c7a'; ctx.beginPath(); ctx.arc(nx, ny, Math.max(.6, .11 * k), 0, TAU); ctx.fill();
-    if (k * 1.7 > 30) { ctx.fillStyle = '#2a2118'; ctx.beginPath(); ctx.arc(nx, ny - .03 * k, .1 * k, Math.PI, TAU); ctx.fill(); }
+    const tone = ink => thingInk(ink, t.sunlit ?? 1);
+    ctx.strokeStyle = tone('#1d1f24'); ctx.lineWidth = Math.max(.8, .14 * k); ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(fx - step, fy); ctx.moveTo(hx, hy); ctx.lineTo(fx + step, fy); ctx.stroke();
+    ctx.strokeStyle = tone(t.coat); ctx.lineWidth = Math.max(1, .42 * k); ctx.beginPath(); ctx.moveTo(hx, hy - .05 * k); ctx.lineTo(sx, sy); ctx.stroke();
+    ctx.fillStyle = tone('#c99c7a'); ctx.beginPath(); ctx.arc(nx, ny, Math.max(.6, .11 * k), 0, TAU); ctx.fill();
+    if (k * 1.7 > 30) { ctx.fillStyle = tone('#2a2118'); ctx.beginPath(); ctx.arc(nx, ny - .03 * k, .1 * k, Math.PI, TAU); ctx.fill(); }
     objects.push([Math.min(fx, nx) - .2 * k, ny - .15 * k, Math.max(fx, nx) + .2 * k, fy, 'Pedestrian']);
   }
 

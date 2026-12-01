@@ -2085,7 +2085,7 @@ const redSizes = (() => {
   }
   // The tiles: level L is 2^L tiles across 32.8 mm, each 256 pixels with a gutter.
   const TILE = 256, GUT = 3, T0 = 32768, TILES = new Map(), POOL = [];
-  let tileFrame = 0, pending = [], LAYER = null, warm = null;
+  let tileFrame = 0, pending = [], LAYER = null, warm = null, layerUsed = false;
   const tileKey = (L, i, j) => L * 1e8 + (i + 5000) * 1e4 + (j + 5000);
   function makeTile(L, i, j) {
     const T = T0 / 2 ** L, sc = TILE / T, c = POOL.pop() || canvasOf(TILE + 2 * GUT, TILE + 2 * GUT), g = c.getContext('2d');
@@ -2094,9 +2094,11 @@ const redSizes = (() => {
     paintRelief(g, i * T - GUT / sc, j * T - GUT / sc, T + 2 * GUT / sc, 1 / sc);
     const t = { c, L, i, j, T, born: performance.now(), used: tileFrame };
     TILES.set(tileKey(L, i, j), t);
-    if (TILES.size > (innerWidth < 700 ? 100 : 150)) {
+    // Safari counts every canvas against a small memory budget and frees one only when it is
+    // resized, so tiles evicted and not pooled are emptied at once.
+    if (TILES.size > (innerWidth < 700 ? 64 : 150)) {
       const old = [...TILES.values()].filter(x => x.used < tileFrame - 1).sort((a, b) => a.used - b.used);
-      for (const x of old.slice(0, TILES.size - (innerWidth < 700 ? 90 : 135))) { TILES.delete(tileKey(x.L, x.i, x.j)); if (POOL.length < 12) POOL.push(x.c); }
+      for (const x of old.slice(0, TILES.size - (innerWidth < 700 ? 56 : 135))) { TILES.delete(tileKey(x.L, x.i, x.j)); if (POOL.length < 12) POOL.push(x.c); else x.c.width = x.c.height = 0; }
     }
     return t;
   }
@@ -2122,6 +2124,7 @@ const redSizes = (() => {
     while (L > 1) { const s = span(L); if ((s[2] - s[0] + 1) * (s[3] - s[1] + 1) <= 90) break; L--; }
     let g = ctx;
     if (alpha < .995) {
+      layerUsed = true;
       LAYER ??= canvasOf(1, 1);
       if (LAYER.width !== ctx.canvas.width || LAYER.height !== ctx.canvas.height) { LAYER.width = ctx.canvas.width; LAYER.height = ctx.canvas.height; }
       g = LAYER.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, LAYER.width, LAYER.height); g.setTransform(m);
@@ -3075,6 +3078,9 @@ const redSizes = (() => {
     if (PRESS) { ctx.save(); for (const p of picks) if (p.marker>.04 && !written.has(p.text)) { ctx.globalAlpha = .75*p.marker; ctx.fillStyle = redInk.PLATE; ctx.beginPath(); ctx.arc(p.x, p.y, 4.5, 0, TAU); ctx.fill(); redInk.dot(ctx, p.x, p.y, .9*p.marker); } ctx.restore(); }
     // The grid's square, in the corner.
     if (grid && grid.show > .05 && !o.only) redInk.note(ctx, 'Grid ' + lengthName(grid.step), w - redInk.margin(w), redInk.room.top + 10, grid.show * .8, 'right', redInk.DIM);
+    // The skin's fade layer is a full-size canvas: give it back to the browser when this frame did not need it.
+    if (LAYER && !layerUsed && LAYER.width > 1) LAYER.width = LAYER.height = 1;
+    layerUsed = false;
     return view.bee;
   }
   // The named thing at a point of the last frame drawn (the name as written, for its note), or null.

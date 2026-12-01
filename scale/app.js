@@ -174,6 +174,9 @@ function textAt(x, y) {
 
 function draw() {
   const W = 10 ** lw;
+  // Safari can lose and restore the canvas under memory pressure, which resets its transform:
+  // set the device scale every frame, so a restored canvas never draws small in its corner.
+  ctx.setTransform(canvas.width / w, 0, 0, canvas.height / h, 0, 0);
   if (W >= 1200 && W <= REGIONAL_WIDTH) prepareBoroughMap(wakeFrame);
   texts = []; redInk.begin(); redInk.take(0, 0, 220, 86);       // names keep off the frame-width readout
   V = camera.view(W);
@@ -231,24 +234,17 @@ function draw() {
         // A veil, so what is in focus stands out.
         ctx.save(); ctx.globalAlpha = keep * clamp(soft / 14, 0, .45); ctx.fillStyle = "#0a120f"; ctx.fillRect(0, 0, w, h); ctx.restore();
       }
-      // The walker and his dog stay sharp: the lens is focused on his hand.
-      // While they fade into the skin below, they are drawn whole on a layer of their own and the
-      // layer fades, so their hidden sides never show through.
-      const sharp = 1 - below(W, .016, .026);
-      if (sharp > .01) {
-        let layer = ctx;
-        if (sharp < .995) {
-          const dpr = canvas.width / w;
-          pairLayer ??= document.createElement("canvas");
-          if (pairLayer.width !== canvas.width || pairLayer.height !== canvas.height) { pairLayer.width = canvas.width; pairLayer.height = canvas.height; }
-          const own = pairLayer.getContext("2d");
-          if (own) { layer = own; layer.setTransform(1, 0, 0, 1, 0, 0); layer.clearRect(0, 0, pairLayer.width, pairLayer.height); layer.setTransform(dpr, 0, 0, dpr, 0, 0); }
-        }
-        const pair = street(layer, w, h, W, clock, layer === ctx ? sharp : 1, streetV, streetLens, barking(), true, aim(cityViews.midtown.centre), 'pair');
-        if (layer !== ctx) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = sharp; ctx.drawImage(pairLayer, 0, 0); ctx.restore(); }
+      // The walker and his dog stay sharp: the lens is focused on his hand. They are drawn whole
+      // until the skin of his hand (drawn over them by the shared zoom, opaque from 2.4 cm on the
+      // frame's shorter side) covers the frame, then not at all: no fade, so no extra full-size
+      // layer for Safari to hold, and their hidden sides never show through.
+      if (W > .022) {
+        const pair = street(ctx, w, h, W, clock, 1, streetV, streetLens, barking(), true, aim(cityViews.midtown.centre), 'pair');
         if (pair.objects?.length) { const base = cityFound; cityFound = { ...pair, pick: (x, y) => pair.pick(x, y) || (base && base.pick(x, y)) }; seenPuppy = pair.puppy || seenPuppy; }
       }
     }
+    // Safari keeps a canvas's memory until it is resized; give the blur's back canvas up when unused.
+    if (back && W >= streetFocus) { back.width = back.height = 0; back = null; }
     if (W < 24) { ctx.save(); field.bee = air(ctx, w, h, W, clock, V, sound.active ? field.particles : null, poreFocus); ctx.restore(); }
   } else if (lw <= range.galaxy) {
     studioScenes.field(ctx, w, h, "#10121c"); Z.beyond(0);
@@ -298,7 +294,7 @@ function onBack(view, W) {
 }
 // The wavelengths that fit this frame, in their strip.
 function drawWaves() { wavesMove = waves(sctx, w, stripTall, 10 ** lw, reduced ? 0 : clock); }
-let vignette = null, back = null, pairLayer = null, cityFound = null, wavesMove = false, settling = false, stripTall = 0;
+let vignette = null, back = null, cityFound = null, wavesMove = false, settling = false, stripTall = 0;
 // A ruler in the corner: a round length and how long it is at this width.
 function rule(W) {
   const want = W * Math.min(.22, 150 / w), e = 10 ** Math.floor(Math.log10(want)), len = [5, 2, 1].map(m => m * e).find(m => m <= want * 1.0001), px = len / W * w, x = 16, y = h - 18;
@@ -410,11 +406,14 @@ let failedFrame = null;
 function showStill() {
   stage.classList.remove("has-frame");
 }
+// A canvas Safari takes back is usually restored within a moment: keep the last frame up, and
+// fall back to the stills only if it stays lost.
+let lostTimer = 0;
 canvas.addEventListener("contextlost", event => {
   event.preventDefault();
-  showStill();
+  clearTimeout(lostTimer); lostTimer = setTimeout(showStill, 1500);
 });
-canvas.addEventListener("contextrestored", () => { failedFrame = null; resize(); dirty = true; });
+canvas.addEventListener("contextrestored", () => { clearTimeout(lostTimer); failedFrame = null; w = 0; resize(); dirty = true; });
 function frame(now) {
   const elapsed = last ? clamp((now - last) / 1000, 0, .15) : 0, dt = Math.min(.05, elapsed); last = now;
   if (!reduced) clock += dt;

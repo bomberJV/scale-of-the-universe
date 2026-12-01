@@ -59,7 +59,7 @@ function make() {
   const gl=canvas.getContext('webgl',{alpha:true,antialias:true,depth:true,premultipliedAlpha:true,
     preserveDrawingBuffer:false,powerPreference:'low-power'});
   if (!gl) return null;
-  canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();failed=true;});
+  canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();failed=true;state=null;canvas.width=canvas.height=0;});
   function shader(kind,source) {
     const object=gl.createShader(kind); gl.shaderSource(object,source); gl.compileShader(object);
     if (!gl.getShaderParameter(object,gl.COMPILE_STATUS)) throw Error('Building shader did not compile');

@@ -2919,8 +2919,13 @@ const redSizes = (() => {
   // Each hair's shape is worked out once and kept, by blocks of the lattice: ten points [x, y, z]
   // and its width, 31 numbers a hair.
   const HAIR_REC = 31, HAIR_BLOCK = 8, HAIR_BLOCKS = new Map();
+  // (No more than a few new blocks a frame: the first frame that shows hairs has some two hundred
+  // blocks of them in it, which made it the longest frame of the dive. Blocks start to be made
+  // before the hairs show, and a hair is far too faint to see where it first could.)
+  let hairBlocksLeft = 0;
   function hairBlock(bi, bj) {
     const key = (bi + 2048) * 4096 + bj + 2048; let blk = HAIR_BLOCKS.get(key); if (blk) return blk;
+    if (hairBlocksLeft-- <= 0) return null;
     const list = [];
     for (let i = bi * HAIR_BLOCK; i < (bi + 1) * HAIR_BLOCK; i++) for (let j = bj * HAIR_BLOCK; j < (bj + 1) * HAIR_BLOCK; j++) if (RELIEF.hairAt(i, j)) { const h = hairOf(i, j); for (const p of h.pts) list.push(p[0], p[1], p[2]); list.push(h.w); }
     if (HAIR_BLOCKS.size > 1500) HAIR_BLOCKS.clear();
@@ -2933,15 +2938,20 @@ const redSizes = (() => {
   const patchShows = (patch, r) => !patch ? 1 : r <= patch.r1 ? 1 : r >= patch.r2 ? 0 : 1 - smooth((r - patch.r1) / (patch.r2 - patch.r1));
   function drawHairs(B, K, box, S, fade, patch) {
     const k = B.px, wpx = 22 * k, a = fade * ease((wpx - .12) / .6);
-    // (Under a thirtieth of their strength they change no pixel by a whole level: not drawn.)
-    if (K.alpha * a < .03) return;
-    const m = 2600, q = [[box[0] - m, box[1] - m], [box[2] + m, box[1] - m], [box[0] - m, box[3] + m], [box[2] + m, box[3] + m]].map(p => RELIEF.toLat(...p));
+    // (Under a thirtieth of their strength they change no pixel by a whole level: not drawn, but
+    // from a little before that their shapes are being made.)
+    const shown = K.alpha * a >= .03; if (!shown && !(wpx > .09 && fade > 0)) return;
+    const m = 2600; hairBlocksLeft = 8;
+    // (While the surface is still a patch, only the hairs on it.)
+    if (patch) box = [Math.max(box[0], -patch.r2), Math.max(box[1], -patch.r2), Math.min(box[2], patch.r2), Math.min(box[3], patch.r2)];
+    const q = [[box[0] - m, box[1] - m], [box[2] + m, box[1] - m], [box[0] - m, box[3] + m], [box[2] + m, box[3] + m]].map(p => RELIEF.toLat(...p));
     const i0 = Math.floor(Math.min(...q.map(p => p[0]))), i1 = Math.ceil(Math.max(...q.map(p => p[0]))), j0 = Math.floor(Math.min(...q.map(p => p[1]))), j1 = Math.ceil(Math.max(...q.map(p => p[1])));
     if ((i1 - i0) * (j1 - j0) > 40000) return;
+    if (!shown) { for (let bi = Math.floor(i0 / HAIR_BLOCK); bi <= Math.floor(i1 / HAIR_BLOCK) && hairBlocksLeft > 0; bi++) for (let bj = Math.floor(j0 / HAIR_BLOCK); bj <= Math.floor(j1 / HAIR_BLOCK) && hairBlocksLeft > 0; bj++) hairBlock(bi, bj); return; }
     const L = light2(), sx = -L[0] * .8, sy = -L[1] * .8, P = projector(K.pl), o4 = [0, 0, 0, 0], thin = wpx < 1.4, view = K.pl.view, pad = 26 * k * 2 + 4;
     const reach = patch ? patch.r2 + m : Infinity; let n = 0; HAIR_SRC.length = 0;
     for (let bi = Math.floor(i0 / HAIR_BLOCK); bi <= Math.floor(i1 / HAIR_BLOCK); bi++) for (let bj = Math.floor(j0 / HAIR_BLOCK); bj <= Math.floor(j1 / HAIR_BLOCK); bj++) {
-      const blk = hairBlock(bi, bj);
+      const blk = hairBlock(bi, bj); if (!blk) continue;
       for (let h = 0; h < blk.length; h += HAIR_REC) {
         const x = blk[h], y = blk[h + 1];
         if (x < box[0] - m || x > box[2] + m || y < box[1] - m || y > box[3] + m) continue;

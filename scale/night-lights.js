@@ -75,8 +75,11 @@ const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)
 const BIG_OK = !LOW && (NAV.deviceMemory !== undefined ? NAV.deviceMemory >= 4 : !COARSE);
 // The lights' canvas: at most one device pixel per point (three quarters on old phones).
 const RESOLUTION = LOW ? .75 : 1;
-// For testing the watchdog: ?slowlights=MS waits that long inside each frame's lights render.
-const SLOW = (() => { try { return clamp(+new URLSearchParams(globalThis.location?.search || '').get('slowlights') || 0, 0, 2000); } catch { return 0; } })();
+// For testing: ?slowlights=MS waits that long inside each frame's lights render (the watchdog's
+// test); ?watchdog=off keeps the full look whatever the frame times (to compare screenshots taken
+// on a software renderer, where the lights really are slow).
+const QUERY = (() => { try { return new URLSearchParams(globalThis.location?.search || ''); } catch { return new URLSearchParams(); } })();
+const SLOW = clamp(+QUERY.get('slowlights') || 0, 0, 2000), WATCH = QUERY.get('watchdog') !== 'off';
 const clock = () => performance.now();
 
 // Twilight, as the sine of the Sun's height: the ground darkens from 2° above the horizon to 6°
@@ -137,9 +140,10 @@ function stepDown() {
   wake();
 }
 // A frame's time, from its first lights call to the next animation frame, and the lights' share.
-// A map uploaded in the frame does not count against it (it is one a frame, and over soon).
+// A map uploaded in the frame, or the context made in it, does not count against it (they are
+// one a frame, and over soon).
 function probe(t0, cost, upload) {
-  if (typeof requestAnimationFrame !== 'function') return;
+  if (!WATCH || typeof requestAnimationFrame !== 'function') return;
   requestAnimationFrame(() => {
     const t = clock(), dt = t - t0 - upload;
     cost -= upload;
@@ -364,7 +368,10 @@ function restore(state) {
 function ready() {
   if (failed) return false;
   if (gl) return !gl.lost && !gl.g.isContextLost();
+  // Making the context compiles the shaders: like an upload, it does not count against the frame.
+  const t0 = clock();
   try { gl = make(); } catch { gl = null; }
+  if (frame) frame.upload += clock() - t0;
   if (!gl) failed = true;
   return !!gl;
 }
@@ -736,7 +743,7 @@ function render(f, ctx, dpr) {
   f.rendered = true;
   const g = gl.g;
   const u0 = clock();
-  if (upkeep(lastW)) f.upload = clock() - u0;
+  if (upkeep(lastW)) f.upload += clock() - u0;
   let s = Math.min(RESOLUTION * scale(), dpr || 1);
   const bands = [], G = f.ground, B = f.globe;
   if (G) {
@@ -856,6 +863,8 @@ function lum(name, most) {
   const rgba = g.getImageData(0, 0, cw, ch).data, data = new Uint8Array(cw * ch);
   for (let i = 0; i < data.length; i++) data[i] = rgba[i * 4];
   c.width = c.height = 0;
+  // The card has its own copy: the decoded picture can go (it is fetched again if the card is lost).
+  if (gl && gl.textures[name]) { e.img.onload = e.img.onerror = null; e.img = null; }
   return lums[name] = { data, w: cw, h: ch, at: clock() };
 }
 const cpuLevel = name => lums[name] ? fade(lums[name].at) : 0;
@@ -919,4 +928,5 @@ function cpuGround(ctx, w, h, cam, sun, veil, lit, t, eye, far, look) {
   }
   ctx.restore();
 }
+// For the browser tests and the watchdog's: the lights' state.
 globalThis.__lightsDebug = () => ({ failed, losses, gl: !!gl, lost: gl?.lost, textures: Object.keys(gl?.textures || {}), at: gl?.at, uploads: [...uploads], images: Object.fromEntries(Object.entries(images).map(([k, e]) => [k, e.state + (e.img ? '+img' : '')])), canvas: gl && [gl.canvas.width, gl.canvas.height], lastW });

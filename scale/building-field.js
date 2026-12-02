@@ -208,7 +208,7 @@ function make() {
   const aniso=gl.getExtension('EXT_texture_filter_anisotropic')||gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic');
   if(aniso)gl.texParameterf(gl.TEXTURE_2D,aniso.TEXTURE_MAX_ANISOTROPY_EXT,Math.min(4,gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
   gl.activeTexture(gl.TEXTURE0);
-  return {canvas,gl,uniforms,attributes,texture:gl.createTexture(),revision:-1,chunks:new Map()};
+  return {canvas,gl,uniforms,attributes,texture:gl.createTexture(),revision:-1,chunks:new Map(),bytes:0};
 }
 function upload(gl,blocks) {
   const faces=[];
@@ -255,7 +255,7 @@ function upload(gl,blocks) {
   }
   const buffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.STATIC_DRAW);
   const index=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,index);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,indices,gl.STATIC_DRAW);
-  return {buffer,index,count:indices.length};
+  return {buffer,index,count:indices.length,bytes:vertices.byteLength+indices.byteLength,drawn:0,used:0};
 }
 
 // The picture is kept between frames. Rendering it and copying it out of WebGL on every frame was
@@ -273,8 +273,9 @@ function upload(gl,blocks) {
 // GUARD: pixels rendered past the frame's edges, so a picture shifted that far still covers it.
 // TONE: how far a color of the light may drift before it is rendered again (a quarter of a step
 // of the screen's 256).
-const SLIP=.4, GUARD=4, TONE=1/1024;
-let kept=null, copy=null, pen=null, needWas=0, used=0, idle=0;
+// BUDGET: bytes of meshes kept on the GPU whether or not they are in use (see trim).
+const SLIP=.4, GUARD=4, TONE=1/1024, BUDGET=12e6;
+let kept=null, copy=null, pen=null, needWas=0, used=0, idle=0, drawn=0;
 const plans=new Map(), live=[], shown=[], fit=[1,0,0];
 const pa=new Float64Array(36), pb=new Float64Array(36);
 
@@ -468,9 +469,11 @@ function render(w,h,frame,need,rising) {
   gl.uniform3fv(uniforms.glass,GLASS);gl.uniform3fv(uniforms.faceLight,L.faces);gl.uniform3fv(uniforms.faceShade,L.shadeFaces);gl.uniform2f(uniforms.canyon,L.canyon[0],L.canyon[1]);gl.uniform1f(uniforms.hazeRange,HAZE_M);gl.uniform1f(uniforms.hazeShare,frame.hazeShare??1);
   // Nearest first, so a GPU that tests depth before it shades skips most of what is hidden.
   shown.sort((a,b)=>a.front-b.front);
+  drawn++;
   for(const plan of shown){
     let mesh=chunks.get(plan.key);
-    if(!mesh){mesh=upload(gl,plan.blocks);chunks.set(plan.key,mesh);}
+    if(!mesh){mesh=upload(gl,plan.blocks);chunks.set(plan.key,mesh);state.bytes+=mesh.bytes;}
+    mesh.drawn=drawn;mesh.used=used;
     gl.bindBuffer(gl.ARRAY_BUFFER,mesh.buffer);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,mesh.index);
     attributes.forEach((a,i)=>{if(a>=0)gl.vertexAttribPointer(a,4,gl.FLOAT,false,48,16*i);});
@@ -531,9 +534,26 @@ function coverage(frame,w,h,gx,gy) {
 // the WebGL canvas's buffers with it; the next frame that needs them renders again.
 function rest() {
   idle=0;
-  if(performance.now()-used<2500){idle=setTimeout(rest,3000);return;}
+  const now=performance.now();
+  trim(now);
+  if(now-used<2500){idle=setTimeout(rest,3000);return;}
   release();
   if(state && state.canvas.width>1)state.canvas.width=state.canvas.height=1;
+  if(state && state.bytes>BUDGET)idle=setTimeout(rest,5000);
+}
+// A region's mesh is uploaded when it first comes into a picture, and all of Manhattan's (a
+// frame 20 km across shows them) are 65 MB. Past the budget, a mesh that is not in the kept
+// picture and has been in none for 20 seconds is deleted; it is uploaded again if the frame comes
+// back to it. What the street and the dive into the walker's hand use (about 4 MB) is under the
+// budget and stays, so coming back out of his skin uploads nothing.
+function trim(now) {
+  if(!state || state.bytes<=BUDGET)return;
+  const {gl,chunks}=state;
+  for(const [key,mesh] of chunks){
+    if((kept && mesh.drawn===drawn) || now-mesh.used<20000)continue;
+    gl.deleteBuffer(mesh.buffer);gl.deleteBuffer(mesh.index);
+    chunks.delete(key);state.bytes-=mesh.bytes;
+  }
 }
 function release() {
   kept=null;

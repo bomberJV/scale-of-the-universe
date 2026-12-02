@@ -7,16 +7,25 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: npm install --no-save --package-lock=false playwright@1.56.1
       - run: timeout 300 npx playwright install --with-deps webkit
-      - name: Mobile audio in WebKit, six times, with the player's events
+      - name: Mobile audio in WebKit, main against the street branch, eight times each
         run: |
-          python3 -m http.server 4173 --bind 127.0.0.1 > /tmp/scale-http.log 2>&1 &
-          sleep 1
-          for i in 1 2 3 4 5 6; do echo "=== run $i"; node tests/browser/audio-probe.cjs --webkit || true; done
+          git worktree add -q /tmp/pr 5b0050c9a3e698be3fdd050f6019fb1637961aac
+          git worktree add -q /tmp/main 926a94ff28690c73dcd3bc191a05d91764fad254
+          (cd /tmp/pr && nohup python3 -m http.server 4173 --bind 127.0.0.1 >/dev/null 2>&1 &)
+          (cd /tmp/main && nohup python3 -m http.server 4174 --bind 127.0.0.1 >/dev/null 2>&1 &)
+          sleep 2
+          for i in 1 2 3 4 5 6 7 8; do
+            for t in "main 4174" "branch 4173"; do set -- $t
+              echo "=== $1 run $i: $(SCALE_TEST_URL=http://127.0.0.1:$2/scale/ node tests/browser/audio-probe.cjs --webkit 2>&1 | grep -E "^STUCK|^Passed" | cut -c1-60)"
+            done
+          done

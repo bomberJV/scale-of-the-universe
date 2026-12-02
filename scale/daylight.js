@@ -94,6 +94,10 @@ export function daylight(ms = now()) {
   const sec = Math.floor(ms / 1000);
   if (cache.s === sec) return cache;
   const o = sunOverSquare(ms), h = o.elevation, s = Math.sin(h * RAD);
+  // A new light empties the inks' memory, and filling it again makes one slow frame: so the light
+  // is worked out afresh only when the Sun has moved enough to show (a twentieth of a degree up or
+  // down, a tenth round: ten seconds or more apart), not every second, and at night not at all.
+  if (cache.elevation !== undefined && Math.abs(h - cache.elevation) < .05 && Math.abs(((o.azimuth - cache.azimuth + 540) % 360) - 180) < .1) { cache.s = sec; return cache; }
   const day = 1 - darkness(s), lights = lightsShow(s);
   // The disc sets from about 1.5° above to 1.2° below (true height): refraction lifts it about half a
 // degree at the horizon, and its light fades through the thick air as it goes.

@@ -266,9 +266,10 @@ function draw() {
       // two thirds of the frame's own resolution, so the picture softens without a step.
       const dpr = canvas.width / w, q = Math.round(dpr * clamp(1 / (1 + soft / .7), .08, 1) * 32) / 32;
       const ow = Math.max(1, Math.round(w * q)), oh = Math.max(1, Math.round(h * q));
-      // A slow device draws the blurred street on every second to fourth frame (never where it is
-      // still nearly sharp), and holds it between: the sharp things in front keep the full rate.
-      const hold = backCost > 6 && soft > 2 ? Math.min(3, Math.floor(backCost / 6)) : 0;
+      // Only a device too slow to draw the blurred street inside a frame holds it, for one to
+      // three frames (never where it is still nearly sharp): the sharp things in front keep the
+      // full rate. A device that can draws it every frame, so its frames stay even.
+      const hold = backCost > 9 && soft > 2 ? Math.min(3, Math.floor(backCost / 5)) : 0;
       if (!back || !backFound || backHeld >= hold) {
         const t0 = performance.now();
         back ??= document.createElement("canvas"); if (back.width !== ow || back.height !== oh) { back.width = ow; back.height = oh; }

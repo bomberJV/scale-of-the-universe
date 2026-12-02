@@ -1776,12 +1776,17 @@ const redSizes = (() => {
       const m = TUBE_GRAIN_N[tone]; if (m >= 4096) continue; const list = TUBE_GRAINS[tone]; list[m * 3] = q[0]; list[m * 3 + 1] = q[1]; list[m * 3 + 2] = r; TUBE_GRAIN_N[tone] = m + 1;
     }
     // Each granule a small disc of its tone (a square while it is under two pixels), the tones in
-    // three rounds, each in another order, so that none always lies over the others. (A soft
-    // sprite for each cost five times as much to draw.)
-    ctx.globalAlpha = a * grains * fine * .86;
+    // three rounds, each in another order, so that none always lies over the others: while they
+    // are a few pixels across, a soft sprite for each costs five times as much to draw and looks
+    // no different. Closer in, where a granule is some ten pixels across and its soft edge
+    // shows, each is the soft sprite again; between the two, both, one fading into the other.
+    const softer = ease((sr - 4.2) / 1.6), inks = softer > .01 ? pal.grain.map(grainSprite) : null;
     for (let round = 0; round < 3; round++) for (let n = 0; n < 4; n++) {
-      const tone = GRAIN_ROUNDS[round][n], list = TUBE_GRAINS[tone], m = TUBE_GRAIN_N[tone]; ctx.fillStyle = pal.grain[tone];
-      for (let j = round; j < m; j += 3) { const x = list[j * 3], y = list[j * 3 + 1], r = list[j * 3 + 2] * .64; if (r < 1.1) ctx.fillRect(x - r * .9, y - r * .9, r * 1.8, r * 1.8); else { ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill(); } }
+      const tone = GRAIN_ROUNDS[round][n], list = TUBE_GRAINS[tone], m = TUBE_GRAIN_N[tone];
+      if (softer < .99) { ctx.globalAlpha = a * grains * fine * .86 * (1 - softer); ctx.fillStyle = pal.grain[tone];
+        for (let j = round; j < m; j += 3) { const x = list[j * 3], y = list[j * 3 + 1], r = list[j * 3 + 2] * .64; if (r < 1.1) ctx.fillRect(x - r * .9, y - r * .9, r * 1.8, r * 1.8); else { ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill(); } } }
+      if (inks) { ctx.globalAlpha = a * grains * fine * softer; const ink = inks[tone];
+        for (let j = round; j < m; j += 3) { const r = list[j * 3 + 2]; ctx.drawImage(ink, list[j * 3] - r, list[j * 3 + 1] - r, 2 * r, 2 * r); } }
     }
   }
   // One chromatid, drawn as one shape at the depth of its middle.
@@ -2332,9 +2337,9 @@ const redSizes = (() => {
   // the cough droplet (Brandon, 2026-11-30: "any part of any person in the background whos close
   // like the guy walking the dog can be zoomed into"), and the cell it reaches is caught in
   // metaphase, the moment chromosomes have the shape people know (his pick, the same day).
-  // Living skin is seen the way in-vivo confocal microscopes see it, one plane at a time: the
-  // plane in focus moves down from the surface through the layers to the basal layer, and
-  // whatever lies above it is gone.
+  // Living skin is seen the way a microscope focusing down through it sees it: the plane in
+  // focus moves down from the surface through the layers to the basal layer, and whatever lies
+  // above or below it is out of focus, soft and faint, never gone at a step.
   // Measured: the stratum corneum about 18 µm thick and the living epidermis about 57 µm on
   // dorsal skin (Sandby-Møller and others, Acta Derm. Venereol. 2003); corneocytes about 30 µm
   // across and 1 µm thick; basal cells 6 to 10 µm (Atlas of Plant and Animal Histology); a
@@ -2358,16 +2363,14 @@ const redSizes = (() => {
   // How far below the surface a point is, in micrometers, and the plane in focus.
   const depthOf = p => dot(sub(SKIN.P0, p), SKIN.U) / 1e-6;
   const depthPoint = (d, x = 0, y = 0) => add(SKIN.P0, add(times(SKIN.U, -d * 1e-6), add(times(SKIN.T1, x * 1e-6), times(SKIN.T2, y * 1e-6))));
-  // A plane d µm down: gone once the focus is a few micrometers below it, dimmer the deeper it is.
-  const inFocus = (d, focal, depth = 16) => d < focal ? 1 - ease((focal - d - 1.5) / 5) : Math.exp(-(d - focal) / depth);
   // ── how the skin is drawn ──
   // The surface is painted once into small tiles (cached, finer ones as the zoom closes in) and
   // laid on its plane; what stands off it (hairs, lifting flakes, bacteria) is drawn in 3D. The
   // living layers below are seen the way a microscope focusing down through living skin sees
   // them: one plane sharp at a time, the planes below it dim and soft, the surface and the layers
-  // above it going out of focus. The cells' light is added over a warm ground, in the tissue's own
-  // translucent tones (no stain, no fluorescence); nuclei a little darker than the cytoplasm,
-  // melanin dark brown, the dermis paler. The colors are drawn, close to the living tissue's.
+  // above it going out of focus. Each layer is painted whole, in the tissue's own translucent
+  // tones (no stain, no fluorescence); nuclei a little darker than the cytoplasm, melanin dark
+  // brown, the dermis paler. The colors are drawn, close to the living tissue's.
   const PAINT = typeof document !== 'undefined' && typeof HTMLCanvasElement !== 'undefined';
   const canvasOf = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
   const rgb = (c, k = 1) => `rgb(${Math.round(Math.min(255, c[0] * k))},${Math.round(Math.min(255, c[1] * k))},${Math.round(Math.min(255, c[2] * k))})`;
@@ -3433,7 +3436,7 @@ const redSizes = (() => {
   // chromosomes dense, dark and purplish; the spindle's fibres faint lines a little brighter than
   // the cytoplasm round them (as they show by polarized-light and DIC microscopy).
   // (Painted over, not added, so where hundreds of them meet at a pole they do not add up to a glare.)
-  const SPINDLE_INK = '#ead2ba', FIBRE_INK = '#f6e2cc', KINETOCHORE_INK = '#8a5a6c';
+  const SPINDLE_INK = '#e8d0b8', FIBRE_INK = '#f1dcc6', KINETOCHORE_INK = '#8a5a6c';
   // The plate shows as the plane in focus reaches the cell, once the cell is some tens of pixels across.
   // (Until then the basal plane draws the plate as the dark band it is from above, out of focus with its cell: see drawCell.)
   const plateShows = (focal, cellPx) => basalSharp(focal, cellPx / MCELL) * ease((cellPx - 30) / 40);
@@ -3496,7 +3499,7 @@ const redSizes = (() => {
     // line while its tubes are too close to tell apart.
     const each = Math.max(.6, .025 * px), tubes = clamp(Math.round(.34 * px / 3.4), 1, Math.round(9 * DETAIL));
     // Closing on chromosome 2 the spindle falls out of the plane in focus first.
-    const spindle = A * (1 - .6 * narrowing(S, 5e-6, 2.2e-6)), strandA = clamp(.26 - .015 * tubes, .12, .24), bow = 1.2 * px;
+    const spindle = A * (1 - .6 * narrowing(S, 5e-6, 2.2e-6)), strandA = clamp(.22 - .013 * tubes, .1, .2), bow = 1.2 * px;
     // (Painted over, each fibre a stroke of its own, so that where hundreds of them meet at a pole they build up.)
     const fibre = (ctx, fb) => {
       if (off(fb.k, SPINDLE.poles[fb.side], bow)) return;

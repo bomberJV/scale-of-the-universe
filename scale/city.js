@@ -17,7 +17,7 @@ import { BOUNDARIES } from "./boundaries.js";
 import { BOROUGH_ROUTES, drawBoroughMap } from "./boroughs.js";
 import { PERCH, REFUGE, createPigeon, drawRefuge, drawPerch, drawPigeon } from "./pigeon.js";
 import { dogWalk, drawWalker, drawDog, handPoint, handFrame, setStreetLight, mouthPoint } from "./dog-walker.js";
-import { streetDetail, passerAt, PASSERS, clearOfCamera, styleOf, coatOf, breathShows, saltSeason, leafSeason } from "./street-detail.js";
+import { streetDetail, passerAt, PASSERS, clearOfCamera, styleOf, coatOf, breathShows, breathCloud, saltSeason, leafSeason } from "./street-detail.js";
 import { BASKET, drawBasket } from "./litter-basket.js";
 import { MATERIALS, wallTones, solidTones, landmarkMaterial, profileFor, makeBlock, writeBuildings, drawCrown, parcelView, roofEquipment, orderStreetScene, inkInfo } from "./architecture.js";
 import * as facadeArt from "./facades.js";
@@ -168,8 +168,8 @@ function onIsland(u, v) {
 // A parcel is surveyed once. The regional renderer and the detailed painter
 // both read this inventory, including every opening reserved for a landmark.
 function blockAt(i,j) {
-  const key = i*1000+j;
-  if (blockPlans.has(key)) return blockPlans.get(key);
+  const key = i*1000+j, known = blockPlans.get(key);
+  if (known !== undefined) return known;
   const u=i*AVENUE+WALK,v=j*STREET+CURB,bw=AVENUE-2*WALK,bh=STREET-2*CURB;
   let plan=null;
   if (!(u+bw > PARK[0]-1 && u < PARK[2]+1 && v+bh > PARK[1]-1 && v < PARK[3]+1) && onIsland(u+bw/2,v+bh/2)) {
@@ -352,13 +352,138 @@ function wallWindows(ctx, w, h, p, L, top, off, lift, layers, style) {
   const bays = Math.floor(L / 4) * 4 / L, floors = Math.floor(top / 3.6) * 3.6 / top;
   if (bays > 0 && floors > 3.6 / top && layers.some(l => l[1] >= .02)) patch(0, bays, 3.6 / top, floors, 0);
 }
+// One ink of a thing in the street for the light now (daylight.js thingInk), kept here by ink and
+// by eighths of the Sun reaching it for as long as the light holds: a frame asks about a thousand
+// times, and daylight.js builds a key for its own memory on every call.
+const litTones = new Map(); let litTonesFor = -1;
+function litInk(ink, sunlit = 1) {
+  const q = Math.round(clamp(sunlit) * 8);
+  let row = litTones.get(ink);
+  if (!row) { if (litTones.size > 2000) litTones.clear(); litTones.set(ink, row = new Array(9)); }
+  return row[q] || (row[q] = thingInk(ink, sunlit));
+}
 // Street furniture's faces: south, east, north, west (darker round the sides), then the top.
 const METAL = ['#2f3d37', '#35443d', '#2a3732', '#26322d', '#3a4a42'];
 const solids = new Map();
 const solid = (ink, k = 1) => { const key = ink + k; let v = solids.get(key); if (!v) { v = [0, 1, 2, 3, 4].map(i => mixInk(ink, i === 4 ? '#ffffff' : '#000000', i === 4 ? .12 : [.1, 0, .25, .35][i] * k)); if (solids.size < 400) solids.set(key, v); } return v; };
 
-// A context that draws nothing, for working out a frame without painting it.
-const NO_INK = new Proxy({}, { get: (o, k) => k in o ? o[k] : k === 'createRadialGradient' || k === 'createLinearGradient' || k === 'createPattern' ? () => ({ addColorStop() {} }) : k === 'measureText' ? () => ({ width: 0 }) : () => {}, set: (o, k, v) => { o[k] = v; return true; } });
+// The lens for a frame W meters across at the point looked at: the frame's middle, the focal
+// length, the camera's distance, the point it aims at (east, north, up), its height and the plane
+// just in front of it. On a tall screen the lens is set by the height as well, so the view up and
+// down is never much wider than across; the camera stands back to keep W meters across the width.
+function lensFor(w, h, W, V, lock, centre) {
+  const cx = w / 2, cy = h / 2, fov = (30 + 32 * lock) * RAD, F = Math.max(w, h * .8) / 2 / Math.tan(fov / 2), d = W / 2 * F / (w / 2);
+  const Tz = centre[2] ?? TARGET[2], [Te, Tn] = streetAim(centre, V, d, Tz);
+  // The eye can turn meters from a tall facade even when the target is blocks away.
+  // Increase the near distance for distant views only after clearing the skyline.
+  const altitude = Tz + V[2][2] * d;
+  const NEAR = Math.max(Math.min(.05, d * .2), Math.min(d * .03, .25 + Math.max(0, altitude - 550) * .1));
+  return { cx, cy, F, d, Te, Tn, Tz, altitude, NEAR };
+}
+// The walker, his dog and the basket in the street's light, and how far the walker has settled
+// to the skin's own tone. The explorer goes on into the back of his hand, where the shared zoom
+// (home/red/sizes.js) draws the skin in an even light of one tone at every hour (redSizes.skinTone;
+// about 172, 130, 105 where it is not given). So as the frame closes on the hand its exposure
+// settles on that tone, as a camera's does on a subject filling its frame (`gain`: from 70 cm
+// across, where the lens begins to hold the hand, to 6 cm, evenly, so no step of the zoom changes
+// the hand's tone by much), and the shading across the back of the hand evens out from the middle
+// (`flat`, from 30 cm to 6 cm): at 6 cm the hand in the frame is the skin's tone, and the skin's
+// own drawing comes in over it without a change of brightness or hue. The widths are the frame's
+// shorter side, as the shared zoom measures its own (a wide window is settled while still wider
+// than 6 cm). The hand's own painted furrows give way between 10 and 6 cm (`plain`), where the
+// shared zoom brings the skin's texture up, so from 6 cm down the hand is one plain tone under it.
+// The tone is read every frame: sizes.js may give it after this module has run. Returns the
+// setter: how much Sun reaches them.
+const closing = (W, to, from) => clamp(Math.log(from / W) / Math.log(from / to));
+function streetLightFor(L, W, w, h) {
+  const tone = (globalThis.redSizes && globalThis.redSizes.skinTone) || [172, 130, 105], short = W * Math.min(1, h / w);
+  const even = { gain: closing(short, .06, .7), flat: closing(short, .06, .3), plain: closing(short, .06, .1), tone: [tone[0] / 255, tone[1] / 255, tone[2] / 255] };
+  return sunlit => setStreetLight({ night: L.night, sun: L.dir, sunInk: L.direct.map(c => c * sunlit * .62), sky: L.skyLight.map(c => c * .5), ground: L.ground.map(c => c * .2), even });
+}
+// Names to write over the scene, kept until everything is drawn: [x, y, text, opacity].
+function labelsFor(scr, NEAR, w, h) {
+  const labels = [];
+  const label = (p, text, a, first = false) => {
+    if (a <= .02 || p[2] <= NEAR) return;
+    const [x, y] = scr(p);
+    if (x < -40 || x > w + 40 || y < -40 || y > h + 40) return;
+    const entry = [x, y, text, a];
+    if (first) labels.unshift(entry); else labels.push(entry);
+  };
+  return { labels, label };
+}
+// The walker and his puppy, drawn the same whether with the whole street or alone over it (S: the
+// frame's camera, light and lists; see city() and pairAlone()).
+function paintWalker(ctx, t, S) {
+  const { at, scr, NEAR, F, w, h, W, L, alpha, detail, quiet } = S;
+  S.streetLight(L.sun > .002 ? sunlitAt(t.u, t.v, 1.2, L) : 0);
+  const box = drawWalker(ctx, t, at, scr, NEAR, F, w, h, alpha * detail);
+  if (!box) return;
+  S.objects.push([...box, 'Man walking the puppy']);
+  if (!quiet && box[2]-box[0] > 12) redInk.take(box[0]-2,box[1]-2,box[2]-box[0]+4,box[3]-box[1]+4);
+  const name = w < 520 ? 'Man walking the puppy' : 'Man walking the puppy · 178 cm';
+  S.label(at(t.u, t.v, t.z + 1.8), name, below(W, 12, 28) * detail, true);
+  // His breath, on a cold evening.
+  if (S.breath && box[3] - box[1] > 60) { const m = mouthPoint(t); ctx.save(); ctx.globalAlpha = alpha * detail; S.breath(ctx, m.at, m.face, 0); ctx.restore(); }
+}
+// A beagle puppy 28 cm tall at the shoulder (dog-walker.js), drawn from points in the street,
+// so he is the right size and in the right place however the camera leans. His lead is drawn
+// with the walker's hand.
+function paintDog(ctx, t, S) {
+  const { at, NEAR, F, w, h, W, L, alpha, detail, quiet, bark } = S;
+  t.bark = bark; t.time = S.time;
+  S.streetLight(L.sun > .002 ? sunlitAt(t.u, t.v, .3, L) : 0);
+  const d = drawDog(ctx, t, at, NEAR, F, w, h, alpha * detail);
+  if (!d) return;
+  const x0 = Math.max(-w, d.box[0]), y0 = Math.max(-h, d.box[1]), x1 = Math.min(2 * w, d.box[2]), y1 = Math.min(2 * h, d.box[3]);
+  if (x1 < 0 || y1 < 0 || x0 > w || y0 > h) return;
+  // Barking.
+  if (bark > .02 && d.k * .3 > 10 && !quiet && d.nose) {
+    ctx.save(); ctx.globalAlpha = alpha * detail * bark; ctx.font = `700 ${Math.round(Math.min(14, 6 + d.k * .02))}px ui-monospace, Consolas, monospace`; ctx.fillStyle = '#fbf6ea'; ctx.textAlign = 'center';
+    ctx.fillText('WOOF', d.nose[0], d.nose[1] - .14 * d.k); ctx.restore();
+  }
+  S.found.puppy = [(x0 + x1) / 2, (y0 + y1) / 2, Math.max(x1 - x0, y1 - y0) * .63];
+  S.objects.push([x0, y0, x1, y1, 'Beagle puppy']);
+  if (!quiet && x1 - x0 > 12) redInk.take(x0 - 2, y0 - 2, x1 - x0 + 4, y1 - y0 + 4);
+  S.label(at(t.u + t.way * .13, t.v + t.side * .13, t.z + .43), w < 520 ? 'Beagle puppy' : 'Beagle puppy · 28 cm at the shoulder', below(W, 8, 19) * detail, true);
+}
+/** The walker and his dog alone (layer 'pair'), sharp over a street drawn out of focus: the camera
+ * and the light as city() has them for the same arguments, the two placed, culled and drawn, the
+ * farther first, and what a press on them finds. Nothing else of the street is worked out: no
+ * buildings, traffic, furniture, people or shadows (theirs lie on the pavement, so they are drawn
+ * with the street). In every view tried the street's own ordering (architecture.js
+ * orderStreetScene, which sorts them among the towers and the traffic) has the two farthest
+ * first as well. */
+function pairAlone(ctx, w, h, W, time, alpha, V, lock, bark, quiet, centre) {
+  const found = { puppy: null }, objects = found.objects = [];
+  found.pick = (x, y) => { for (let i = objects.length - 1; i >= 0; i--) { const o = objects[i]; if (x >= o[0] && x <= o[2] && y >= o[1] && y <= o[3]) return o[4]; } return null; };
+  const detail = below(W, 500, 1100), near = below(W, 150, 350);
+  if (detail <= .01) return found;
+  const L = daylight(sunNow());
+  const { cx, cy, F, d, Te, Tn, Tz, NEAR } = lensFor(w, h, W, V, lock, centre);
+  const view = (e, n, z) => { const x = e - Te, y = Tn - n, q = Tz - z; return [V[0][0] * x + V[0][1] * y + V[0][2] * q, V[1][0] * x + V[1][1] * y + V[1][2] * q, V[2][0] * x + V[2][1] * y + V[2][2] * q + d]; };
+  const at = (u, v, z = 0) => view(u * UX + v * VX, u * UY + v * VY, z);
+  const scr = p => [cx + p[0] * F / p[2], cy + p[1] * F / p[2]];
+  const gridU = V.map(row => row[0] * UX - row[1] * UY), gridV = V.map(row => row[0] * VX - row[1] * VY), gridZ = V.map(row => -row[2]);
+  const visibleParcel = parcelView(at(0, 0, 0), NEAR, w, h, F, gridU, gridV, gridZ);
+  const { labels, label } = labelsFor(scr, NEAR, w, h);
+  // His breath shows where the street's detail does (street-detail.js).
+  const air = near > .001 && globalThis.SCALE_STREET_DETAIL !== false ? { at, scr, NEAR, F, time, night: L.night, breath: breathShows(sunNow()) } : null;
+  const S = { at, scr, NEAR, F, w, h, W, L, time, alpha, detail, quiet, bark, found, objects, label, streetLight: streetLightFor(L, W, w, h),
+    breath: air && ((c, mouth, face, seed) => breathCloud(c, air, mouth, face, seed)) };
+  // Each within its box on the ground (the walker 1.1 m square, the puppy and his lead 4 m), 2 m tall.
+  const pair = dogWalk(time), seen = [];
+  for (const [t, half] of [[pair.walker, .55], [pair.dog, 2]]) {
+    t.order = at(t.u, t.v, t.z || 0)[2];
+    if (visibleParcel(t.u - half, t.v - half, 2 * half, 2 * half, (t.z || 0) + 2)) seen.push(t);
+  }
+  seen.sort((a, b) => b.order - a.order);
+  ctx.save(); ctx.globalAlpha = alpha;
+  for (const t of seen) if (t.kind === 'walker') paintWalker(ctx, t, S); else paintDog(ctx, t, S);
+  ctx.restore();
+  if (!quiet) for (const l of labels) tag(ctx, l[0], l[1], l[2], l[3] * alpha, w);
+  return found;
+}
 // The middle of the back of the walker's hand, east, north and up: where the explorer goes in.
 export function handTarget(time) { const [u, v, z] = handPoint(dogWalk(time).walker), [e, n] = en(u, v); return [e, n, z]; }
 // The way the back of his hand faces, east, north and up.
@@ -400,9 +525,11 @@ export function planCityLights(w, h, W, alpha, V, lock, centre = crossing, layer
 export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false, centre = crossing, layer = null) {
   const found = { puppy: null };
   if (alpha < .01) return found;
+  if (layer === 'pair') return pairAlone(ctx, w, h, W, time, alpha, V, lock, bark, quiet, centre);
   // The light now (daylight.js): the Sun over Times Square, the sky, and how much the city's own
   // lights show; the same curves as the lights seen from orbit (night-lights.js).
   const L = daylight(sunNow()), lightsOn = L.lights;
+  if (litTonesFor !== L.version) { litTones.clear(); litTonesFor = L.version; }
   // By day every window is glass holding the sky, at night the unlit ones are dark: one gives way
   // to the other through the middle of civil twilight, so at most a short while draws both.
   const glassW = ease((L.day - .15) / .45), darkW = 1 - glassW;
@@ -410,25 +537,13 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   let boxSun = 1;
   // (The haze counts only the low air a line of sight crosses: daylight.js hazeShare, by the eye's height.)
   const lightInks = (inks, distance = 0, sunlit = boxSun) => { const info = inkInfo.get(inks); return info ? buildingInks(inks, info.style, distance * hazeShare(altitude), info.windows) : thingInks(inks, sunlit); };
-  // The walker, his dog and the basket in the same light. As the frame closes on the back of his
-  // hand (12 to 3 cm across) the exposure settles to the even light the skin's close-ups are drawn
-  // in (home/red/sizes.js), as a camera's would on a subject filling its frame, so the dive into
-  // the skin carries on without a jump at any hour.
-  const settle = below(W, .03, .12), keep = 1 - settle;
-  const streetLight = sunlit => setStreetLight({ night: L.night + (1 - L.night) * settle, sun: L.dir, sunInk: L.direct.map(c => c * sunlit * .62 * keep), sky: L.skyLight.map(c => c * .5 * keep), ground: L.ground.map(c => c * .2 * keep) });
-  const real = ctx; if (layer === 'pair') ctx = NO_INK;
+  // The walker, his dog and the basket in the same light.
+  const streetLight = streetLightFor(L, W, w, h);
   // Every drawn object, with its box on screen, so a press on it can name it.
   let pick = null;
   const objects = found.objects = [];
   const mark = name => (x0, y0, x1, y1) => objects.push([x0, y0, x1, y1, name]);
-  // On a tall screen the lens is set by the height as well, so the view up and down is never much
-  // wider than across; the camera stands back to keep W meters across the width.
-  const cx = w / 2, cy = h / 2, fov = (30 + 32 * lock) * RAD, F = Math.max(w, h * .8) / 2 / Math.tan(fov / 2), d = W / 2 * F / (w / 2);
-  const Tz = centre[2] ?? TARGET[2], [Te, Tn] = streetAim(centre, V, d, Tz);
-  // The eye can turn meters from a tall facade even when the target is blocks away.
-  // Increase the near distance for distant views only after clearing the skyline.
-  const altitude = Tz + V[2][2] * d;
-  const NEAR = Math.max(Math.min(.05, d * .2), Math.min(d * .03, .25 + Math.max(0, altitude - 550) * .1));
+  const { cx, cy, F, d, Te, Tn, Tz, altitude, NEAR } = lensFor(w, h, W, V, lock, centre);
   // A point east, north and up, in the camera's axes (right, down, ahead).
   const view = (e, n, z) => { const x = e - Te, y = Tn - n, q = Tz - z; return [V[0][0] * x + V[0][1] * y + V[0][2] * q, V[1][0] * x + V[1][1] * y + V[1][2] * q, V[2][0] * x + V[2][1] * y + V[2][2] * q + d]; };
   const at = (u, v, z = 0) => { const [e, n] = en(u, v); return view(e, n, z); };
@@ -470,14 +585,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     if (b[2] <= NEAR) { const t = (NEAR - b[2]) / (a[2] - b[2]); b = [b[0] + (a[0] - b[0]) * t, b[1] + (a[1] - b[1]) * t, NEAR]; }
     const p = scr(a), q = scr(b); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]);
   }
-  const labels = [];
-  const label = (p, text, a, first = false) => {
-    if (a <= .02 || p[2] <= NEAR) return;
-    const [x, y] = scr(p);
-    if (x < -40 || x > w + 40 || y < -40 || y > h + 40) return;
-    const entry = [x, y, text, a];
-    if (first) labels.unshift(entry); else labels.push(entry);
-  };
+  const { labels, label } = labelsFor(scr, NEAR, w, h);
 
   ctx.save(); ctx.globalAlpha = alpha;
   // Where the screen sees ground and where it sees sky: the sign of each ray's fall.
@@ -562,6 +670,8 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   // draws only the lots whose nearest corner is within meshCut (a storey 5.5 px or more), and the
   // GPU every lot beyond it, each lot on its own (not a whole region at once), with its windows.
   let meshDrawn = false, meshCut = Infinity;
+  // How much of a vehicle shows past the buildings between the eye and it (set with the traffic).
+  let clearView = null;
   const pigeon = pigeonAt(time);
   // What stands, lies and walks round the walker at arm's length (street-detail.js): the island's
   // litter and wear, the roadway's manholes and steam, the plazas' furniture, people crossing.
@@ -573,7 +683,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     const key = L.sun > .002 ? L.dir : [-.35, -.6, .72];
     SD = streetDetail({ at, scr, path, segment, NEAR, F, w, h, W, time, L, cu, cv, camZ: cam[2], right, view: ahead, alpha, near, quiet, below,
       lightLeft: key[0] * right[0] + key[1] * right[1] < 0, breath: breathShows(ms), salt: saltSeason(ms), leaves: leafSeason(ms),
-      thingInk, groundInk, sunlitAt: (u, v, z) => L.sun > .002 ? sunlitAt(u, v, z, L, 1) : 1, box: (...a) => box(...a),
+      thingInk: litInk, groundInk, sunlitAt: (u, v, z) => L.sun > .002 ? sunlitAt(u, v, z, L, 1) : 1, box: (...a) => box(...a),
       label, mark: (x0, y0, x1, y1, name) => { if (x1 > 0 && y1 > 0 && x0 < w && y0 < h) objects.push([x0, y0, x1, y1, name]); } });
   }
   if (near > .001) {
@@ -632,10 +742,10 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     ctx.stroke();
     if (streets > .01) { ctx.globalAlpha = alpha * streets * (1 - paving * .85) * .6; ctx.beginPath(); for (let j = j0; j <= j1; j++) segment(at(umin, j * STREET), at(umax, j * STREET)); ctx.stroke(); }
     // Central Park.
-    ctx.globalAlpha = alpha * avenues; ctx.fillStyle = thingInk('#24492f'); ctx.beginPath(); path([at(PARK[0], PARK[1]), at(PARK[2], PARK[1]), at(PARK[2], PARK[3]), at(PARK[0], PARK[3])]); ctx.fill();
+    ctx.globalAlpha = alpha * avenues; ctx.fillStyle = litInk('#24492f'); ctx.beginPath(); path([at(PARK[0], PARK[1]), at(PARK[2], PARK[1]), at(PARK[2], PARK[3]), at(PARK[0], PARK[3])]); ctx.fill();
     if (blocks > .01) {
       // Trees in the park, as soft dots, once they would show.
-      ctx.globalAlpha = alpha * blocks * .55; ctx.fillStyle = thingInk('#2f6a3c'); ctx.beginPath();
+      ctx.globalAlpha = alpha * blocks * .55; ctx.fillStyle = litInk('#2f6a3c'); ctx.beginPath();
       for (let k = 0; k < 700; k++) { const p = at(PARK[0] + hash(k, 1) * (PARK[2] - PARK[0]), PARK[1] + hash(k, 2) * (PARK[3] - PARK[1])); if (p[2] < NEAR) continue; const [x, y] = scr(p), r = (5 + hash(k, 3) * 6) * F / p[2]; if (r < .6 || x < -r || x > w + r || y < -r || y > h + r) continue; ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, TAU); }
       ctx.fill();
     }
@@ -669,28 +779,33 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       ctx.lineWidth=1;ctx.stroke();
     }
     if (near > .001) {
-      if (SD && layer !== 'pair') SD.road(ctx);
+      if (SD) SD.road(ctx);
       ctx.globalAlpha = alpha * near;
-      drawRefuge(ctx, at, path, ink => thingInk(ink, sunlitAt(0, -7.5, .3, L)));
-      if (SD && layer !== 'pair') SD.island(ctx);
+      drawRefuge(ctx, at, path, ink => litInk(ink, sunlitAt(0, -7.5, .3, L)));
+      if (SD) SD.island(ctx);
     }
     // The buildings' shadows on the street: every lot near enough to throw one into the frame,
     // swept away from the Sun, filled as one shape so where shadows overlap they are no darker.
     const shade = L.sun * below(W, 2500, 4800) * paving;
-    if (shade > .01 && L.dir[2] > .01 && layer !== 'pair') {
+    if (shade > .01 && L.dir[2] > .01) {
       const hl = Math.hypot(L.dir[0], L.dir[1]) || 1e-9, run = hl / L.dir[2], su = -L.dir[0] / hl, sv = -L.dir[1] / hl;
       const reach = Math.min(1500, 260 * run), polys = [];
       const a0 = Math.floor((umin - Math.max(0, su) * reach) / AVENUE), a1 = Math.ceil((umax - Math.min(0, su) * reach) / AVENUE);
       const b0 = Math.floor((vmin - Math.max(0, sv) * reach) / STREET), b1 = Math.ceil((vmax - Math.min(0, sv) * reach) / STREET);
-      const lots = [];
-      if ((a1 - a0) * (b1 - b0) < 2400) for (let i = Math.max(-12, a0); i <= Math.min(12, a1); i++) for (let j = Math.max(-150, b0); j <= Math.min(150, b1); j++) { const plan = blockAt(i, j); if (plan) lots.push(...plan.plots); }
-      lots.push(...SKYLINE);
-      for (const q of lots) {
-        const len = q.top * run;
+      // Can the shadow of a box this tall fall in the frame?
+      const falls = (q, tall) => {
+        const len = tall * run;
         const su0 = q.u + Math.min(0, su * len), sv0 = q.v + Math.min(0, sv * len), su1 = q.u + q.bw + Math.max(0, su * len), sv1 = q.v + q.bh + Math.max(0, sv * len);
-        if (su1 < umin || su0 > umax || sv1 < vmin || sv0 > vmax || !visibleParcel(su0, sv0, su1 - su0, sv1 - sv0, 0)) continue;
-        for (const [hf, l, r, f, b] of profileFor(q)) { const z = q.top * hf * run; sweptBox(q.u + l * q.bw, q.v + f * q.bh, q.u + q.bw * (1 - r), q.v + q.bh * (1 - b), su * z, sv * z, polys); }
+        return !(su1 < umin || su0 > umax || sv1 < vmin || sv0 > vmax || !visibleParcel(su0, sv0, su1 - su0, sv1 - sv0, 0));
+      };
+      const cast = q => { if (falls(q, q.top)) for (const [hf, l, r, f, b] of profileFor(q)) { const z = q.top * hf * run; sweptBox(q.u + l * q.bw, q.v + f * q.bh, q.u + q.bw * (1 - r), q.v + q.bh * (1 - b), su * z, sv * z, polys); } };
+      // A block whose tallest lot could not throw one from anywhere in it is passed over whole.
+      if ((a1 - a0) * (b1 - b0) < 2400) for (let i = Math.max(-12, a0); i <= Math.min(12, a1); i++) for (let j = Math.max(-150, b0); j <= Math.min(150, b1); j++) {
+        const plan = blockAt(i, j); if (!plan) continue;
+        if (plan.tall === undefined) { plan.tall = 0; for (const q of plan.plots) if (q.top > plan.tall) plan.tall = q.top; }
+        if (falls(plan, plan.tall)) for (const q of plan.plots) cast(q);
       }
+      for (const q of SKYLINE) cast(q);
       const { alpha: dark, ink } = shadowFill();
       ctx.globalAlpha = alpha * shade * dark; ctx.fillStyle = ink; ctx.beginPath();
       // Left open: fill closes each outline, and closing thousands of them one by one is slow.
@@ -739,7 +854,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         // rounding: the painter's lot is drawn over it). Give their depth buffer the precision of
         // a distant near plane even at street level.
         const frame={gridU,gridV,gridZ,origin:at(0,0,0),focal:F,near:Math.max(NEAR,meshDepth*.5),cut:meshCut*.97,eye:[cu,cv],horizon,glow:windowGlow*lightsOn,light:L.mesh,hazeShare:hazeShare(altitude)};
-        meshDrawn=drawBuildingField(ctx,w,h,frame,regions,alpha*localBuildings);
+        meshDrawn=drawBuildingField(ctx,w,h,frame,regions,alpha*localBuildings,meshCut);
         if(!meshDrawn) nearBlocks.push(...farBlocks);
       }
       for(const plan of nearBlocks){
@@ -766,7 +881,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     // ground instead of appearing there (Brandon: "the lights of the cars peeks through the
     // buildings and their lights pop in out of nowhere").
     const groundFar = Math.max(2.4 * W, 2000), sortedDepth = 3.6 * F / 5.5 * .6;
-    const clearView = (u, v) => {
+    clearView = (u, v) => {
       const du = u - cu, dv = v - cv, dist = Math.hypot(du, dv);
       let seen = 1 - ease((dist - .78 * groundFar) / (.2 * groundFar));
       if (seen <= .002 || localBuildings < .002 || at(u, v, 1)[2] < sortedDepth) return seen;
@@ -790,13 +905,21 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         if (v > PARK[1] && u > PARK[0] && u < PARK[2]) return;
         // Street blocks (fixed keys) bound the island lookup cache while actors move.
         if (!onIsland(Math.round(u/40)*40, Math.round(v/40)*40)) return;
-        car.opacity *= (1 - hullCover(u,v)) * clearView(u, v);
-        if (car.opacity < .002) return;
+        const cover = 1 - hullCover(u,v);
+        if (car.opacity * cover < .002) return;
         const type = redVehicles.pick(car.model);
+        // Whether buildings stand between the eye and the car (clearView walks the line to it)
+        // is worked out now only for a car that may be in the frame or may be named; for one
+        // that can only be heard, when the sound asks (found.listen). The Sun on it, when drawn.
+        const [length, width, height] = VEHICLES[type].size, halfU = (car.along === 'u' ? length : width) / 2, halfV = (car.along === 'u' ? width : length) / 2;
+        const veiled = !(Math.abs(u) < 65 && Math.abs(v) < 60) && !visibleParcel(u - halfU, v - halfV, 2 * halfU, 2 * halfV, height);
+        if (!veiled) { car.opacity *= cover * clearView(u, v); if (car.opacity < .002) return; }
+        // Out of the frame and out of earshot (the sound takes vehicles within 420 m): nothing asks for it.
+        else if (Math.hypot(u - cu, v - cv, cam[2]) > 421) return;
         const ink = CAR_INKS[Math.floor(car.paint * CAR_INKS.length)];
         const first = Math.abs(u) < 65 && Math.abs(v) < 60 && car.opacity > .6 && !named.has(type);
         if (first) named.add(type);
-        things.push({ ...car, kind:'car', type, ink, label:first ? VEHICLES[type].name : null, sunlit: L.sun > .002 && W < 1500 ? sunlitAt(u, v, 1.2, L, 1) : 1 });
+        things.push({ ...car, kind:'car', type, ink, label:first ? VEHICLES[type].name : null, veiled, cover });
       });
     }
     if (detail > .01) {
@@ -816,17 +939,17 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         if (cam[2] < 3) [pu, pv] = clearOfCamera(pu, pv, cu, cv);
         const visible = opacity * (1 - hullCover(pu, pv));
         const along = id >= 120 || across;
-        if (visible > .001) things.push({kind:'person',id,u:pu,v:pv,phase:hash(u,v)*TAU,walking,opacity:visible,sunlit:L.sun > .002 ? sunlitAt(pu, pv, 1.2, L, 1) : 1,
+        if (visible > .001) things.push({kind:'person',id,u:pu,v:pv,phase:hash(u,v)*TAU,walking,opacity:visible,
           fu: along ? way : 0, fv: along ? 0 : way, amp: walking ? 1 : 0, gait: TAU * (along ? pu : pv) * way / 1.5 + id, style: styleOf(id), coat: coatOf(id)});
       }
       // A few more crossing close behind the walker with the walk signal (street-detail.js).
-      if (SD && layer !== 'pair') for (let k = 0; k < PASSERS.length; k++) {
+      if (SD) for (let k = 0; k < PASSERS.length; k++) {
         const opacity = ease((activity.pedestrians - .06 - k * .07) / .09);
         if (opacity <= .001) continue;
         const p = passerAt(k, time);
         const [pu, pv] = cam[2] < 3 ? clearOfCamera(p.u, p.v, cu, cv) : [p.u, p.v];
         things.push({ kind: 'person', id: 1000 + k, u: pu, v: pv, z: p.z, fu: p.fu, fv: p.fv, amp: p.amp, gait: p.gait, walking: p.amp > .05, coat: PASSERS[k][4], style: PASSERS[k][5], opacity,
-          phase: k, sunlit: L.sun > .002 ? sunlitAt(pu, pv, 1.2, L, 1) : 1 });
+          phase: k });
       }
       const pair = dogWalk(time);
       // Their shadows lie on the pavement, so they stay with the street when the pair is drawn apart.
@@ -853,8 +976,8 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       }
       if (layer !== 'nopair') things.push(pair.walker, pair.dog);
     }
-    if (near > .01) for (const [what, u, v, k] of FURNITURE) things.push({ kind: 'furniture', what, u, v, k, sunlit: L.sun > .002 ? sunlitAt(u, v, 2, L, 1) : 1 });
-    if (near > .01 && SD && layer !== 'pair') SD.things(t => things.push(t));
+    if (near > .01) for (const [what, u, v, k] of FURNITURE) things.push({ kind: 'furniture', what, u, v, k });
+    if (near > .01 && SD) SD.things(t => things.push(t));
   }
 
   // Everything that stands up, farthest first.
@@ -902,6 +1025,8 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       .sort((a, b) => a.depth - b.depth);
     for (const t of audibleActors) {
       if (t.kind === 'car' && vehicles.length < 32) {
+        if (t.veiled) { t.veiled = false; t.opacity *= t.cover * clearView(t.u, t.v); }
+        if (t.opacity < .002) continue;
         const p = at(t.u, t.v, .8);
         let radial = 0;
         if (t.speed) {
@@ -920,25 +1045,13 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     }
     return scene;
   };
-  if (layer === 'pair') { ctx = real; ctx.save(); ctx.globalAlpha = alpha; things = things.filter(t => t.kind === 'walker' || t.kind === 'dog'); }
+  const actorScene = { at, scr, NEAR, F, w, h, W, L, time, alpha, detail, quiet, bark, found, objects, label, streetLight, breath: SD && SD.breath };
   for (const t of things) {
-    if (t.kind === 'walker') {
-      streetLight(L.sun > .002 ? sunlitAt(t.u, t.v, 1.2, L) : 0);
-      const box = drawWalker(ctx, t, at, scr, NEAR, F, w, h, alpha * detail);
-      if (box) {
-        objects.push([...box, 'Man walking the puppy']);
-        if (!quiet && box[2]-box[0] > 12) redInk.take(box[0]-2,box[1]-2,box[2]-box[0]+4,box[3]-box[1]+4);
-        const name = w < 520 ? 'Man walking the puppy' : 'Man walking the puppy · 178 cm';
-        label(at(t.u, t.v, t.z + 1.8), name, below(W, 12, 28) * detail, true);
-        // His breath, on a cold evening.
-        if (SD && SD.breath && box[3] - box[1] > 60) { const m = mouthPoint(t); ctx.save(); ctx.globalAlpha = alpha * detail; SD.breath(ctx, m.at, m.face, 0); ctx.restore(); }
-      }
-      continue;
-    }
+    if (t.kind === 'walker') { paintWalker(ctx, t, actorScene); continue; }
     if (t.kind === 'perch') {
       ctx.globalAlpha = alpha * near;
       const lit = sunlitAt(PERCH.u, PERCH.v, PERCH.top, L);
-      drawPerch(ctx, at, scr, NEAR, F, w, h, ink => thingInk(ink, lit));
+      drawPerch(ctx, at, scr, NEAR, F, w, h, ink => litInk(ink, lit));
       continue;
     }
     if (t.kind === 'pigeon') {
@@ -946,7 +1059,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       // like everything else in the street.
       ctx.globalAlpha = alpha * near;
       const lit = sunlitAt(t.u, t.v, t.z, L);
-      const box = drawPigeon(ctx, t, at, scr, NEAR, F, w, h, ink => thingInk(ink, lit));
+      const box = drawPigeon(ctx, t, at, scr, NEAR, F, w, h, ink => litInk(ink, lit));
       if (box) {
         objects.push([...box, 'Rock pigeon']);
         const [x0, y0, x1, y1] = box, span = x1 - x0;
@@ -971,7 +1084,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       }
       continue;
     }
-    if (t.kind === 'tower') tower(t); else if (t.kind === 'solid') { pick = mark(t.name); box(t.u, t.v, t.bw, t.bh, t.top, t.inks, t.shade, t.z0); pick = null; } else if (t.kind === 'statue') statue(t); else if (t.kind === 'car') { boxSun = t.sunlit; car(t); boxSun = 1; } else if (t.kind === 'dog') dog(t); else if (t.kind === 'furniture') { boxSun = t.sunlit; furniture(t); boxSun = 1; } else if (t.kind === 'detail') { if (SD) SD.draw(ctx, t); } else person(t);
+    if (t.kind === 'tower') tower(t); else if (t.kind === 'solid') { pick = mark(t.name); box(t.u, t.v, t.bw, t.bh, t.top, t.inks, t.shade, t.z0); pick = null; } else if (t.kind === 'statue') statue(t); else if (t.kind === 'car') { boxSun = t.sunlit = L.sun > .002 && W < 1500 ? sunlitAt(t.u, t.v, 1.2, L, 1) : 1; car(t); boxSun = 1; } else if (t.kind === 'dog') paintDog(ctx, t, actorScene); else if (t.kind === 'furniture') { boxSun = t.sunlit = L.sun > .002 ? sunlitAt(t.u, t.v, 2, L, 1) : 1; furniture(t); boxSun = 1; } else if (t.kind === 'detail') { if (SD) SD.draw(ctx, t); } else { t.sunlit = L.sun > .002 ? sunlitAt(t.u, t.v, 1.2, L, 1) : 1; person(t); }
   }
 
   function box(u, v, bw, bh, top, inks, shade = 1, z0 = 0) {
@@ -1087,7 +1200,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         if(clarity>.035 || (meshDrawn && sharpness>.035)) upperWindows(t,tier,site,last,z);
         if(clarity>.025) {
           // Upper storeys continue around the setbacks; this band stays attached to its floor.
-          ctx.globalAlpha=alpha*clarity*.6;ctx.fillStyle=thingInk(material.frame);
+          ctx.globalAlpha=alpha*clarity*.6;ctx.fillStyle=litInk(material.frame);
           for(let k=0;k<4;k++) if(tier.faces[k]) {
             const j=(k+1)%4, a=tier.base[k], b=tier.base[j], qa=tier.roof[k], qb=tier.roof[j];
             const along=(p,q,f)=>p.map((n,o)=>n+(q[o]-n)*f);
@@ -1097,9 +1210,9 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       }
       last=z;
     }
-    const antenna=drawCrown(ctx,t,at,path,alpha*t.shade,ink=>thingInk(ink));
+    const antenna=drawCrown(ctx,t,at,path,alpha*t.shade,ink=>litInk(ink));
     if(t.tip>antenna) {
-      ctx.globalAlpha=alpha*t.shade;ctx.strokeStyle=thingInk('#c6d2cb');ctx.lineWidth=Math.max(.4,2.2*F/Math.max(NEAR,mid[2]));
+      ctx.globalAlpha=alpha*t.shade;ctx.strokeStyle=litInk('#c6d2cb');ctx.lineWidth=Math.max(.4,2.2*F/Math.max(NEAR,mid[2]));
       ctx.beginPath();segment(at(t.u+t.bw/2,t.v+t.bh/2,antenna),at(t.u+t.bw/2,t.v+t.bh/2,t.tip));ctx.stroke();
     }
     if(t.name)return;
@@ -1117,10 +1230,10 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         ctx.globalAlpha=alpha*clear;
         for(let i=0;i<8;i++) {const j=(i+1)%8, vx=Math.cos((i+.5)*TAU/8), vy=Math.sin((i+.5)*TAU/8);
           if(vx*(cu-x)+vy*(cv-y)<0)continue;
-          ctx.fillStyle=thingInk(i%3===0?'#78614a':'#695644');ctx.beginPath();if(path([low[i],low[j],high[j],high[i]]))ctx.fill();
-          ctx.fillStyle=thingInk('#444c48');ctx.beginPath();if(path([high[i],high[j],hat]))ctx.fill();
+          ctx.fillStyle=litInk(i%3===0?'#78614a':'#695644');ctx.beginPath();if(path([low[i],low[j],high[j],high[i]]))ctx.fill();
+          ctx.fillStyle=litInk('#444c48');ctx.beginPath();if(path([high[i],high[j],hat]))ctx.fill();
         }
-        ctx.strokeStyle=thingInk('#4f5550');ctx.lineWidth=Math.max(.45,.16*roofScale);ctx.beginPath();
+        ctx.strokeStyle=litInk('#4f5550');ctx.lineWidth=Math.max(.45,.16*roofScale);ctx.beginPath();
         for(const side of [-1,1])segment(at(x+side*r*.65,y,t.top),at(x+side*r*.65,y,t.top+1.4));ctx.stroke();
       }
     }
@@ -1129,7 +1242,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       const {u,v,w:width,h:depth,z}=unit, top=t.top+z;
       const r=box(u,v,width,depth,top,unit.tones,clear,t.top);
       if(!r || cam[2]<=top || unit.type!=='fan' || roofScale*.94<1.5)continue;
-      ctx.globalAlpha=alpha*clear*ease((roofScale*.94-1.5)/3);ctx.fillStyle=thingInk('#454e4e');
+      ctx.globalAlpha=alpha*clear*ease((roofScale*.94-1.5)/3);ctx.fillStyle=litInk('#454e4e');
       for(const offset of [.26,.72]){
         const cy=v+depth*offset, cx=u+width/2, vent=[];
         for(let n=0;n<8;n++)vent.push(at(cx+.84*Math.cos(n*TAU/8),cy+.84*Math.sin(n*TAU/8),top+.014));
@@ -1140,7 +1253,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       // A coping runs along the actual parapet and stays on the roof as it recedes.
       const outline=[[site.u+.26,site.v+.26],[site.u+site.w-.26,site.v+.26],
         [site.u+site.w-.26,site.v+site.h-.26],[site.u+.26,site.v+site.h-.26]];
-      ctx.globalAlpha=alpha*clear*ease((roofScale-1.3)/2)*.7;ctx.strokeStyle=thingInk(material.frame);
+      ctx.globalAlpha=alpha*clear*ease((roofScale-1.3)/2)*.7;ctx.strokeStyle=litInk(material.frame);
       ctx.lineWidth=Math.min(2.6,Math.max(.45,roofScale*.19));ctx.beginPath();
       outline.forEach(([u,v],i)=>{const n=outline[(i+1)%4];segment(at(u,v,t.top+.09),at(n[0],n[1],t.top+.09));});ctx.stroke();
     }
@@ -1342,7 +1455,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       if (q[2] <= NEAR) return;
       const [ex,ey] = scr(q);
       ctx.save(); ctx.globalAlpha = alpha * opacity * ease((pixelLength-.45)/1.15);
-      ctx.lineWidth = Math.max(.8, Wd*F/p[2]); ctx.lineCap='round'; ctx.strokeStyle=thingInk(T.ink || ink, t.sunlit);
+      ctx.lineWidth = Math.max(.8, Wd*F/p[2]); ctx.lineCap='round'; ctx.strokeStyle=litInk(T.ink || ink, t.sunlit);
       ctx.beginPath(); ctx.moveTo(2*x-ex,2*y-ey); ctx.lineTo(ex,ey); ctx.stroke();
       // Its lamps: the brake lights when it waits, the headlights after dark (dim running lights by day).
       ctx.fillStyle=t.stopped?'#ed6554':'#edcf91'; ctx.globalAlpha = alpha * opacity * ease((pixelLength-.45)/1.15) * (t.stopped ? 1 : .2 + .8 * lightsOn); ctx.fillRect(t.stopped?2*x-ex:ex,t.stopped?2*y-ey:ey,.9,.9);
@@ -1359,7 +1472,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     }
     if (T.bands && main?.front) for (const [x0, x1, z0, z1, k] of T.bands) {
       const [u, v, bw, bh] = span(x0, x1, -.004), c = [[u, v], [u + bw, v], [u + bw, v + bh], [u, v + bh]], faces = [cv < v, cu > u + bw, cv > v + bh, cu < u];
-      ctx.globalAlpha = alpha * opacity; ctx.fillStyle = thingInk(tone(k), t.sunlit);
+      ctx.globalAlpha = alpha * opacity; ctx.fillStyle = litInk(tone(k), t.sunlit);
       for (let f = 0; f < 4; f++) if (faces[f]) { const g = (f + 1) % 4, q = [at(...c[f], z0 * H), at(...c[g], z0 * H), at(...c[g], z1 * H), at(...c[f], z1 * H)]; if (q.some(p => p[2] < NEAR)) continue; ctx.beginPath(); q.map(scr).forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath(); ctx.fill(); }
     }
     pick = null;
@@ -1368,7 +1481,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     if (faces[back] && main?.front) {
       const A = corners[back], B = corners[(back + 1) % 4], r = Math.max(.8, .12 * F / Math.max(NEAR, main.base[back][2]));
       // Tail lights on after dark (by day the lens's own red), brake lights whenever it waits.
-      ctx.fillStyle = t.stopped ? '#ff3b30' : mixInk(thingInk('#7a2622', t.sunlit), '#a8302a', lightsOn);
+      ctx.fillStyle = t.stopped ? '#ff3b30' : mixInk(litInk('#7a2622', t.sunlit), '#a8302a', lightsOn);
       for (const s of [.12, .88]) { const p = at(A[0] + (B[0] - A[0]) * s, A[1] + (B[1] - A[1]) * s, H * .3); if (p[2] < NEAR) continue; const [x, y] = scr(p); ctx.globalAlpha = alpha * opacity; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill(); if (t.stopped) { ctx.globalAlpha = alpha * opacity * (.1 + .15 * lightsOn); ctx.beginPath(); ctx.arc(x, y, r * 4, 0, TAU); ctx.fill(); } }
     }
     // Out of the picture once the street behind the hand is blurred (below about 65 cm).
@@ -1379,13 +1492,13 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   function pole(u, v, z0, z1, r, ink, a = 1) {
     const p = at(u, v, z0), q = at(u, v, z1); if (p[2] < NEAR && q[2] < NEAR) return null;
     const k = F / Math.max(NEAR, Math.min(p[2], q[2]));
-    ctx.globalAlpha = alpha * near * a; ctx.strokeStyle = thingInk(ink, boxSun); ctx.lineWidth = Math.max(.6, 2 * r * k); ctx.lineCap = 'round'; ctx.beginPath(); segment(p, q); ctx.stroke();
+    ctx.globalAlpha = alpha * near * a; ctx.strokeStyle = litInk(ink, boxSun); ctx.lineWidth = Math.max(.6, 2 * r * k); ctx.lineCap = 'round'; ctx.beginPath(); segment(p, q); ctx.stroke();
     return p[2] > NEAR && q[2] > NEAR ? [scr(p), scr(q)] : null;
   }
   function ball(u, v, z, r, ink, a = 1, flat = 1) {
     const p = at(u, v, z); if (p[2] < NEAR) return null;
     const [x, y] = scr(p), R = r * F / p[2]; if (R < .5 || x < -R || x > w + R || y < -R || y > h + R) return null;
-    ink = thingInk(ink, boxSun);
+    ink = litInk(ink, boxSun);
     const g = ctx.createRadialGradient(x - R * .35, y - R * .35, R * .05, x, y, R); g.addColorStop(0, mixInk(ink, '#ffffff', .25)); g.addColorStop(.6, ink); g.addColorStop(1, mixInk(ink, '#000000', .45));
     ctx.globalAlpha = alpha * near * a; ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(x, y, R, R * flat, 0, 0, TAU); ctx.fill();
     return [x, y, R];
@@ -1404,7 +1517,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     const k = F / base[2]; if (k < 1.2) return;
     pick = mark(FURNITURE_NAMES[what]);
     const s = u > 0 ? 1 : -1;                                                     // the side of the avenue; toward the road is -s
-    if (what === 'lamp') { pole(u, v, 0, 8.6, .09, '#3a4842'); pole(u, v, 8.5, 8.5, .05, '#3a4842'); const p = at(u, v, 8.6), q = at(u - s * 1.6, v, 8.55); ctx.lineWidth = Math.max(.6, .1 * k); ctx.beginPath(); segment(p, q); ctx.stroke(); lit(u - s * 1.6, v, 8.4, .18, mixInk(thingInk('#b9b8ae', boxSun), '#ffd59a', lightsOn), .95, lightsOn); }
+    if (what === 'lamp') { pole(u, v, 0, 8.6, .09, '#3a4842'); pole(u, v, 8.5, 8.5, .05, '#3a4842'); const p = at(u, v, 8.6), q = at(u - s * 1.6, v, 8.55); ctx.lineWidth = Math.max(.6, .1 * k); ctx.beginPath(); segment(p, q); ctx.stroke(); lit(u - s * 1.6, v, 8.4, .18, mixInk(litInk('#b9b8ae', boxSun), '#ffd59a', lightsOn), .95, lightsOn); }
     else if (what === 'tree') { const h = 5 + t.k * .28, cr = 1.6 + t.k * .08; pole(u, v, 0, h * .45, .03 + t.k * .004, '#3b2e22'); for (const [du, dv, dz, f] of [[0, 0, .72, 1], [.6, .3, .62, .7], [-.5, .4, .66, .72], [.2, -.6, .82, .62]]) ball(u + du * cr * .6, v + dv * cr * .6, h * dz, cr * f, '#2f5f3a', .92); }
     else if (what === 'hydrant') { box(u - .11, v - .11, .22, .22, .62, solid('#b8362c'), near); ball(u, v, .66, .13, '#c94236'); pole(u - .2, v, .48, .48, .05, '#b8362c'); }
     else if (what === 'kiosk') { box(u - .15, v - .43, .3, .86, 2.9, solid('#1c2622'), near); const p = at(u - s * .16, v, 1.65); if (p[2] > NEAR) { const S1 = scr(at(u - s * .16, v - .36, .95)), S2 = scr(at(u - s * .16, v + .36, 2.35)); ctx.globalAlpha = alpha * near * .9; ctx.fillStyle = mixInk('#5aa6d0', '#7fd0ff', lightsOn); ctx.fillRect(Math.min(S1[0], S2[0]), Math.min(S1[1], S2[1]), Math.abs(S2[0] - S1[0]) + 1, Math.abs(S2[1] - S1[1])); } }
@@ -1425,27 +1538,6 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     objects.push([Math.min(foot[0], head[0]) - r, Math.min(foot[1], head[1]) - r, Math.max(foot[0], head[0]) + r, Math.max(foot[1], head[1]) + r, FURNITURE_NAMES[what]]);
   }
 
-  // A beagle puppy 28 cm tall at the shoulder (dog-walker.js), drawn from points in the street,
-  // so he is the right size and in the right place however the camera leans. His lead is drawn
-  // with the walker's hand.
-  function dog(t) {
-    t.bark = bark; t.time = time;
-    streetLight(L.sun > .002 ? sunlitAt(t.u, t.v, .3, L) : 0);
-    const d = drawDog(ctx, t, at, NEAR, F, w, h, alpha * detail);
-    if (!d) return;
-    const x0 = Math.max(-w, d.box[0]), y0 = Math.max(-h, d.box[1]), x1 = Math.min(2 * w, d.box[2]), y1 = Math.min(2 * h, d.box[3]);
-    if (x1 < 0 || y1 < 0 || x0 > w || y0 > h) return;
-    // Barking.
-    if (bark > .02 && d.k * .3 > 10 && !quiet && d.nose) {
-      ctx.save(); ctx.globalAlpha = alpha * detail * bark; ctx.font = `700 ${Math.round(Math.min(14, 6 + d.k * .02))}px ui-monospace, Consolas, monospace`; ctx.fillStyle = '#fbf6ea'; ctx.textAlign = 'center';
-      ctx.fillText('WOOF', d.nose[0], d.nose[1] - .14 * d.k); ctx.restore();
-    }
-    found.puppy = [(x0 + x1) / 2, (y0 + y1) / 2, Math.max(x1 - x0, y1 - y0) * .63];
-    objects.push([x0, y0, x1, y1, 'Beagle puppy']);
-    if (!quiet && x1 - x0 > 12) redInk.take(x0 - 2, y0 - 2, x1 - x0 + 4, y1 - y0 + 4);
-    label(at(t.u + t.way * .13, t.v + t.side * .13, t.z + .43), w < 520 ? 'Beagle puppy' : 'Beagle puppy · 28 cm at the shoulder', below(W, 8, 19) * detail, true);
-  }
-
   function person(t) {
     if (SD && SD.person(ctx, t)) return;
     const feet = at(t.u, t.v, 0); if (feet[2] < NEAR * 2) return;
@@ -1454,7 +1546,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     if (fx < -20 || fx > w + 20 || ny > h + 20 || fy < -20) return;
     const step = t.walking ? Math.sin(time * 6 + t.phase) * .16 * k : 0;
     ctx.globalAlpha = alpha * detail * (t.opacity ?? 1); ctx.lineCap = 'round';
-    const tone = ink => thingInk(ink, t.sunlit ?? 1);
+    const tone = ink => litInk(ink, t.sunlit ?? 1);
     ctx.strokeStyle = tone('#1d1f24'); ctx.lineWidth = Math.max(.8, .14 * k); ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(fx - step, fy); ctx.moveTo(hx, hy); ctx.lineTo(fx + step, fy); ctx.stroke();
     ctx.strokeStyle = tone(t.coat); ctx.lineWidth = Math.max(1, .42 * k); ctx.beginPath(); ctx.moveTo(hx, hy - .05 * k); ctx.lineTo(sx, sy); ctx.stroke();
     ctx.fillStyle = tone('#c99c7a'); ctx.beginPath(); ctx.arc(nx, ny, Math.max(.6, .11 * k), 0, TAU); ctx.fill();

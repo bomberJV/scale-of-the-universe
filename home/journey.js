@@ -441,6 +441,8 @@ const cosmicZoom = (() => {
     let running=false;
     prewarm=key=>{if(!queue.includes(key))queue.push(key);if(!running){running=true;idle(step,4000)}};
     const step=deadline=>{
+      // (The scale page holds the building while its camera is moving near the ground: scale/app.js.)
+      if(globalThis.studioHold&&globalThis.studioHold()){idle(step,250);return}
       const until=performance.now()+(deadline&&!deadline.didTimeout?Math.max(1,Math.min(10,deadline.timeRemaining()-1)):6);
       while(queue.length&&performance.now()<until){
         const key=queue[0];if(pictures[key]){queue.shift();continue}

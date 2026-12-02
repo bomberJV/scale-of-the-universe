@@ -5,6 +5,7 @@
 import { globe, below, tag, globeTurn, turnFor, TURN } from "./earth.js";
 import { now as sunNow, sunDirection, earthInGalaxy } from "./sun.js";
 import { prefetchLights, onLightsReady, lightsBusy, endLightsFrame } from "./night-lights.js";
+import { frameMeter } from "./fps.js";
 import { city as street, planCityLights, cityViews, handTarget, handFacing, TARGET } from "./city.js";
 import { cityActivity } from "./city-activity.js";
 import { daylight } from "./daylight.js";
@@ -84,8 +85,9 @@ function setTurned(on) {
 let w = 0, h = 0, range = null, lw = Math.log10(90), playing = false, dirty = true, last = 0, clock = startClock(), seenPuppy = null;
 // Debug only, never set for visitors: `?clock=43` starts the street's clock (seconds) there, to
 // check a moment of the signal cycle (as sun.js's `?time=` holds the Sun).
+let VOID = false, HOLD = true; try { const q = new URLSearchParams(location.search); VOID = q.has('void'); HOLD = q.get('hold') !== 'off'; } catch { /* no address */ }
 function startClock() { try { const c = Number(new URLSearchParams(location.search).get('clock')); return Number.isFinite(c) ? c : 0; } catch { return 0; } }
-let flight = null, gestureTarget = null, gestureRate = 18;
+let flight = null, gestureTarget = null, gestureRate = 18, sliding = false;
 const wheelZoom = new WheelZoom();
 let listenToStreet = null;
 const field = { view: V, bee: null, stars: [], particles: [] };
@@ -226,7 +228,13 @@ function draw() {
     // Close in, the camera keeps to the back of his hand, within 55° of facing it squarely, so a
     // view turned earlier never carries it through his hand to the target on the far side.
     const streetV = W < 1.5 ? onBack(camera.streetView(W), W) : V;
-    const streetShown = W >= streetFocus && W <= REGIONAL_WIDTH;
+    // Behind his hand the street goes out of focus, the way it would behind a macro lens: soft is
+    // the blur. Until it shows, the street is drawn as it is above, in one pass.
+    const soft = W < streetFocus ? clamp(Math.log10(streetFocus / W) * 4.5, 0, 14) : 0;
+    const streetShown = (W >= streetFocus || soft < .35) && W <= REGIONAL_WIDTH;
+    // The skin of his hand covers the frame once it is 2.2 cm across (sizes.js draws it opaque
+    // from 2.4 cm on the frame's shorter side), and nothing behind it is drawn from there down.
+    const underSkin = W <= .022;
     const streetCentre = () => aim(cityViews.midtown.centre.map((v, i) => v + (mapCentre[i] - v) * mapWeight(W)));
     const earth = 1 - below(W, 6e4, 3e5);
     if (earth > .01) {
@@ -251,30 +259,66 @@ function draw() {
       cityFound = street(ctx, w, h, W, clock, 1, streetV, streetLens, barking(), false, streetCentre());
       seenPuppy = cityFound.puppy; listenToStreet = cityFound.listen;
     }
-    else if (W < streetFocus) {
-      const keep = 1 - below(W, 5e-6, 2e-3);
-      if (keep > .01) {
-        const soft = clamp(Math.log10(streetFocus / W) * 4.5, 0, 14), s = clamp(1 / (1 + soft / 4), .3, 1), ow = Math.max(1, Math.round(w * s)), oh = Math.max(1, Math.round(h * s));
+    else if (W < streetFocus && !underSkin) {
+      // The blur is the street drawn small and enlarged smoothly, in two steps so a light spreads
+      // round, not square: it is a blur in every browser (Safari has no canvas filter), and the
+      // smaller the street is drawn the less it costs. Where it starts (soft .35) it is drawn at
+      // two thirds of the frame's own resolution, so the picture softens without a step.
+      const dpr = canvas.width / w, q = Math.round(dpr * clamp(1 / (1 + soft / .7), .08, 1) * 32) / 32;
+      const ow = Math.max(1, Math.round(w * q)), oh = Math.max(1, Math.round(h * q));
+      // Only a device too slow to draw the blurred street inside a frame holds it, for one to
+      // three frames (never where it is still nearly sharp): the sharp things in front keep the
+      // full rate. A device that can draws it every frame, so its frames stay even.
+      // Closer than about 8 cm the hand fills the frame but for its corners, and the camera's last
+      // steps toward it leave the far street where it was on the screen: there the street is drawn
+      // on every fourth frame, and closer than 5 cm on every sixth, on any device.
+      const hold = Math.max(soft > 5 ? 5 : soft > 4 ? 3 : 0, backCost > 9 && soft > 2 ? Math.min(3, Math.floor(backCost / 5)) : 0);
+      // (The camera's distance from his hand: city.js lensFor.)
+      const lensD = W * Math.max(w, h * .8) / 2 / Math.tan((30 + 32 * streetLens) * Math.PI / 360) / w;
+      if (!back || !backFound || backHeld >= hold || !HOLD) {
+        const t0 = performance.now();
         back ??= document.createElement("canvas"); if (back.width !== ow || back.height !== oh) { back.width = ow; back.height = oh; }
-        const b = back.getContext("2d"); b.setTransform(s, 0, 0, s, 0, 0); b.globalAlpha = 1; b.fillStyle = "#0c1512"; b.fillRect(0, 0, w, h);
-        const background = street(b, w, h, W, clock, 1, streetV, streetLens, barking(), soft > 2, aim(cityViews.midtown.centre), 'nopair');
-        cityFound = soft <= 2 ? background : null;
-        seenPuppy = cityFound && cityFound.puppy; listenToStreet = background.listen;
-        ctx.save(); ctx.globalAlpha = keep; if (soft > .5) ctx.filter = `blur(${(soft * s).toFixed(1)}px)`; ctx.drawImage(back, 0, 0, w, h); ctx.restore();
-        // A veil, so what is in focus stands out.
-        ctx.save(); ctx.globalAlpha = keep * clamp(soft / 14, 0, .45) * (1 - .5 * daylight().day); ctx.fillStyle = "#0a120f"; ctx.fillRect(0, 0, w, h); ctx.restore();
-      }
+        const b = back.getContext("2d"); b.setTransform(ow / w, 0, 0, oh / h, 0, 0); b.globalAlpha = 1; b.fillStyle = "#0c1512"; b.fillRect(0, 0, w, h);
+        backFound = street(b, w, h, W, clock, 1, streetV, streetLens, barking(), soft > 2, aim(cityViews.midtown.centre), 'nopair');
+        const cost = performance.now() - t0; backCost += (cost - backCost) * (backCost ? .15 : 1); backHeld = 0; backD = lensD;
+      } else backHeld++;
+      cityFound = soft <= 2 ? backFound : null;
+      seenPuppy = cityFound && cityFound.puppy; listenToStreet = backFound.listen;
+      // Enlarged with plain (bilinear) smoothing, the same in every browser and cheap on a phone's
+      // graphics chip. The small picture's edges are hard, and enlarged alone they show as steps:
+      // so it is laid down several times half a small pixel apart, which turns each edge into a ramp.
+      ctx.save(); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "low";
+      const up = Math.min(dpr * .6, q * 2.6), ow0 = back.width;
+      // A held picture: the camera has since moved toward his hand (or away), which enlarges what
+      // is near behind it (the ground at his feet and the basket, about 0.9 m beyond) and hardly
+      // moves the far street. It is enlarged as that ground is, so the corners of the frame keep
+      // moving with the zoom between one drawing of the street and the next.
+      const grow = backHeld ? (.9 + backD) / (.9 + lensD) : 1;
+      const held = g => { if (grow < 1) g(); if (grow !== 1) { ctx.translate(w / 2, h / 2); ctx.scale(grow, grow); ctx.translate(-w / 2, -h / 2); } g(); };
+      const spread = (g, gw, gh, o) => {
+        g.globalAlpha = 1; g.drawImage(back, 0, 0, gw, gh);
+        [[-o, -o], [o, o], [o, -o], [-o, o]].forEach(([x, y], k) => { g.globalAlpha = 1 / (k + 2); g.drawImage(back, x, y, gw, gh); });
+        g.globalAlpha = 1;
+      };
+      if (up > q * 1.4) {
+        const mw = Math.max(1, Math.round(w * up)), mh = Math.max(1, Math.round(h * up));
+        backMid ??= document.createElement("canvas"); if (backMid.width !== mw || backMid.height !== mh) { backMid.width = mw; backMid.height = mh; }
+        const m = backMid.getContext("2d"); m.imageSmoothingEnabled = true; m.imageSmoothingQuality = "low"; spread(m, mw, mh, .5 * mw / ow0);
+        held(() => ctx.drawImage(backMid, 0, 0, w, h));
+      } else held(() => spread(ctx, w, h, .5 * w / ow0));
+      ctx.restore();
+      // A veil, so what is in focus stands out.
+      ctx.save(); ctx.globalAlpha = clamp(soft / 14, 0, .45) * (1 - .5 * daylight().day); ctx.fillStyle = "#0a120f"; ctx.fillRect(0, 0, w, h); ctx.restore();
       // The walker and his dog stay sharp: the lens is focused on his hand. They are drawn whole
-      // until the skin of his hand (drawn over them by the shared zoom, opaque from 2.4 cm on the
-      // frame's shorter side) covers the frame, then not at all: no fade, so no extra full-size
-      // layer for Safari to hold, and their hidden sides never show through.
-      if (W > .022) {
-        const pair = street(ctx, w, h, W, clock, 1, streetV, streetLens, barking(), true, aim(cityViews.midtown.centre), 'pair');
-        if (pair.objects?.length) { const base = cityFound; cityFound = { ...pair, pick: (x, y) => pair.pick(x, y) || (base && base.pick(x, y)) }; seenPuppy = pair.puppy || seenPuppy; }
-      }
+      // until the skin of his hand (drawn over them by the shared zoom) covers the frame, then
+      // not at all: no fade, so no extra full-size layer for Safari to hold, and their hidden
+      // sides never show through.
+      const pair = street(ctx, w, h, W, clock, 1, streetV, streetLens, barking(), true, aim(cityViews.midtown.centre), 'pair');
+      if (pair.objects?.length) { const base = cityFound; cityFound = { ...pair, pick: (x, y) => pair.pick(x, y) || (base && base.pick(x, y)) }; seenPuppy = pair.puppy || seenPuppy; }
     }
-    // Safari keeps a canvas's memory until it is resized; give the blur's back canvas up when unused.
-    if (back && W >= streetFocus) { back.width = back.height = 0; back = null; }
+    else if (underSkin && VOID) { ctx.fillStyle = "#ff00ff"; ctx.fillRect(0, 0, w, h); }
+    // Safari keeps a canvas's memory until it is resized; give the blur's canvases up when unused.
+    if (back && (streetShown || underSkin)) { back.width = back.height = 0; back = null; backFound = null; if (backMid) { backMid.width = backMid.height = 0; backMid = null; } }
     if (W < 24) { ctx.save(); field.bee = air(ctx, w, h, W, clock, V, sound.active ? field.particles : null, poreFocus); ctx.restore(); }
   } else if (lw <= range.galaxy) {
     studioScenes.field(ctx, w, h, "#10121c"); Z.beyond(0);
@@ -325,7 +369,7 @@ function onBack(view, W) {
 }
 // The wavelengths that fit this frame, in their strip.
 function drawWaves() { wavesMove = waves(sctx, w, stripTall, 10 ** lw, reduced ? 0 : clock); }
-let vignette = null, back = null, cityFound = null, wavesMove = false, settling = false, stripTall = 0;
+let vignette = null, back = null, backMid = null, backFound = null, backCost = 0, backHeld = 0, backD = 0, cityFound = null, wavesMove = false, settling = false, stripTall = 0;
 // A ruler in the corner: a round length and how long it is at this width.
 function rule(W) {
   const want = W * Math.min(.22, 150 / w), e = 10 ** Math.floor(Math.log10(want)), len = [5, 2, 1].map(m => m * e).find(m => m <= want * 1.0001), px = len / W * w, x = 16, y = h - 18;
@@ -371,7 +415,7 @@ function readout() {
   const width = human(W), power = lw.toFixed(1).replace("-", "−");
   if (widthText.textContent !== width) { widthText.textContent = width; slider.setAttribute("aria-valuetext", width + " across"); }
   if (powerText.textContent !== power) powerText.textContent = power;
-  slider.value = Math.round((lw - range.min) / (range.max - range.min) * 1000);
+  if (!sliding) slider.value = Math.round((lw - range.min) / (range.max - range.min) * 1000);
   let best = STOPS[0];
   for (const stop of STOPS) {
     if ((stop.name === "Nuclear pore" && !poreSelected) || (stop.name === "Chromatin loop" && poreSelected)) continue;
@@ -405,8 +449,14 @@ function bark() { lastBark = now(); sound.bark(); dirty = true; }
 let lastBark = -10;
 const barking = () => Math.max(0, 1 - (now() - lastBark) / .5);
 
-function set(l) { lw = clamp(l, range.min, range.max); dirty = true; }
-function stopGesture() { gestureTarget = null; wheelZoom.clear(); }
+// While the camera is moving at the scale of a country or closer, the galaxies' pictures wait
+// (home/journey.js and home/galaxy.js build them in the gaps between frames, six milliseconds at
+// a time, for the first seconds of a visit): that building cost a zoom into the street its even
+// frames. They go on as soon as the camera rests, or once it is out past the Earth.
+let movedAt = -1e9;
+globalThis.studioHold = () => lw < 6 && performance.now() - movedAt < 500;
+function set(l) { const to = clamp(l, range.min, range.max); if (to !== lw) movedAt = performance.now(); lw = to; dirty = true; }
+function stopGesture() { gestureTarget = null; sliding = false; wheelZoom.clear(); }
 function travel(l) {
   if (!range) return;
   const to = clamp(l, range.min, range.max), distance = Math.abs(to - lw);
@@ -423,7 +473,7 @@ function nudge(delta, rate, stepped = false, at = 0) {
   if (reduced) { stopGesture(); set(to); return; }
   if (stepped) wheelZoom.retarget(lw, to, at, pending);
   else wheelZoom.clear();
-  gestureTarget = to; gestureRate = rate;
+  gestureTarget = to; gestureRate = rate; sliding = false;
 }
 function setPlaying(on) {
   if (playing === on) return;
@@ -445,6 +495,7 @@ canvas.addEventListener("contextlost", event => {
   clearTimeout(lostTimer); lostTimer = setTimeout(showStill, 1500);
 });
 canvas.addEventListener("contextrestored", () => { clearTimeout(lostTimer); failedFrame = null; w = 0; resize(); dirty = true; });
+const meter = frameMeter(); let meterAt = 0;
 function frame(now) {
   const elapsed = last ? clamp((now - last) / 1000, 0, .15) : 0, dt = Math.min(.05, elapsed); last = now;
   if (!reduced) clock += dt;
@@ -461,7 +512,7 @@ function frame(now) {
     if (wheelZoom.target === null) gestureTarget = null;
   } else if (gestureTarget !== null) {
     const d = gestureTarget - lw;
-    if (Math.abs(d) < .0003) { set(gestureTarget); gestureTarget = null; }
+    if (Math.abs(d) < .0003) { set(gestureTarget); gestureTarget = null; sliding = false; }
     else set(lw + d * -Math.expm1(-gestureRate * elapsed));
   } else if (flight) {
     flight.elapsed += elapsed;
@@ -486,7 +537,9 @@ function frame(now) {
     // draw() can request the next frame, including on the first jump to the Milky Way.
     dirty = false;
     try {
+      const drawAt = meter ? performance.now() : 0;
       draw();
+      if (meter) { meter(now - meterAt, performance.now() - drawAt, lw, now); meterAt = now; }
       lastCityDraw = now;
       readout();
       failedFrame = null;
@@ -574,7 +627,14 @@ mapPicker.addEventListener("change", () => {
 updateCityTime();
 setInterval(updateCityTime, 30000);
 
-slider.addEventListener("input", () => { flight = null; stopGesture(); setPlaying(false); set(range.min + slider.value / 1000 * (range.max - range.min)); });
+// The slider's thousand steps are 15 percent of the width each: the frame glides to where the
+// thumb is, as it does for a pinch, and the thumb is left alone until it arrives.
+slider.addEventListener("input", () => {
+  const to = clamp(range.min + slider.value / 1000 * (range.max - range.min), range.min, range.max);
+  flight = null; setPlaying(false);
+  if (reduced) { stopGesture(); set(to); return; }
+  wheelZoom.clear(); gestureTarget = to; gestureRate = 12; sliding = true;
+});
 play.addEventListener("click", () => setPlaying(!playing));
 canvas.addEventListener("wheel", e => {
   e.preventDefault();

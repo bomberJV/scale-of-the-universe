@@ -10,7 +10,9 @@ export function dogWalk(time) {
   const dog = {kind:'dog', u:1.20 + .12 * Math.sin(angle), v:PERCH.v + .74 + .20 * Math.cos(angle), z:REFUGE.height,
     way:dx / length, side:dy / length, gait:angle * 6, speed:length * .52 * (1 - .78 * Math.cos(t)),
     sniff:(1 + Math.cos(t)) / 2, hand, time};
-  return { walker: {kind:'walker', u, v, z:REFUGE.height, sway, hand, dog, time}, dog };
+  const walker = {kind:'walker', u, v, z:REFUGE.height, sway, hand, dog, time};
+  dog.walker = walker;
+  return { walker, dog };
 }
 
 // ── vectors ─────────────────────────────────────────────────────────────────────────────────
@@ -70,8 +72,10 @@ const SKY_INK = [.26, .27, .31], GROUND_INK = [.12, .1, .09];
 // By day (city.js sets it each frame from daylight.js): the Sun from where it really is over
 // Times Square, its color, the sky's light and the light off the pavement; night is the share the
 // street's lamps and screens keep. Unset, the street is lit as at night.
-const light = { night: 1, sun: [0, 0, 1], sunInk: [0, 0, 0], sky: [0, 0, 0], ground: [0, 0, 0] };
-/** The street's light for this frame: { night, sun (u, v, up), sunInk, sky, ground } (city.js). */
+const light = { night: 1, sun: [0, 0, 1], sunInk: [0, 0, 0], sky: [0, 0, 0], ground: [0, 0, 0], even: null };
+/** The street's light for this frame: { night, sun (u, v, up), sunInk, sky, ground, even } (city.js).
+ * even: how far the walker has settled to the skin's tone as the frame closes on his hand:
+ * { gain, flat, plain (each 0 to 1), tone (r, g, b, 0 to 1) }; see exposure() and paintHand(). */
 export function setStreetLight(o) { Object.assign(light, o); }
 
 // Meshes are grids of points (rows along s, columns round t), sampled once for each level of
@@ -83,12 +87,32 @@ class Painter {
     this.key = dir(KEY); this.fill = dir(FILL); this.up = dir([0, 0, 1]); this.at = at;
     this.sun = dir(light.sun); this.night = light.night; this.sunInk = light.sunInk; this.skyInk = light.sky; this.groundInk = light.ground;
     this.day = this.sunInk[0] + this.sunInk[1] + this.sunInk[2] + this.skyInk[0] > .002;
+    // The exposure (r, g, b) every lit point is multiplied by, once set (exposure()).
+    this.even = light.even; this.gain = null;
     this.box = [Infinity, Infinity, -Infinity, -Infinity];
+    // The frame's left and right edges, and its top and bottom, as planes through the eye (two
+    // pixels outside the frame, as the quads' own test has it): unit normals' parts.
+    const lx = Math.hypot(F, this.cx + 2), ly = Math.hypot(F, this.cy + 2);
+    this.ex = F / lx; this.ez = (this.cx + 2) / lx; this.fy = F / ly; this.fz = (this.cy + 2) / ly;
+  }
+  // Is a ball (centre and radius in a frame's own coordinates, at b[i..i+3]) wholly out of the
+  // picture: behind the lens, or beyond one edge of the frame? Then every quad with its corners
+  // in the ball fails the quads' own test, so nothing in it need be turned into the camera.
+  outside(fr, b, i, grow) {
+    const { o, X, Y, Z } = fr, x = b[i], y = b[i + 1], z = b[i + 2];
+    const c2 = o[2] + X[2] * x + Y[2] * y + Z[2] * z, R = b[i + 3] * fr.k + grow;
+    if (c2 + R <= this.near) return true;
+    const c0 = o[0] + X[0] * x + Y[0] * y + Z[0] * z, a = c0 * this.ex, e = c2 * this.ez;
+    if (a + e < -R || a - e > R) return true;
+    const c1 = o[1] + X[1] * x + Y[1] * y + Z[1] * z, d = c1 * this.fy, f = c2 * this.fz;
+    return d + f < -R || d - f > R;
   }
   // A frame in the street (origin and three axes, in u, v, height) as camera space.
   frame(origin, ax, ay, az) {
     const at = this.at, o = at(...origin), d = v => sub(at(origin[0] + v[0], origin[1] + v[1], origin[2] + v[2]), o);
-    return { o, X: d(ax), Y: d(ay), Z: d(az) };
+    const X = d(ax), Y = d(ay), Z = d(az);
+    // k: how much the frame can stretch a length (1 for the unit axes every part here uses).
+    return { o, X, Y, Z, k: Math.max(1, Math.hypot(X[0], X[1], X[2]), Math.hypot(Y[0], Y[1], Y[2]), Math.hypot(Z[0], Z[1], Z[2])) * 1.000001 };
   }
   cam(fr, p) { const { o, X, Y, Z } = fr; return [o[0] + X[0] * p[0] + Y[0] * p[1] + Z[0] * p[2], o[1] + X[1] * p[0] + Y[1] * p[1] + Z[1] * p[2], o[2] + X[2] * p[0] + Y[2] * p[1] + Z[2] * p[2]]; }
   scr(c) { return [this.cx + c[0] * this.F / c[2], this.cy + c[1] * this.F / c[2]]; }
@@ -96,16 +120,16 @@ class Painter {
   px(c, size) { return c[2] > this.near ? size * this.F / c[2] : 1e5; }
   // Light a point with camera-space normal (nx, ny, nz) at c into out[o..o+2].
   light(base, b, nx, ny, nz, c0, c1, c2, mat, specK, out, o) {
-    const vl = Math.hypot(c0, c1, c2) || 1, vx = -c0 / vl, vy = -c1 / vl, vz = -c2 / vl, K = this.key, Fl = this.fill, U = this.up;
+    const vl = Math.sqrt(c0 * c0 + c1 * c1 + c2 * c2) || 1, vx = -c0 / vl, vy = -c1 / vl, vz = -c2 / vl, K = this.key, Fl = this.fill, U = this.up;
     const nk = nx * K[0] + ny * K[1] + nz * K[2], nf = nx * Fl[0] + ny * Fl[1] + nz * Fl[2], nu = nx * U[0] + ny * U[1] + nz * U[2];
-    let hx = K[0] + vx, hy = K[1] + vy, hz = K[2] + vz; const hl = Math.hypot(hx, hy, hz) || 1;
+    let hx = K[0] + vx, hy = K[1] + vy, hz = K[2] + vz; const hl = Math.sqrt(hx * hx + hy * hy + hz * hz) || 1;
     const nh = (nx * hx + ny * hy + nz * hz) / hl, spec = nh > 0 ? mat.spec * specK * nh ** mat.gloss : 0;
     const nv = nx * vx + ny * vy + nz * vz, rim = mat.rim * (1 - (nv > 0 ? nv : 0)) ** 3, fill = nf > 0 ? nf : 0, sky = .5 + .5 * nu, w = mat.wrap, N = this.night;
     // The Sun: wrapped diffuse as for the lamps, and its own highlight.
     let ns = 0, specS = 0;
     if (this.day) {
       const S = this.sun; ns = nx * S[0] + ny * S[1] + nz * S[2];
-      let gx = S[0] + vx, gy = S[1] + vy, gz = S[2] + vz; const gl = Math.hypot(gx, gy, gz) || 1;
+      let gx = S[0] + vx, gy = S[1] + vy, gz = S[2] + vz; const gl = Math.sqrt(gx * gx + gy * gy + gz * gz) || 1;
       const ng = (nx * gx + ny * gy + nz * gz) / gl; specS = ng > 0 && ns > 0 ? mat.spec * specK * ng ** mat.gloss : 0;
     }
     const SI = this.sunInk, SK = this.skyInk, GI = this.groundInk;
@@ -117,29 +141,56 @@ class Painter {
     }
   }
   // Put a mesh's visible quads in the list. shear leans points sideways by height (the body's sway).
+  // Most of a figure is out of the frame close up, so the mesh is tested first as one ball, then
+  // in blocks of 8 by 8 quads (their balls measured once, bounds()); only the points of blocks
+  // that may show are turned into the camera, and only those of quads that face it are lit. The
+  // quads kept, and their order, are exactly those the test of every quad alone would keep.
   mesh(fr, m, mat, shear = 0, bias = 0) {
     const { nS, nT, wrap, P, N: Nl } = m, cols = wrap ? nT : nT + 1, rows = nS + 1, NV = rows * cols;
-    if (!m.C || m.C.length !== NV * 3) { m.C = new Float64Array(NV * 3); m.S = new Float64Array(NV * 2); m.Nc = new Float64Array(NV * 3); m.L = new Float64Array(NV * 3); m.lf = new Uint8Array(NV); }
-    const C = m.C, S = m.S, Nc = m.Nc, L = m.L, lf = m.lf;
+    if (!m.C || m.C.length !== NV * 3) {
+      m.C = new Float64Array(NV * 3); m.S = new Float64Array(NV * 2); m.Nc = new Float64Array(NV * 3); m.L = new Float64Array(NV * 3); m.lf = new Uint8Array(NV);
+      m.seen = new Int32Array(NV); m.quads = new Array(nS * nT); m.css = new Array(NV).fill(null); m.turn = 0; bounds(m);
+    }
+    // Points and quads of this turn carry its number: nothing is cleared between frames.
+    const turn = m.turn = m.turn + 1 | 0, grow = Math.abs(shear) + 1e-9;
+    m.fr = fr; m.shear = shear; m.kept = 0;
+    if (this.outside(fr, m.ball, 0, grow)) return m;
+    const C = m.C, S = m.S, Nc = m.Nc, L = m.L, lf = m.lf, seen = m.seen, quads = m.quads, blocks = m.blocks, nbT = m.nbT, show = m.show, css = m.css;
+    for (let k = 0, n = show.length; k < n; k++) show[k] = this.outside(fr, blocks, 4 * k, grow) ? 0 : 1;
     const { o, X, Y, Z } = fr, F = this.F, cx = this.cx, cy = this.cy;
-    for (let k = 0; k < NV; k++) {
+    const o0 = o[0], o1 = o[1], o2 = o[2], X0 = X[0], X1 = X[1], X2 = X[2], Y0 = Y[0], Y1 = Y[1], Y2 = Y[2], Z0 = Z[0], Z1 = Z[1], Z2 = Z[2];
+    const place = k => {
+      seen[k] = turn; lf[k] = 0;
       let x = P[3 * k]; const y = P[3 * k + 1], z = P[3 * k + 2];
       if (shear) x += shear * (z < .85 ? 0 : z > 1.4 ? 1 : (z - .85) / .55);
-      const c0 = o[0] + X[0] * x + Y[0] * y + Z[0] * z, c1 = o[1] + X[1] * x + Y[1] * y + Z[1] * z, c2 = o[2] + X[2] * x + Y[2] * y + Z[2] * z;
+      const c0 = o0 + X0 * x + Y0 * y + Z0 * z, c1 = o1 + X1 * x + Y1 * y + Z1 * z, c2 = o2 + X2 * x + Y2 * y + Z2 * z;
       C[3 * k] = c0; C[3 * k + 1] = c1; C[3 * k + 2] = c2;
       S[2 * k] = cx + c0 * F / c2; S[2 * k + 1] = cy + c1 * F / c2;
       const nx = Nl[3 * k], ny = Nl[3 * k + 1], nz = Nl[3 * k + 2];
-      Nc[3 * k] = X[0] * nx + Y[0] * ny + Z[0] * nz; Nc[3 * k + 1] = X[1] * nx + Y[1] * ny + Z[1] * nz; Nc[3 * k + 2] = X[2] * nx + Y[2] * ny + Z[2] * nz;
-      lf[k] = 0;
-    }
-    const near = this.near, w = this.w, h = this.h, quads = m.quads = new Array(nS * nT), box = this.box, ink = m.ink, spec = m.spec;
-    const lit = (k, back) => {
-      const want = back ? 2 : 1; if (lf[k] === want) return; lf[k] = want;
-      const sg = back ? -1 : 1;
-      this.light(back ? mat.inner : ink, back ? 0 : 3 * k, sg * Nc[3 * k], sg * Nc[3 * k + 1], sg * Nc[3 * k + 2], C[3 * k], C[3 * k + 1], C[3 * k + 2], mat, spec && !back ? spec[k] : 1, L, 3 * k);
+      Nc[3 * k] = X0 * nx + Y0 * ny + Z0 * nz; Nc[3 * k + 1] = X1 * nx + Y1 * ny + Z1 * nz; Nc[3 * k + 2] = X2 * nx + Y2 * ny + Z2 * nz;
     };
-    for (let i = 0; i < nS; i++) for (let j = 0; j < nT; j++) {
+    const near = this.near, w = this.w, h = this.h, box = this.box, ink = m.ink, spec = m.spec, items = this.items, first = items.length;
+    const inner = mat.inner, innerRows = m.innerRows, rowBias = m.rowBias, texMask = m.texMask && m.texAlpha > 0 ? m.texMask : null, texAlpha = m.texAlpha;
+    const gain = this.gain, flat = mat.flat || null;
+    const lit = (k, back) => {
+      const want = back ? 2 : 1; if (lf[k] === want) return; lf[k] = want; css[k] = null;
+      const sg = back ? -1 : 1;
+      this.light(back ? inner : ink, back ? 0 : 3 * k, sg * Nc[3 * k], sg * Nc[3 * k + 1], sg * Nc[3 * k + 2], C[3 * k], C[3 * k + 1], C[3 * k + 2], mat, spec && !back ? spec[k] : 1, L, 3 * k);
+      if (!gain) return;
+      L[3 * k] *= gain[0]; L[3 * k + 1] *= gain[1]; L[3 * k + 2] *= gain[2];
+      // The lead hand evens out to the skin's tone, from the middle of the frame it will fill: by
+      // how far from the middle of that frame the point will be (in half-diagonals of it).
+      if (flat && !back) {
+        const dx = C[3 * k] - flat.x, dy = C[3 * k + 1] - flat.y, deep = flat.d + C[3 * k + 2] - flat.z;
+        let f = (flat.reach - Math.sqrt(dx * dx + dy * dy) * flat.k / (deep > flat.d * .3 ? deep : flat.d * .3)) / flat.band;
+        if (f > 0) { if (f > 1) f = 1; const to = flat.to; L[3 * k] += (to[0] - L[3 * k]) * f; L[3 * k + 1] += (to[1] - L[3 * k + 1]) * f; L[3 * k + 2] += (to[2] - L[3 * k + 2]) * f; }
+      }
+    };
+    for (let i = 0; i < nS; i++) for (let j = 0, row = (i >> 3) * nbT; j < nT; j++) {
+      // A block out of the picture: on to the next one along the row.
+      if (!show[row + (j >> 3)]) { j |= 7; continue; }
       const j1 = wrap ? (j + 1) % nT : j + 1, k0 = i * cols + j, k1 = (i + 1) * cols + j, k2 = (i + 1) * cols + j1, k3 = i * cols + j1;
+      if (seen[k0] !== turn) place(k0); if (seen[k1] !== turn) place(k1); if (seen[k2] !== turn) place(k2); if (seen[k3] !== turn) place(k3);
       const z0 = C[3 * k0 + 2], z1 = C[3 * k1 + 2], z2 = C[3 * k2 + 2], z3 = C[3 * k3 + 2];
       if (z0 <= near || z1 <= near || z2 <= near || z3 <= near) continue;
       const x0 = S[2 * k0], x1 = S[2 * k1], x2 = S[2 * k2], x3 = S[2 * k3], y0 = S[2 * k0 + 1], y1 = S[2 * k1 + 1], y2 = S[2 * k2 + 1], y3 = S[2 * k3 + 1];
@@ -154,21 +205,27 @@ class Painter {
       const mx = C[3 * k0] + C[3 * k1] + C[3 * k2] + C[3 * k3], my = C[3 * k0 + 1] + C[3 * k1 + 1] + C[3 * k2 + 1] + C[3 * k3 + 1], mz = z0 + z1 + z2 + z3;
       const back = gx * mx + gy * my + gz * mz > 0;
       // Linings show only through openings: elsewhere a back face is always covered.
-      if (back && (!mat.inner || (m.innerRows && !m.innerRows[i]))) continue;
+      if (back && (!inner || (innerRows && !innerRows[i]))) continue;
       lit(k0, back); lit(k1, back); lit(k2, back); lit(k3, back);
-      const q = { z: mz / 4 - bias - (m.rowBias ? m.rowBias[i] : 0), m, k0, k1, k2, k3, back, tex: m.texMask && m.texAlpha > 0 ? m.texMask[i * nT + j] * m.texAlpha : 0 };
-      box[0] = Math.min(box[0], x0, x1, x2, x3); box[1] = Math.min(box[1], y0, y1, y2, y3); box[2] = Math.max(box[2], x0, x1, x2, x3); box[3] = Math.max(box[3], y0, y1, y2, y3);
-      quads[i * nT + j] = q; this.items.push(q);
+      // One record for each quad, kept from frame to frame.
+      const id = i * nT + j, q = quads[id] || (quads[id] = { z: 0, m, k0, k1, k2, k3, back: false, tex: 0, turn: 0 });
+      q.z = mz / 4 - bias - (rowBias ? rowBias[i] : 0); q.back = back; q.tex = texMask ? texMask[id] * texAlpha : 0; q.turn = turn;
+      if (x0 < box[0]) box[0] = x0; if (x1 < box[0]) box[0] = x1; if (x2 < box[0]) box[0] = x2; if (x3 < box[0]) box[0] = x3;
+      if (y0 < box[1]) box[1] = y0; if (y1 < box[1]) box[1] = y1; if (y2 < box[1]) box[1] = y2; if (y3 < box[1]) box[1] = y3;
+      if (x0 > box[2]) box[2] = x0; if (x1 > box[2]) box[2] = x1; if (x2 > box[2]) box[2] = x2; if (x3 > box[2]) box[2] = x3;
+      if (y0 > box[3]) box[3] = y0; if (y1 > box[3]) box[3] = y1; if (y2 > box[3]) box[3] = y2; if (y3 > box[3]) box[3] = y3;
+      items.push(q);
     }
-    m.fr = fr; m.shear = shear;
+    m.kept = items.length - first;
     return m;
   }
   // The quad under a point (s, t) of a mesh, if it is drawn.
   host(m, s, t) {
-    if (!m.quads) return null;
+    if (!m.kept) return null;
     if (m.inv) [s, t] = m.inv(s, t);
     const i = Math.min(m.nS - 1, Math.max(0, Math.floor(s * m.nS))), j = m.wrap ? ((Math.floor(t * m.nT) % m.nT) + m.nT) % m.nT : Math.min(m.nT - 1, Math.max(0, Math.floor(t * m.nT)));
-    return m.quads[i * m.nT + j] || null;
+    const q = m.quads[i * m.nT + j];
+    return q && q.turn === m.turn ? q : null;
   }
   // A point on a mesh's surface in camera space.
   on(m, s, t) {
@@ -179,53 +236,76 @@ class Painter {
   flush(ctx, alpha) {
     const items = this.items.sort((a, b) => b.z - a.z);
     ctx.save(); ctx.globalAlpha = alpha; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-    const ks = [0, 0, 0, 0], sx = [0, 0, 0, 0], sy = [0, 0, 0, 0];
-    for (const q of items) {
+    for (let n = 0, N = items.length; n < N; n++) {
+      const q = items[n];
       if (q.draw) { q.draw(ctx, alpha); ctx.globalAlpha = alpha; continue; }
-      const { S, L } = q.m; ks[0] = q.k0; ks[1] = q.k1; ks[2] = q.k2; ks[3] = q.k3;
-      let mx = 0, my = 0;
-      for (let k = 0; k < 4; k++) { sx[k] = S[2 * ks[k]]; sy[k] = S[2 * ks[k] + 1]; mx += sx[k] / 4; my += sy[k] / 4; }
-      let span = 0;
-      for (let k = 0; k < 4; k++) span = Math.max(span, Math.abs(sx[k] - mx) + Math.abs(sy[k] - my));
+      const m = q.m, S = m.S, L = m.L, css = m.css, k0 = q.k0, k1 = q.k1, k2 = q.k2, k3 = q.k3;
+      const x0 = S[2 * k0], y0 = S[2 * k0 + 1], x1 = S[2 * k1], y1 = S[2 * k1 + 1], x2 = S[2 * k2], y2 = S[2 * k2 + 1], x3 = S[2 * k3], y3 = S[2 * k3 + 1];
+      const mx = x0 / 4 + x1 / 4 + x2 / 4 + x3 / 4, my = y0 / 4 + y1 / 4 + y2 / 4 + y3 / 4;
+      const span = Math.max(Math.abs(x0 - mx) + Math.abs(y0 - my), Math.abs(x1 - mx) + Math.abs(y1 - my), Math.abs(x2 - mx) + Math.abs(y2 - my), Math.abs(x3 - mx) + Math.abs(y3 - my));
       // Two triangles, each shaded by a gradient that matches its three corners exactly (for
       // brightness), so shading runs on smoothly across every edge. Each grows half a pixel.
       if (span < 2.5) {
-        const a = 3 * ks[0], b = 3 * ks[1], c = 3 * ks[2], d = 3 * ks[3];
+        const a = 3 * k0, b = 3 * k1, c = 3 * k2, d = 3 * k3;
         ctx.fillStyle = css3((L[a] + L[b] + L[c] + L[d]) / 4, (L[a + 1] + L[b + 1] + L[c + 1] + L[d + 1]) / 4, (L[a + 2] + L[b + 2] + L[c + 2] + L[d + 2]) / 4);
         const grow = span > 0 ? 1 + .6 / span : 1;
         ctx.beginPath();
-        for (let k = 0; k < 4; k++) { const x = mx + (sx[k] - mx) * grow, y = my + (sy[k] - my) * grow; if (k) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
+        ctx.moveTo(mx + (x0 - mx) * grow, my + (y0 - my) * grow); ctx.lineTo(mx + (x1 - mx) * grow, my + (y1 - my) * grow);
+        ctx.lineTo(mx + (x2 - mx) * grow, my + (y2 - my) * grow); ctx.lineTo(mx + (x3 - mx) * grow, my + (y3 - my) * grow);
         ctx.fill();
-      } else { tri(ctx, L, ks, sx, sy, 0, 1, 2); tri(ctx, L, ks, sx, sy, 0, 2, 3); }
-      if (q.tex > .01) { ctx.beginPath(); for (let k = 0; k < 4; k++) { if (k) ctx.lineTo(sx[k], sy[k]); else ctx.moveTo(sx[k], sy[k]); } texture(ctx, q, alpha); }
+      } else { tri(ctx, L, css, x0, y0, x1, y1, x2, y2, k0, k1, k2); tri(ctx, L, css, x0, y0, x2, y2, x3, y3, k0, k2, k3); }
+      if (q.tex > .01) { ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(x3, y3); texture(ctx, q, alpha); }
     }
     ctx.restore();
   }
 }
-function grown(ctx, x, y, px, py, qx, qy) {
-  let ux = px - x, uy = py - y, vx = qx - x, vy = qy - y; const lu = Math.hypot(ux, uy) || 1, lv = Math.hypot(vx, vy) || 1;
-  ux /= lu; uy /= lu; vx /= lv; vy /= lv;
-  let bx = ux + vx, by = uy + vy; const lb = Math.hypot(bx, by) || 1; bx /= lb; by /= lb;
-  const half = Math.sqrt(Math.max(1e-6, (1 - (ux * vx + uy * vy)) / 2)), d = Math.min(2.5, .5 / half);
-  const X = x - bx * d, Y = y - by * d;
-  if (ctx.__first) { ctx.moveTo(X, Y); ctx.__first = false; } else ctx.lineTo(X, Y);
+// The balls a mesh is culled by (Painter.mesh): one round all of it, and one round each block of
+// 8 by 8 quads, [x, y, z, radius] in the mesh's own coordinates. Measured once.
+function bounds(m) {
+  const { nS, nT, wrap, P } = m, cols = wrap ? nT : nT + 1, nbS = Math.ceil(nS / 8), nbT = Math.ceil(nT / 8);
+  const ball = (i0, i1, j0, j1, out, at) => {
+    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) { const k = 3 * (i * cols + (wrap ? j % nT : j)), x = P[k], y = P[k + 1], z = P[k + 2];
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, cz = (z0 + z1) / 2; let r = 0;
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) { const k = 3 * (i * cols + (wrap ? j % nT : j)); r = Math.max(r, Math.hypot(P[k] - cx, P[k + 1] - cy, P[k + 2] - cz)); }
+    out[at] = cx; out[at + 1] = cy; out[at + 2] = cz; out[at + 3] = r * 1.000001 + 1e-9;
+  };
+  m.ball = new Float64Array(4); ball(0, nS, 0, nT, m.ball, 0);
+  m.nbT = nbT; m.blocks = new Float64Array(nbS * nbT * 4); m.show = new Uint8Array(nbS * nbT);
+  for (let a = 0; a < nbS; a++) for (let b = 0; b < nbT; b++) ball(8 * a, Math.min(nS, 8 * a + 8), 8 * b, Math.min(nT, 8 * b + 8), m.blocks, 4 * (a * nbT + b));
 }
-function tri(ctx, L, ks, sx, sy, i, j, k) {
-  const ax = sx[i], ay = sy[i], bx = sx[j], by = sy[j], cx = sx[k], cy = sy[k], A = 3 * ks[i], B = 3 * ks[j], C = 3 * ks[k];
+// A corner of a triangle moved out along its bisector, so each edge moves out half a pixel
+// (mitred, at most 2.5 pixels) and neighbours overlap: left in GX, GY.
+let GX = 0, GY = 0;
+function grown(x, y, px, py, qx, qy) {
+  let ux = px - x, uy = py - y, vx = qx - x, vy = qy - y; const lu = Math.sqrt(ux * ux + uy * uy) || 1, lv = Math.sqrt(vx * vx + vy * vy) || 1;
+  ux /= lu; uy /= lu; vx /= lv; vy /= lv;
+  let bx = ux + vx, by = uy + vy; const lb = Math.sqrt(bx * bx + by * by) || 1; bx /= lb; by /= lb;
+  const half = Math.sqrt(Math.max(1e-6, (1 - (ux * vx + uy * vy)) / 2)), d = Math.min(2.5, .5 / half);
+  GX = x - bx * d; GY = y - by * d;
+}
+// A triangle with corners a, b, c on screen, lit as L has them at points ka, kb, kc. Each point's
+// color is written out once a turn (css), however many triangles meet at it.
+function tri(ctx, L, css, ax, ay, bx, by, cx, cy, ka, kb, kc) {
+  const A = 3 * ka, B = 3 * kb, C = 3 * kc;
   const la = L[A] * .3 + L[A + 1] * .59 + L[A + 2] * .11, lb = L[B] * .3 + L[B + 1] * .59 + L[B + 2] * .11, lc = L[C] * .3 + L[C + 1] * .59 + L[C + 2] * .11;
   const det = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
   if (Math.abs(det) < .05) return;
-  // Each edge moves out half a pixel (corners mitred, at most 2.5 pixels), so neighbours overlap.
-  ctx.beginPath(); ctx.__first = true; grown(ctx, ax, ay, bx, by, cx, cy); grown(ctx, bx, by, cx, cy, ax, ay); grown(ctx, cx, cy, ax, ay, bx, by);
+  ctx.beginPath(); grown(ax, ay, bx, by, cx, cy); ctx.moveTo(GX, GY); grown(bx, by, cx, cy, ax, ay); ctx.lineTo(GX, GY); grown(cx, cy, ax, ay, bx, by); ctx.lineTo(GX, GY);
   let gx = ((lb - la) * (cy - ay) - (lc - la) * (by - ay)) / det, gy = ((bx - ax) * (lc - la) - (cx - ax) * (lb - la)) / det;
-  const gl = Math.hypot(gx, gy);
+  const gl = Math.sqrt(gx * gx + gy * gy);
   if (gl * Math.max(Math.abs(bx - ax) + Math.abs(by - ay), Math.abs(cx - ax) + Math.abs(cy - ay)) < .006) {
     ctx.fillStyle = css3((L[A] + L[B] + L[C]) / 3, (L[A + 1] + L[B + 1] + L[C + 1]) / 3, (L[A + 2] + L[B + 2] + L[C + 2]) / 3); ctx.fill(); return;
   }
   gx /= gl; gy /= gl;
-  const ta = 0, tb = (bx - ax) * gx + (by - ay) * gy, tc = (cx - ax) * gx + (cy - ay) * gy, t0 = Math.min(ta, tb, tc), t1 = Math.max(ta, tb, tc), span = t1 - t0 || 1;
+  const tb = (bx - ax) * gx + (by - ay) * gy, tc = (cx - ax) * gx + (cy - ay) * gy, t0 = Math.min(0, tb, tc), t1 = Math.max(0, tb, tc), span = t1 - t0 || 1;
   const grad = ctx.createLinearGradient(ax + gx * t0, ay + gy * t0, ax + gx * t1, ay + gy * t1);
-  for (const [t, I] of [[ta, A], [tb, B], [tc, C]].sort((p, q) => p[0] - q[0])) grad.addColorStop(clamp((t - t0) / span), ink3(L, I));
+  // The corners' colors along the gradient, in order (those level with each other, as given).
+  let ta = 0, tm = tb, tz = tc, ia = ka, im = kb, iz = kc, t, i;
+  if (tm < ta) { t = ta; ta = tm; tm = t; i = ia; ia = im; im = i; }
+  if (tz < tm) { t = tm; tm = tz; tz = t; i = im; im = iz; iz = i; if (tm < ta) { t = ta; ta = tm; tm = t; i = ia; ia = im; im = i; } }
+  grad.addColorStop(clamp((ta - t0) / span), css[ia] || (css[ia] = ink3(L, 3 * ia))); grad.addColorStop(clamp((tm - t0) / span), css[im] || (css[im] = ink3(L, 3 * im))); grad.addColorStop(clamp((tz - t0) / span), css[iz] || (css[iz] = ink3(L, 3 * iz)));
   ctx.fillStyle = grad; ctx.fill();
 }
 // The skin's furrows as a repeating tile in the hand's own millimeters, mapped onto a quad by
@@ -278,7 +358,8 @@ function texture(ctx, q, alpha) {
   ctx.globalAlpha = alpha * q.tex; ctx.fillStyle = pat; ctx.fill(); ctx.globalAlpha = alpha;
 }
 const byte = x => x <= 0 ? 0 : x >= 1 ? 255 : Math.round(x * 255);
-const css3 = (r, g, b) => `rgb(${byte(r)},${byte(g)},${byte(b)})`;
+const HEX = Array.from({ length: 256 }, (_, i) => (i < 16 ? '0' : '') + i.toString(16));
+const css3 = (r, g, b) => '#' + HEX[byte(r)] + HEX[byte(g)] + HEX[byte(b)];
 const ink3 = (L, i) => css3(L[i], L[i + 1], L[i + 2]);
 const css = c => css3(c[0], c[1], c[2]);
 
@@ -563,6 +644,32 @@ function dorsumMesh(mirror, k, poseName) {
     return dorsum;
   });
 }
+// Where the explorer goes into the back of the hand, in the hand's frame (handPoint).
+const DIVE = [-.036, 0, DORSUM_TOP(-.036, 0)];
+// The exposure that brings the back of the lead hand to the skin's tone (light.even): the skin's
+// lit color round the point the explorer goes in at is worked out (five points, 1.5 cm apart),
+// and each of red, green and blue gets the gain that would take it to the tone, by the share the
+// frame has closed on the hand. Every lit point of the walker, his lead and his dog is
+// multiplied by it, as one exposure, so the hand never stands apart from his sleeve.
+const lit3 = [0, 0, 0];
+// Those five points on the skin and the way it faces at each: [x, y, z, normal], in the hand's frame.
+const DIVE_ROUND = [[0, 0], [.015, 0], [-.015, 0], [0, .015], [0, -.015]].map(([dx, dy]) => {
+  const x = DIVE[0] + dx, y = dy, e = .002;
+  return [x, y, DORSUM_TOP(x, y), ...unit3([-(DORSUM_TOP(x + e, y) - DORSUM_TOP(x - e, y)) / (2 * e), -(DORSUM_TOP(x, y + e) - DORSUM_TOP(x, y - e)) / (2 * e), 1])];
+});
+function exposure(pt, actor) {
+  const E = pt.even;
+  if (!E || !(E.gain > 0)) return null;
+  const H = handFrame(actor), fr = pt.frame(actor.hand, H.a, H.b, H.n), { X, Y, Z } = fr;
+  let r = 0, g = 0, b = 0;
+  for (const [x, y, z, nx, ny, nz] of DIVE_ROUND) {
+    const c = pt.cam(fr, [x, y, z]);
+    pt.light(SKIN, 0, X[0] * nx + Y[0] * ny + Z[0] * nz, X[1] * nx + Y[1] * ny + Z[1] * nz, X[2] * nx + Y[2] * ny + Z[2] * nz, c[0], c[1], c[2], SKIN_MAT, 1, lit3, 0);
+    r += lit3[0] / 5; g += lit3[1] / 5; b += lit3[2] / 5;
+  }
+  const k = E.gain, to = E.tone, gain = (now, want) => 1 + (clamp(want / Math.max(.02, now), .3, 4) - 1) * k;
+  return [gain(r, to[0]), gain(g, to[1]), gain(b, to[2])];
+}
 function handParts(pt, fr, poseName, mirror) {
   const tb = handTubes(poseName, mirror), lvl = (c, L, n) => partLevel(pt, fr, c, L, n);
   const dorsum = dorsumMesh(mirror, lvl([-.05, 0, .01], .15, 40), poseName);
@@ -576,7 +683,7 @@ function handParts(pt, fr, poseName, mirror) {
 
 // Lines on the hand from close up: creases over the knuckles, veins, fine hairs, nails, and the
 // crossing lines of the skin's surface, which the shared zoom continues below about 4 cm.
-function handDetail(pt, H, parts, px, mirror) {
+function handDetail(pt, H, parts, px, mirror, veins = 1, furrows = 1) {
   const fine = ease((px - 160) / 260);
   if (fine <= 0) return;
   const { dorsum, fingers, thumb } = parts, wid = (m, k) => z => m * pt.F / z * k;
@@ -609,8 +716,9 @@ function handDetail(pt, H, parts, px, mirror) {
     const path = [];
     for (let q = 1; q < path0.length; q++) for (let r = 0; r < 5; r++) { const g = r / 5, a = path0[q - 1], b = path0[q]; path.push(dorsumST(lerp(a[0], b[0], g), lerp(a[1], b[1], g) + .0008 * Math.sin(q * 2 + r))); }
     path.push(dorsumST(...path0[path0.length - 1]));
-    drawOn(pt, dorsum, path, { ink: '#8393ac', alpha: .12 * fine, width: wid(.0026, 1) });
-    drawOn(pt, dorsum, path.map(([s, t]) => [s, t - .006]), { ink: '#f3cdb0', alpha: .035 * fine, width: wid(.001, 1) });
+    if (veins <= 0) continue;
+    drawOn(pt, dorsum, path, { ink: '#8393ac', alpha: .12 * fine * veins, width: wid(.0026, 1) });
+    drawOn(pt, dorsum, path.map(([s, t]) => [s, t - .006]), { ink: '#f3cdb0', alpha: .035 * fine * veins, width: wid(.001, 1) });
   }
   // Fine hairs on the back of the hand, lying distally and toward the little finger's side,
   // denser toward the wrist (terminal hairs about 0.05 mm thick, 5 to 9 mm long).
@@ -625,9 +733,17 @@ function handDetail(pt, H, parts, px, mirror) {
   // The skin's surface: shallow furrows in three directions, about 0.45 mm apart, making the
   // small diamonds seen on the back of a hand (microrelief; Lagarde and others, Skin Res.
   // Technol. 2005), painted into the back of the hand's own quads as a texture.
-  dorsum.texAlpha = ease((px - 900) / 1400);
+  dorsum.texAlpha = ease((px - 900) / 1400) * furrows;
 }
-function paintHand(pt, H, poseName, mirror, sleeve) {
+// lead: the hand the explorer goes into. Its skin evens out to the skin's tone as the frame closes
+// on it (light.even.flat), by where each point will be in the frame that is 6 cm on its shorter
+// side, the camera having come down its line of sight to the point it goes in at: wholly within a
+// reach of that frame's middle, not at all 1.6 of its half-diagonals beyond the reach, the reach
+// growing from nothing to 1.2 half-diagonals. So all of the hand that will be in that frame is
+// the tone by then, however the view is turned; what will be out of it (the knuckles, the
+// fingers) keeps most of its shading while it is in the frame; and no point evens out in fewer
+// than six steps of the zoom. Its veins, which the skin's own drawing does not have, fade with it.
+function paintHand(pt, H, poseName, mirror, sleeve, lead = false) {
   const fr = pt.frame(H.origin, H.a, H.b, H.n), c = pt.cam(fr, [-.03, 0, .01]), px = pt.px(c, .19);
   if (px < 1.2) return null;
   if (px < 10) { // a few pixels: a single shaded blob
@@ -635,17 +751,25 @@ function paintHand(pt, H, poseName, mirror, sleeve) {
     return { fr, px };
   }
   const parts = handParts(pt, fr, poseName, mirror);
-  pt.mesh(fr, parts.dorsum, SKIN_MAT);
+  const even = lead && pt.gain && pt.even.flat > 0 ? pt.even.flat : 0, band = 1.6;
+  let skin = SKIN_MAT;
+  if (even) {
+    // The point the explorer goes in at, in the camera; the camera's distance from it in that last
+    // frame (city.js lensFor); and pixels there for a half-diagonal of the frame.
+    const D = pt.cam(fr, DIVE), wide = .06 * Math.max(1, pt.w / pt.h);
+    skin = { ...SKIN_MAT, flat: { x: D[0], y: D[1], z: D[2], d: wide * pt.F / pt.w, k: pt.F / (Math.hypot(pt.w, pt.h) / 2), band, reach: (1.2 + band) * even, to: pt.even.tone } };
+  }
+  pt.mesh(fr, parts.dorsum, skin);
   // Where the fingers meet the back of the hand, the painter needs to know which lies in front:
   // seen from the back of the hand, the back of the hand; from anywhere else, the knuckles.
   const ol = Math.hypot(...fr.o) || 1, zl = Math.hypot(...fr.Z) || 1, facing = -dot(fr.o, fr.Z) / ol / zl;
   const fingerBias = lerp(.008, -.006, ease((facing - .2) / .2));
-  for (const f of parts.fingers) pt.mesh(fr, f.m, SKIN_MAT, 0, fingerBias);
-  pt.mesh(fr, parts.thumb.m, SKIN_MAT, 0, fingerBias + .002);
+  for (const f of parts.fingers) pt.mesh(fr, f.m, skin, 0, fingerBias);
+  pt.mesh(fr, parts.thumb.m, skin, 0, fingerBias + .002);
   if (sleeve) pt.mesh(fr, parts.sleeve, JACKET);
   // Ribbing round the cuff.
   if (sleeve && px > 220) for (let q = 0; q < 40; q++) { const t = q / 40; drawOn(pt, parts.sleeve, [[.9, t], [1, t]], { ink: '#20323f', alpha: .35 * ease((px - 220) / 300), width: z => .002 * pt.F / z }); }
-  handDetail(pt, H, parts, px, mirror);
+  handDetail(pt, H, parts, px, mirror, 1 - even, lead && pt.gain ? 1 - pt.even.plain : 1);
   return { fr, px, parts };
 }
 
@@ -1085,6 +1209,7 @@ export function drawWalker(ctx, actor, at, scr, near, focal, w, h, alpha) {
   const mid = pt.cam(body, [0, 0, 1]), tall = pt.px(mid, 1.78);
   // Far away a few strokes are enough, and cheap.
   if (tall < 24 && mid[2] > near * 4) return drawTiny(ctx, actor, at, scr, near, focal, w, h, alpha);
+  pt.gain = exposure(pt, actor);
   const B = bodyParts(detailFor(tall));
   for (const p of B.parts) pt.mesh(body, p.m, p.mat, sway, p.bias || 0);
   // The sleeves, cut each frame, as finely as their nearest part needs.
@@ -1114,7 +1239,7 @@ export function drawWalker(ctx, actor, at, scr, near, focal, w, h, alpha) {
   // The hand round his coffee cup, and the one round the lead.
   paintHand(pt, RH, 'cup', -1, false);
   if (globalThis.SCALE_STREET_DETAIL !== false) paintCup(pt, RH);
-  paintHand(pt, H, 'fist', 1, false);
+  paintHand(pt, H, 'fist', 1, false, true);
   paintClothes(pt, B, arms, tall);
   if (actor.dog) paintLead(pt, H, collarPoint(actor.dog, actor.dog.time ?? actor.time ?? 0));
   if (!pt.items.length) return null;
@@ -1203,7 +1328,10 @@ function dogParts(k) {
   parts.nose = tubeMesh(nose, cut(5, k, 3), cut(10, k, 6), () => DOG_NOSE);
   parts.eyes = [-1, 1].map(side => tubeMesh(tube([[.03, side * .029, .014], [.036, side * .03, .014]], [[.0085, .0085], [.0085, .0085]], [0, 0, 1], { samples: 8 }), cut(5, k, 3), cut(10, k, 6), () => DOG_EYE));
   const paw = tube([[-.008, 0, -.002], [.022, 0, -.006]], [[.019, .015], [.018, .011]], [0, 1, 0], { samples: 10, shape: .85 });
-  parts.paw = tubeMesh(paw, cut(6, k, 3), cut(10, k, 5), () => WHITE);
+  // One mesh for each paw: a mesh holds where it was last drawn, so one shared by the four legs
+  // drew all four paws on the last leg.
+  const pawMesh = tubeMesh(paw, cut(6, k, 3), cut(10, k, 5), () => WHITE);
+  parts.paws = [0, 1, 2, 3].map(() => ({ ...pawMesh }));
   dogCache.set(k, parts);
   return parts;
 }
@@ -1251,7 +1379,7 @@ function paintDog(pt, t) {
   // Legs, trotting, each one tube from inside the body to the paw: the front legs straight
   // down through the elbow and wrist; the hind legs with a full thigh, the knee forward and the
   // hock bent back. Paws big, as a puppy's are.
-  for (const [x0, side, ph, hind] of [[.07, -1, 0, false], [.07, 1, Math.PI, false], [-.085, -1, Math.PI, true], [-.085, 1, 0, true]]) {
+  for (const [x0, side, ph, hind, paw] of [[.07, -1, 0, false, 0], [.07, 1, Math.PI, false, 1], [-.085, -1, Math.PI, true, 2], [-.085, 1, 0, true, 3]]) {
     const g = t.gait + ph, fwd = Math.sin(g) * P.step, lift = Math.max(0, Math.cos(g)) * P.step * .55, y = side * .042;
     const pts = hind
       ? [[x0 + .005, y * .85, .21 + trot], [x0 + .036 + fwd * .3, y * 1.1, .128], [x0 - .034 + fwd * .7, y, .064 + lift * .5], [x0 - .022 + fwd, y, .017 + lift]]
@@ -1260,7 +1388,7 @@ function paintDog(pt, t) {
     const leg = tube(pts, radii, [0, 1, 0], { samples: 24, capEnd: true, fillet: 1.3 }), nS = cut(14, lk, 5), m = tubeMesh(leg, nS, cut(12, lk, 7), (s, tt) => coat(hind ? 'thigh' : 'leg', leg.fn(s, tt), s, tt));
     m.rowBias = Float64Array.from({ length: nS }, (_, i) => i < nS * .3 ? -.01 : 0);
     pt.mesh(fr, m, FUR, 0, .004);
-    pt.mesh(sub3(pts[3], [1, 0, 0], [0, 1, 0], [0, 0, 1]), parts.paw, FUR);
+    pt.mesh(sub3(pts[3], [1, 0, 0], [0, 1, 0], [0, 0, 1]), parts.paws[paw], FUR);
   }
   // Tail, carried up and wagging, its tip white.
   const tail = tube([[-.125, 0, .25 + trot], [-.165, P.wag * .4, .31 + trot], [-.182, P.wag * .8, .37 + trot], [-.175, P.wag, .415 + trot]], [[.021, .022], [.015, .015], [.011, .011], [.008, .008]], [0, 1, 0], { samples: 20, fillet: 2 });
@@ -1282,7 +1410,10 @@ function paintDog(pt, t) {
 }
 // The puppy. Returns his box on screen and where his nose is, or null when he is out of view.
 export function drawDog(ctx, t, at, near, focal, w, h, alpha) {
-  const pt = new Painter(at, w, h, focal, near), d = paintDog(pt, t);
+  const pt = new Painter(at, w, h, focal, near);
+  // In his master's exposure (the walker rides along with the dog: dogWalk).
+  if (t.walker) pt.gain = exposure(pt, t.walker);
+  const d = paintDog(pt, t);
   if (!d || !pt.items.length) return null;
   pt.flush(ctx, alpha);
   return { box: pt.box, k: focal / Math.max(near, d.head[2]), nose: d.nose[2] > near ? pt.scr(d.nose) : null };

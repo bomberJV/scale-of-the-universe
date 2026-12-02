@@ -157,10 +157,17 @@ const redInk = (() => {
       const y = clamp(ay + sy * rise * far, room.top + LINE / 2 + PY, h - room.bottom - bh + LINE / 2 + PY);
       const bx = left - PX, by = y - LINE / 2 - PY;
       if (!free(bx, by, bw, bh)) continue;
-      take(bx, by, bw, bh); Kept.at = k;
-      const a = alpha * shown(Kept), end = left < ax ? bx + bw : bx;      // the plate's near side
-      leader(ctx, ax, ay, end + (left < ax ? 8 : -8), y, end, a); dot(ctx, ax, ay, a);
-      lines_(ctx, lines, left, y, a, strong, tw);
+      take(bx, by, bw, bh);
+      // A name that has to change sides (another name has taken its place, or the frame's edge
+      // has) glides to its new place over a fifth of a second: it used to jump there in a frame.
+      const ox = left - ax, oy = y - ay, was = Kept.seen !== undefined && frames - Kept.seen <= 3; let gx = 0, gy = 0;
+      if (was && Kept.at !== k) { Kept.fromX = Kept.dx; Kept.fromY = Kept.dy; Kept.moved = now; }
+      if (was && Kept.moved !== undefined && now - Kept.moved < 220) { const u = (now - Kept.moved) / 220, e = 1 - u * u * (3 - 2 * u); gx = (Kept.fromX - ox) * e; gy = (Kept.fromY - oy) * e; fading = true; }
+      Kept.at = k; Kept.dx = ox + gx; Kept.dy = oy + gy; Kept.seen = frames;
+      const L = left + gx, Y = y + gy, BX = L - PX;
+      const a = alpha * shown(Kept), end = L < ax ? BX + bw : BX;         // the plate's near side
+      leader(ctx, ax, ay, end + (L < ax ? 8 : -8), Y, end, a); dot(ctx, ax, ay, a);
+      lines_(ctx, lines, L, Y, a, strong, tw);
       ctx.restore(); return true;
     }
     ctx.restore(); return false;

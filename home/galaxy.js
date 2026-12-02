@@ -156,7 +156,8 @@ const milkyWay = (() => {
   const step=()=>{const next=making.next();if(next.done)made=next.value};
   const stars=()=>{while(!made)step();return made};
   if(typeof setTimeout==='function'&&typeof performance!=='undefined'){
-    const tick=()=>{const until=performance.now()+6;while(!made&&performance.now()<until)step();if(!made)setTimeout(tick,24)};
+    // (The scale page holds the building while its camera is moving near the ground: scale/app.js.)
+    const tick=()=>{if(globalThis.studioHold&&globalThis.studioHold()){setTimeout(tick,250);return}const until=performance.now()+6;while(!made&&performance.now()<until)step();if(!made)setTimeout(tick,24)};
     setTimeout(tick,400);
   }
   // Each arm's centre line, cut into short runs, for the light along it: `width` is the young

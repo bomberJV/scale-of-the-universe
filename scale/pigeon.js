@@ -1,5 +1,5 @@
 // A temporary steel crowd barrier at the south crosswalk. Coordinates match city.js:
-// u across the avenue, v up it, and z above the pavement, all in metres.
+// u across the avenue, v up it, and z above the pavement, all in meters.
 export const PERCH = Object.freeze({ left: -1.06, right: .76, u: .5, v: -9.28, top: 1.235, tube: .024 });
 export const REFUGE = Object.freeze({ front: PERCH.v - .84, back: PERCH.v + 3.2, height: .105 });
 const TAU = Math.PI * 2, REST = .104;
@@ -105,7 +105,7 @@ export function drawPerch(ctx, at, scr, near, F, w, h, tone = ink => ink) {
   ctx.restore();
 }
 
-// One bird, drawn in physical metres. Local x is forward, y is up and s is to
+// One bird, drawn in physical meters. Local x is forward, y is up and s is to
 // the bird's left. The painter sorts its feathers, wings, body and feet in depth.
 export function drawPigeon(ctx, pose, at, scr, near, F, w, h, tone = ink => ink) {
   const centre = at(pose.u, pose.v, pose.z);

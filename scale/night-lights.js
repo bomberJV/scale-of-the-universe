@@ -11,7 +11,7 @@
 // The globe is one quad: each pixel of the disc is turned back into a place on the Earth (an
 // orthographic view of a sphere), lit by the Sun's direction there, and given that place's lights.
 // The regional chart is one ground quad in the chart's own camera (city.js `view`), so the lights
-// sit on the same metres east and north of Times Square as the state and borough outlines. Without
+// sit on the same meters east and north of Times Square as the state and borough outlines. Without
 // WebGL, or after the context is lost, a small canvas is painted on the processor instead.
 //
 // Closer than about 200 km the satellite's pixels (about 750 m across, and saturated over the whole
@@ -41,10 +41,10 @@ export const assetURL = name => (globalThis.SCALE_ASSETS && globalThis.SCALE_ASS
 // Extents [west, east, south, north] in degrees and size in pixels (data/night-lights/night-lights.json).
 const NY1 = { name: 'ny-lights-1km', box: [-82, -66, 35, 47], size: [1920, 1440] };
 const NY5 = { name: 'ny-lights-500m', box: [-80, -68, 37, 45], size: [2880, 1920] };
-// The chart's ground: metres east and north of Times Square (tools/scale_boundaries.py).
+// The chart's ground: meters east and north of Times Square (tools/scale_boundaries.py).
 const HERE = { lat: 40.758, lon: -73.9855 }, M_LAT = 111200, M_LON = 111320 * Math.cos(HERE.lat * Math.PI / 180);
 // The street maps (data/street-lights/street-lights.json): squares centered on Times Square, half
-// their width in metres. The 64 m map holds its values doubled (MID_GAIN); the land map is red for
+// their width in meters. The 64 m map holds its values doubled (MID_GAIN); the land map is red for
 // land and green where the roads are known.
 const S16 = { name: 'ny-streets-16m', half: 16384 }, S64 = { name: 'ny-streets-64m', half: 65536, gain: 2 }, AREA = { name: 'ny-land-500m', half: 262144 };
 const STREET_MAPS = [S16.name, S64.name, AREA.name];
@@ -156,8 +156,8 @@ float soft(sampler2D t, vec2 u, vec2 size) {
 float sharp(vec2 u, vec2 size, float jsWeight) {
 ${derivatives ? '  vec2 f = fwidth(u) * size; return jsWeight * (1. - smoothstep(1.3, 2.6, max(f.x, f.y)));' : '  return jsWeight;'}
 }
-// The share of a pixel px metres wide covered by lines hw metres either side of every multiple of gap,
-// x metres along; once a pixel spans the gap, the lines' average share.
+// The share of a pixel px meters wide covered by lines hw meters either side of every multiple of gap,
+// x meters along; once a pixel spans the gap, the lines' average share.
 float lines(float x, float gap, float hw, float px) {
   float d = abs(fract(x / gap + .5) - .5) * gap, h = .5 * px;
   float a = clamp((min(d + h, hw) - max(d - h, -hw)) / px, 0., 1.) + clamp((min(gap - d + h, hw) - max(gap - d - h, -hw)) / px, 0., 1.);
@@ -351,7 +351,7 @@ function globalMaps(pixelsPerDegree) {
 // The tone curve: from space the lights glow (gamma near 1); closer in, the curve steepens so the
 // saturated core of New York keeps its edges, the rivers, the Sound and the roads out of it.
 // From space a pixel averages many small towns, so the curve lifts the faint ones there.
-// Over the city itself (a few points a kilometre) the whole frame is inside New York's saturated
+// Over the city itself (a few points a kilometer) the whole frame is inside New York's saturated
 // core, so the curve brings it down to a glow the streets and buildings show through.
 const tone = pixelsPerKm => {
   const x = Math.log(Math.max(1e-6, pixelsPerKm)), k = smooth(Math.log(.02), Math.log(.6), x), c = smooth(Math.log(.3), Math.log(12), x);
@@ -397,7 +397,7 @@ export function drawNightSide(ctx, w, h, x, y, r, P, alpha = 1) {
 // Below about 200 km the satellite's saturated glow gives way to the near look: far is the share of
 // the satellite's own glow (all of it above 400 km, none under 80 km); base the gain of the dim glow
 // that stays on the land between the streets (.125 at 200 km, .04 at 25 km, .015 at 3 km); roads the
-// streets' gain, coming in from 350 km, which grows with the metres a pixel spans (a pixel holds
+// streets' gain, coming in from 350 km, which grows with the meters a pixel spans (a pixel holds
 // more dark ground between lit streets the farther it is, as an exposure would); inner the share of
 // the 16 m street map (under 40 km); grid the share of the city's own Manhattan grid (under 7 km).
 const GRID_TURN = 29 * RAD;

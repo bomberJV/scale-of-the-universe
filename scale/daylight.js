@@ -171,7 +171,7 @@ export function canyonMean(a, b) {
 // The share of the haze at a distance (m): a clear winter day, seeing 25 km or so.
 export const HAZE_M = 14000;
 export const haze = d => .85 * (1 - Math.exp(-Math.max(0, d) / HAZE_M));
-// Most of the haze lies in the lowest kilometre and a half of air: a line of sight from high above
+// Most of the haze lies in the lowest kilometer and a half of air: a line of sight from high above
 // crosses only that much of it (the share of a distance that counts, for an eye at this height).
 export const HAZE_LAYER = 1500;
 export const hazeShare = altitude => Math.min(1, HAZE_LAYER / Math.max(1, altitude));

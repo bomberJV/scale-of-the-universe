@@ -63,7 +63,7 @@ export const cityViews = {
   staten: { centre: fromLonLat(40.579, -74.148), width: 24000, name: 'Staten Island', note: 'From the North Shore through the Greenbelt to the South Shore' },
 };
 
-// States and counties from the Census Bureau's 2023 outlines (boundaries.js), as metres east and
+// States and counties from the Census Bureau's 2023 outlines (boundaries.js), as meters east and
 // north of Times Square.
 const decode = rings => rings.map(r => { const out = new Float64Array(r.length); let x = 0, y = 0; for (let i = 0; i < r.length; i += 2) { x += r[i]; y += r[i + 1]; out[i] = x * BOUNDARIES.unit; out[i + 1] = y * BOUNDARIES.unit; } return out; });
 const STATES = BOUNDARIES.states.map(s => ({ ...s, rings: decode(s.rings) }));
@@ -88,7 +88,7 @@ function within(rings, e, n) {
   for (const r of rings) for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) if ((r[i + 1] > n) !== (r[j + 1] > n) && e < (r[j] - r[i]) * (n - r[i + 1]) / (r[j + 1] - r[i + 1]) + r[i]) odd = !odd;
   return odd;
 }
-// Names on the map: [text, lat, lon, from, to (frame widths in metres), kind].
+// Names on the map: [text, lat, lon, from, to (frame widths in meters), kind].
 const PLACES = [
   ['New Jersey', 40.25, -74.62, 1.2e5, 3e6, 'state'], ['New York', 42.1, -75.0, 2.5e5, 3e6, 'state'], ['New York', 41.25, -74.1, 1.2e5, 2.5e5, 'state'],
   ['Pennsylvania', 40.62, -75.75, 1.4e5, 3e6, 'state'], ['Connecticut', 41.62, -72.75, 1.4e5, 3e6, 'state'], ['Delaware', 39.0, -75.5, 3e5, 3e6, 'state'],
@@ -127,7 +127,7 @@ const SKYLINE = [['Empire State Building', 120, 57, 381, 443], ['One World Trade
 // "shit like the fucking titanic and buildings"): 269.1 m long, 28.2 m in the beam, 53.3 m from
 // keel to funnel tops, 10.5 m of it below her waterline (Encyclopedia Titanica); the avenue is
 // 30 m between its buildings, so she just fits, bow toward the crossing. Her shape is drawn in
-// blocks: [from, to (metres from the bow), half-width, base, top, ink].
+// blocks: [from, to (meters from the bow), half-width, base, top, ink].
 const SHIP = (() => {
   const v0 = 38, L = 269.1, B = 14.1, parts = [], RED = '#7d2b22', BLACK = '#15181b', WHITE = '#e9e5d8', BUFF = '#d8a544', DECK = '#b79a6c';
   const half = t => B * (t < .2 ? Math.sin(t / .2 * Math.PI / 2) ** .8 : t > .82 ? 1 - .5 * ((t - .82) / .18) ** 2 : 1);
@@ -143,7 +143,7 @@ const SHIP = (() => {
 const underSkyline = (u, v, bw, bh) => SKYLINE.some(t => u < t.u + t.bw + 4 && u + bw > t.u - 4 && v < t.v + t.bh + 4 && v + bh > t.v - 4);
 const blockPlans = new Map(), noLandmark = () => false;
 
-// The boroughs in metres east and north of Times Square.
+// The boroughs in meters east and north of Times Square.
 const BOROUGHS = newYork.boroughs.map(b => ({
   name: b.name,
   rings: b.rings.map(r => { const out = new Float64Array(r.length); for (let i = 0; i < r.length; i += 2) { out[i] = r[i] * U - E0; out[i + 1] = r[i + 1] * U - N0; } return out; }),
@@ -204,8 +204,8 @@ function height(u, v, s) {
 // ---- The Sun's shadows. Each lot is a stack of boxes (its setbacks, architecture.js profileFor);
 // a point in the street is in shadow when the line from it toward the Sun (daylight.js) passes
 // through one. The edge is softened over the width the Sun's half-degree disc gives a shadow at
-// that distance. Remembered for the second the Sun holds still, at a quarter metre (grain 4) or a
-// metre (grain 1, for the people and the traffic, who move).
+// that distance. Remembered for the second the Sun holds still, at a quarter meter (grain 4) or a
+// meter (grain 1, for the people and the traffic, who move).
 const DISC = .0093;
 const sunlitMemo = new Map(); let sunlitFor = -1;
 function occlusion(q, pu, pv, pz, soft) {
@@ -340,7 +340,7 @@ function wallWindows(ctx, w, h, p, L, top, off, lift, layers, style) {
     // beyond has them (building-field.js).
     const k = ease((storey - 1) / 1.5); if (k < .02) return;
     const cell = storey > 9 ? 24 : storey > 3 ? 8 : 2, kx = cell / 4, ky = cell / 3.6;
-    // Tile pixel (tx, ty) ↔ wall metres: tx = (S + off)·kx, ty = −(Z + lift)·ky.
+    // Tile pixel (tx, ty) ↔ wall meters: tx = (S + off)·kx, ty = −(Z + lift)·ky.
     const ux = (B[0] - A[0]) / (dS * kx), uy = (B[1] - A[1]) / (dS * kx), vx = -(D[0] - A[0]) / (dZ * ky), vy = -(D[1] - A[1]) / (dZ * ky);
     if (Math.abs(ux * vy - uy * vx) < 1e-7) return;
     const tx0 = (s0 * L + off) * kx, ty0 = -(q0 * top + lift) * ky;
@@ -364,7 +364,7 @@ export function handTarget(time) { const [u, v, z] = handPoint(dogWalk(time).wal
 // The way the back of his hand faces, east, north and up.
 export function handFacing(time) { const { n } = handFrame(dogWalk(time).walker), [e, no] = en(n[0], n[1]); return [e, no, n[2]]; }
 
-/** The city, W metres across the frame at the point the camera looks at. centre: east, north
+/** The city, W meters across the frame at the point the camera looks at. centre: east, north
  * and, optionally, the height looked at. layer: 'pair' draws only the walker and his dog (sharp,
  * over a blurred street close up); 'nopair' leaves them out. */
 export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false, centre = crossing, layer = null) {
@@ -392,10 +392,10 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   const objects = found.objects = [];
   const mark = name => (x0, y0, x1, y1) => objects.push([x0, y0, x1, y1, name]);
   // On a tall screen the lens is set by the height as well, so the view up and down is never much
-  // wider than across; the camera stands back to keep W metres across the width.
+  // wider than across; the camera stands back to keep W meters across the width.
   const cx = w / 2, cy = h / 2, fov = (30 + 32 * lock) * RAD, F = Math.max(w, h * .8) / 2 / Math.tan(fov / 2), d = W / 2 * F / (w / 2);
   const Tz = centre[2] ?? TARGET[2], [Te, Tn] = streetAim(centre, V, d, Tz);
-  // The eye can turn metres from a tall facade even when the target is blocks away.
+  // The eye can turn meters from a tall facade even when the target is blocks away.
   // Increase the near distance for distant views only after clearing the skyline.
   const altitude = Tz + V[2][2] * d;
   const NEAR = Math.max(Math.min(.05, d * .2), Math.min(d * .03, .25 + Math.max(0, altitude - 550) * .1));
@@ -1347,7 +1347,8 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       ctx.fillStyle = t.stopped ? '#ff3b30' : mixInk(thingInk('#7a2622', t.sunlit), '#a8302a', lightsOn);
       for (const s of [.12, .88]) { const p = at(A[0] + (B[0] - A[0]) * s, A[1] + (B[1] - A[1]) * s, H * .3); if (p[2] < NEAR) continue; const [x, y] = scr(p); ctx.globalAlpha = alpha * opacity; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill(); if (t.stopped) { ctx.globalAlpha = alpha * opacity * (.1 + .15 * lightsOn); ctx.beginPath(); ctx.arc(x, y, r * 4, 0, TAU); ctx.fill(); } }
     }
-    if (t.label) label(at(t.u, t.v, H * 1.05), t.label, ease(Math.log(L * 9 / W) / Math.log(2.2)) * opacity);
+    // Out of the picture once the street behind the hand is blurred (below about 65 cm).
+    if (t.label) label(at(t.u, t.v, H * 1.05), t.label, ease(Math.log(L * 9 / W) / Math.log(2.2)) * opacity * (1 - below(W, .7, 1.3)));
   }
 
   // Street furniture: boxes for the solid things, round poles and lit globes for the rest.

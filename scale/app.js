@@ -94,7 +94,7 @@ function hearSource(id, x, y, depth, level) {
   field.stars.push({ id, pan: 2 * x / w - 1, depth: clamp(depth, 0, 1), level: clamp(level, 0, 1) });
 }
 
-// Where the frame stops on the way: a name, the frame's width in metres, and what is in it.
+// Where the frame stops on the way: a name, the frame's width in meters, and what is in it.
 // The small ones are the shared zoom's own stops (smallest first); their widths are set for the
 // frame's shape in measure().
 const SMALL = [...redSizes.explorerStops, ...THEORY_STOPS].filter(s => s.title).sort((a, b) => a.span - b.span);
@@ -128,17 +128,18 @@ STOPS.forEach(s => {
 });
 
 const two = n => Number(n.toPrecision(2)).toLocaleString("en-US");
+const units = (n, unit) => { const t = two(n); return t + " " + unit + (t === "1" ? "" : "s"); };
 function human(W) {
   const ly = W / LY;
-  if (W < 1e-18) return two(W / 10 ** Math.floor(Math.log10(W))) + " × 10" + String(Math.floor(Math.log10(W))).replace("-", "⁻").replace(/\d/g, d => "⁰¹²³⁴⁵⁶⁷⁸⁹"[d]) + " metres";
-  if (W < 1e-15) return two(W * 1e18) + " attometres";
-  if (W < 1e-12) return two(W * 1e15) + " femtometres";
-  if (W < 1e-9) return two(W * 1e12) + " picometres";
-  if (W < 1e-6) return two(W * 1e9) + " nanometres";
-  if (W < 1e-3) return two(W * 1e6) + " micrometres";
-  if (W < 1e-2) return two(W * 1e3) + " millimetres";
-  if (W < 1) return two(W * 100) + " centimetres";
-  if (W < 1e3) return two(W) + " metres";
+  if (W < 1e-18) return two(W / 10 ** Math.floor(Math.log10(W))) + " × 10" + String(Math.floor(Math.log10(W))).replace("-", "⁻").replace(/\d/g, d => "⁰¹²³⁴⁵⁶⁷⁸⁹"[d]) + " meters";
+  if (W < 1e-15) return units(W * 1e18, "attometer");
+  if (W < 1e-12) return units(W * 1e15, "femtometer");
+  if (W < 1e-9) return units(W * 1e12, "picometer");
+  if (W < 1e-6) return units(W * 1e9, "nanometer");
+  if (W < 1e-3) return units(W * 1e6, "micrometer");
+  if (W < 1e-2) return units(W * 1e3, "millimeter");
+  if (W < 1) return units(W * 100, "centimeter");
+  if (W < 1e3) return units(W, "meter");
   if (W < 1e9) return two(W / 1e3) + " km";
   if (W < .05 * AU) return two(W / 1e9) + " million km";
   if (ly < .1) return two(W / AU) + " AU";
@@ -233,7 +234,7 @@ function draw() {
     // The street stays behind the small things, going out of focus the way it would behind a
     // macro lens, until it fades between a hair's width and a virus's.
     const streetLens = below(W, 3e3, 3e4), streetFocus = .65;
-    // Below a few metres the camera closes on the back of the walker's hand, where the explorer
+    // Below a few meters the camera closes on the back of the walker's hand, where the explorer
     // goes into his skin (the shared zoom takes over once the skin fills the frame).
     const onHand = below(W, .45, 5), hand = onHand > 0 ? handTarget(clock) : null;
     const aim = c => onHand > 0 ? [c[0] + (hand[0] - c[0]) * onHand, c[1] + (hand[1] - c[1]) * onHand, TARGET[2] + (hand[2] - TARGET[2]) * onHand] : c;
@@ -329,7 +330,7 @@ function rule(W) {
 }
 
 const widthText = $("#width"), powerText = document.createElement("sup"), here = $("#here"), hereNote = $("#here-note");
-$("#power").append("10", powerText, " metres");
+$("#power").append("10", powerText, " meters");
 const companion = $("#theory-companion");
 let companionKey = null;
 function updateTheoryCompanion(width) {

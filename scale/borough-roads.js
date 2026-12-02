@@ -1,4 +1,4 @@
-// Generalized highway alignments from Travel Mapping NY waypoints, in metres east / north of Times Square.
+// Generalized highway alignments from Travel Mapping NY waypoints, in meters east / north of Times Square.
 // See the city map data notes in README.md. Route points are shared by the map and the traffic animation.
 export const BOROUGH_ROUTES = [
   {"borough":"Staten Island","name":"Interstate 278","points":[[-17866,-13624],[-16562,-14486],[-16215,-14794],[-15929,-15098],[-14950,-15511],[-14494,-15893],[-14192,-16207],[-13642,-16667],[-12365,-16667],[-11073,-16359],[-9468,-16386],[-8707,-16638],[-7722,-16893],[-6741,-17263]]},

@@ -228,7 +228,7 @@ function tri(ctx, L, ks, sx, sy, i, j, k) {
   for (const [t, I] of [[ta, A], [tb, B], [tc, C]].sort((p, q) => p[0] - q[0])) grad.addColorStop(clamp((t - t0) / span), ink3(L, I));
   ctx.fillStyle = grad; ctx.fill();
 }
-// The skin's furrows as a repeating tile in the hand's own millimetres, mapped onto a quad by
+// The skin's furrows as a repeating tile in the hand's own millimeters, mapped onto a quad by
 // the affine map through three of its corners, so the pattern stays on the skin as it turns.
 // Furrows in three directions 0.45 mm apart (normals at 30, 90 and 150 degrees), the tile cut so
 // each family repeats exactly; a pale rim beside each furrow, and the odd pore.
@@ -259,7 +259,7 @@ function tilePattern(ctx) {
       g.stroke();
     }
   }
-  // Openings of sweat glands, about 0.05 mm across, a few per square millimetre on the back of the hand.
+  // Openings of sweat glands, about 0.05 mm across, a few per square millimeter on the back of the hand.
   g.fillStyle = '#7b4a3b';
   for (let q = 0; q < 12; q++) { g.globalAlpha = .35; g.beginPath(); g.arc(hash(q, 5) * W, hash(q, 6) * Hh, .9, 0, TAU); g.fill(); }
   skinTile = ctx.createPattern(c, 'repeat');
@@ -269,7 +269,7 @@ function tilePattern(ctx) {
 function texture(ctx, q, alpha) {
   const pat = tilePattern(ctx); if (!pat) return;
   const { P, S } = q.m, a = q.k0, b = q.k1, c = q.k3;
-  // Pattern pixels for the hand's metres: 30 pixels to the millimetre.
+  // Pattern pixels for the hand's meters: 30 pixels to the millimeter.
   const u0 = P[3 * a] * 30000, v0 = P[3 * a + 1] * 30000, u1 = P[3 * b] * 30000 - u0, v1 = P[3 * b + 1] * 30000 - v0, u3 = P[3 * c] * 30000 - u0, v3 = P[3 * c + 1] * 30000 - v0;
   const det = u1 * v3 - u3 * v1; if (Math.abs(det) < 1e-9) return;
   const sx0 = S[2 * a], sy0 = S[2 * a + 1], x1 = S[2 * b] - sx0, y1 = S[2 * b + 1] - sy0, x3 = S[2 * c] - sx0, y3 = S[2 * c + 1] - sy0;
@@ -521,7 +521,7 @@ function handTubes(poseName, mirror) {
   return tubes.get(key);
 }
 // Skin is never one flat colour: a faint, blotchy variation toward red and toward yellow, a
-// centimetre or so across.
+// centimeter or so across.
 const mottle = (c, p) => {
   const a = Math.sin(p[0] * 310 + p[1] * 170) * Math.sin(p[1] * 260 - p[2] * 190 + 1.3), b = Math.sin(p[0] * 520 - p[2] * 330 + 2.1) * Math.sin(p[1] * 410 + p[0] * 140);
   return [c[0] * (1 + .025 * a), c[1] * (1 - .02 * a + .015 * b), c[2] * (1 - .03 * a - .02 * b)];
@@ -681,7 +681,7 @@ function paintLead(pt, H, collar) {
 // the US Army's survey of men (ANSUR II, 2012) scaled to his height: shoulder joints about 1.40 m
 // up and 36 cm apart (shoulders about 40 cm across at the acromions), chest about 25 cm deep,
 // hips about 35 cm across, crotch at 84 cm, knees at 50 cm, wrists at 84 cm with the arm hanging.
-// His head is 23.6 cm from chin to crown, 1/7.5 of his height. Clothes add a centimetre or so.
+// His head is 23.6 cm from chin to crown, 1/7.5 of his height. Clothes add a centimeter or so.
 // In the body's frame x is his left (+u), y his back (+v) and z up from the soles.
 const JACKET_INK = rgb('#4b657a'), JACKET_DARK = rgb('#344c5e'), JACKET_LIGHT = rgb('#5a7489'), SHIRT = rgb('#2a2c31');
 const JEANS = rgb('#2e3a50'), JEANS_LIGHT = rgb('#4b5b77'), CANVAS = rgb('#33405a'), SOLE = rgb('#d6d2c3'), FOXING = rgb('#3a3f4a');

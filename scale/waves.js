@@ -19,7 +19,7 @@ const INK = { gamma: '#d9b3ff', xray: '#b9c6ff', uv: '#a78bfa', violet: '#9b6bff
   q: '#f0a070', l: '#8fd0ff', b: '#c4fa79', h: '#ffd86a', moving: '#f2f1e7', sound: '#e6e0c8', water: '#7fb6e6', gravity: '#c9d2e0' };
 const wiki = t => ['Wikipedia: ' + t.replace(/_/g, ' '), 'https://en.wikipedia.org/wiki/' + t];
 const COMPTON = 'The Compton wavelength, h / (m c): the heavier a particle, the shorter it is. Squeeze a particle into less room than this and the energy needed is enough to make new particles, so below it “one particle” stops meaning much.';
-// [name, wavelength in metres, the figure as written, family, ink, note, where to read more]
+// [name, wavelength in meters, the figure as written, family, ink, note, where to read more]
 const WAVES = [
   // ——— light ———
   ['Most energetic light seen', 8.9e-22, '9 × 10⁻²² m', 'light', 'gamma', 'In 2021 the LHAASO observatory in Sichuan recorded a gamma ray of 1.4 PeV from the direction of Cygnus: the most energetic light then seen. Its wavelength, h c / E, is about 9 × 10⁻²² m, a millionth of a proton’s width.', wiki('Large_High_Altitude_Air_Shower_Observatory')],
@@ -39,7 +39,7 @@ const WAVES = [
   ['FM radio', 3, '3 m', 'light', 'radio', 'FM stations broadcast near 100 MHz: radio waves about 3 m long, which is why a car’s aerial is about a quarter of that.', wiki('FM_broadcasting')],
   ['Shortwave radio', 30, '30 m', 'light', 'radio', 'Radio near 10 MHz, about 30 m long, bounces off the upper atmosphere and so carries round the world.', wiki('Shortwave_radio')],
   ['AM radio', 300, '300 m', 'light', 'radio', 'AM stations near 1 MHz send waves about 300 m long, longer than most skyscrapers are tall; they bend round hills and buildings.', wiki('AM_broadcasting')],
-  ['Radio to submarines', 1.5e4, '15 km', 'light', 'long', 'Very low frequency radio, near 20 kHz with waves about 15 km long, reaches some tens of metres into seawater, so navies use it to signal submarines.', wiki('Very_low_frequency')],
+  ['Radio to submarines', 1.5e4, '15 km', 'light', 'long', 'Very low frequency radio, near 20 kHz with waves about 15 km long, reaches some tens of meters into seawater, so navies use it to signal submarines.', wiki('Very_low_frequency')],
   ['Mains hum', 5e6, '5,000 km', 'light', 'long', 'Power lines carrying alternating current at 60 Hz radiate, faintly, waves 5,000 km long: farther than New York to Los Angeles.', wiki('Extremely_low_frequency')],
   ['Earth’s own radio note', 3.83e7, '38,000 km', 'light', 'long', 'Lightning keeps the space between the ground and the upper atmosphere ringing at 7.83 Hz, the Schumann resonance: a radio wave about as long as the Earth is round.', wiki('Schumann_resonances')],
   // ——— particles: Compton wavelengths ———
@@ -69,7 +69,7 @@ const WAVES = [
   ['Middle C', 1.31, '1.3 m', 'other', 'sound', 'Sound, not light: middle C, 261.6 Hz, is a wave 1.3 m long in air.', wiki('C_(musical_note)')],
   ['Lowest note on a piano', 12.5, '12.5 m', 'other', 'sound', 'Sound, not light: the piano’s bottom A, 27.5 Hz, is a wave 12.5 m long in air, longer than a bus.', wiki('Piano_key_frequencies')],
   ['Ocean swell', 150, '150 m', 'other', 'water', 'Water, not light: swell from a distant storm arrives as waves about 150 m from crest to crest, some ten seconds apart.', wiki('Swell_(ocean)')],
-  ['Tsunami', 2e5, '200 km', 'other', 'water', 'Water, not light: in the open ocean a tsunami’s crests are around 200 km apart and under a metre high, crossing at the speed of a jet.', wiki('Tsunami')],
+  ['Tsunami', 2e5, '200 km', 'other', 'water', 'Water, not light: in the open ocean a tsunami’s crests are around 200 km apart and under a meter high, crossing at the speed of a jet.', wiki('Tsunami')],
   ['First gravitational wave detected', 2e6, '2,000 km', 'other', 'gravity', 'Not light: a ripple in space itself. The wave LIGO caught on 14 September 2015, from two black holes merging, peaked near 150 Hz: about 2,000 km from crest to crest, and it changed the length of LIGO’s 4 km arms by less than a thousandth of a proton’s width.', wiki('First_observation_of_gravitational_waves')],
   ['Gravitational waves found with pulsars', 1e17, 'about 10 light-years', 'other', 'gravity', 'Not light: in 2023 teams timing pulsars across the Milky Way reported a background of gravitational waves with periods of years, so wavelengths of light-years, probably from pairs of giant black holes circling each other.', wiki('Pulsar_timing_array')],
   ['Sound waves frozen into the galaxies', 4.6e24, '490 million light-years', 'other', 'sound', 'Before atoms formed, sound travelled through the hot young universe. When it cooled the waves stopped, leaving galaxies a little more likely to sit 490 million light-years apart: the largest wave anyone has measured.', wiki('Baryon_acoustic_oscillations')],
@@ -94,7 +94,7 @@ export function waveRoom(w) {
 let rows = [];
 /** The name of the wave in the lane at a point of the strip, or null. */
 export function waveAt(x, y) { const r = rows.find(r => y >= r.top && y < r.top + r.tall); return r ? r.text : null; }
-// Draws the strip (w by h pixels) for a frame W metres wide; says whether any of the waves moves.
+// Draws the strip (w by h pixels) for a frame W meters wide; says whether any of the waves moves.
 export function waves(ctx, w, h, W, time) {
   const I = redInk, px = w / W, { narrow, count, amp, pitch, head } = waveRoom(w), edge = narrow ? 14 : 24;
   const strength = v => { const l = v.length * px; return ease((l - 16) / 16) * (1 - ease((l - .68 * w) / (.2 * w))); };

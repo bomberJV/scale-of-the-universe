@@ -2,7 +2,7 @@
 // litter and wear on the pedestrian island he stands on, the roadway's manholes (one of them
 // venting Con Edison steam), the plaza's furniture on the sidewalks either side, people crossing
 // close behind him, and his breath on a cold evening. Coordinates match city.js: u across the
-// avenue (east), v up it (north), z up, in metres; the island is pigeon.js's REFUGE.
+// avenue (east), v up it (north), z up, in meters; the island is pigeon.js's REFUGE.
 //
 // Cost (Brandon reviews on an old iPhone; Safari keeps little canvas memory): everything here is
 // a handful of canvas calls a frame. Flat things on the ground are batched into one path per ink
@@ -274,7 +274,7 @@ function lateAt(k, time) {
 }
 /** Moves a person standing at (u, v) out of the way of a camera standing at (cu, cv): never
  * nearer than half the radius R, smoothly as either moves. (No push can be both continuous and
- * keep everyone out of a disc, so one whose path runs within a few centimetres of the camera's
+ * keep everyone out of a disc, so one whose path runs within a few centimeters of the camera's
  * exact spot swings round it quickly; the routes here keep 0.5 m or more from where the camera
  * stands at 2 m and closer.) */
 export function clearOfCamera(u, v, cu, cv, R = 1.4) {
@@ -461,7 +461,7 @@ export function streetDetail(g) {
     ctx.restore();
     litter(ctx, TOP);
   };
-  // Lays the grain on a ground polygon: one tile per `tile` metres, fitted at the polygon's point
+  // Lays the grain on a ground polygon: one tile per `tile` meters, fitted at the polygon's point
   // nearest the middle of the frame.
   function texture(ctx, poly, z, tile, a) {
     if (a < .01) return;

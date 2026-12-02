@@ -1,5 +1,5 @@
 // The zoom from a street in New York down to the Planck length, shared by red's homepage (after
-// the street, red/story.js) and the scale-of-the-universe app (below a few metres,
+// the street, red/story.js) and the scale-of-the-universe app (below a few meters,
 // projects/play/scale/small.js). One file, so both show the same things the same way.
 //
 // The way down: a man walking a beagle puppy past on the sidewalk, a honey bee flying past and a
@@ -16,12 +16,12 @@
 // layers one focal plane at a time, and a basal cell in metaphase (see SKIN).
 //
 // Measured: every figure on a dimension line, each in SIZES with where it was looked up (also in
-// tools/homepage/RED.md and the scale app's notes), and how many molecules a cubic metre of water
+// tools/homepage/RED.md and the scale app's notes), and how many molecules a cubic meter of water
 // holds (3.34 × 10²⁸, from 1,000 kg/m³ and 18.015 g/mol). Worked out from measurements: the weak
 // force's reach and the reference length for a 13.6 TeV collision. The explorer supplies its
 // hypothesis diagrams from scale/theory.js. Shapes, colours, motion and placement are drawn.
 //
-// Everything is built in metres from simple solids (ellipsoids, tapered rods, flat plates and
+// Everything is built in meters from simple solids (ellipsoids, tapered rods, flat plates and
 // lines) and seen in perspective from an eye 3.02 m from the middle of the frame, so the whole
 // scene turns in 3D: `turn` is a 3×3 row-major rotation (the identity when absent) applied on
 // top of the zoom's own view. Words and dimension lines are red/ink.js's.
@@ -84,7 +84,7 @@ const redSizes = (() => {
   }
 
   // ── sizes ────────────────────────────────────────────────────────────────────────────────
-  // Metres, with where each was looked up (links in tools/homepage/RED.md and the scale app):
+  // Meters, with where each was looked up (links in tools/homepage/RED.md and the scale app):
   // a beagle puppy, drawn 28 cm at the shoulder (adult beagles are 13 to 15 in, AKC). A worker
   // honey bee is 12 to 15 mm long (PBS Nature), drawn 13 mm. A human hair is about 100 µm across
   // (Microbe Online). Ragweed pollen is about 20 µm. Fine dust is PM2.5 by definition. Coughs throw
@@ -105,7 +105,7 @@ const redSizes = (() => {
   const SIZES = { dog: .28, bee: 13e-3, hair: 100e-6, pollen: 20e-6, dust: 2.5e-6, droplet: 140e-6, cell: 55e-6, nucleus: 8.5e-6, ecoli: 2e-6, coccus: 1e-6,
     pore: 120e-9, adeno: 90e-9, flu: 100e-9, rhino: 30e-9, ribosome: 25e-9, nucleosome: 11e-9, dna: 2e-9, turn: 3.4e-9, hbond: .288e-9, oh: 95.7e-12, angle: 104.5,
     nitrogen: 155e-12, oxygen: 152e-12, hydrogen: 120e-12, nucleus14: 2.5582e-15, proton: .84075e-15, quark: .43e-18, weak: 2.5e-18, ligo: 1e-19, collider: 1.5e-20, neutrino: 4.7e-22, cosmic: 6.2e-28, gut: 2e-32, planck: 1.616255e-35 };
-  const WATER = 3.34e28;                                            // molecules a cubic metre of liquid water
+  const WATER = 3.34e28;                                            // molecules a cubic meter of liquid water
   // The street's framing as it hands over (red/street.js APPROACH): an eye 1.05 m up, 2.6 m from
   // a point 0.7 m over the sidewalk, where a 1.75 m figure would fill 70% of the frame's height.
   const HAND = { eye: 1.05, distance: 2.6, aim: .7 };
@@ -118,7 +118,7 @@ const redSizes = (() => {
   const FRAMING = (() => { const c = Math.cos(PITCH), s = Math.sin(PITCH), D = HAND.distance, E = HAND.eye, at = z => (D * s + (z - E) * c) / (D * c - (z - E) * s); return 1 / (at(1.75) - at(0)); })();
 
   // ── one frame's view ─────────────────────────────────────────────────────────────────────
-  // A placed thing: local points (in its own units, `k` metres each, turned by `rot`) to the screen.
+  // A placed thing: local points (in its own units, `k` meters each, turned by `rot`) to the screen.
   function placed(view, pos, rot, k) {
     const N = mul(view.R, rot), A = N.map(x => x * k), o = apply(view.R, sub(pos, view.C));
     const v = p => [o[0] + A[0] * p[0] + A[1] * p[1] + A[2] * p[2], o[1] + A[3] * p[0] + A[4] * p[1] + A[5] * p[2], o[2] + A[6] * p[0] + A[7] * p[1] + A[8] * p[2]];
@@ -138,9 +138,9 @@ const redSizes = (() => {
     B.as = a => builder(pl, items, dims, names, a, focus, time);
     // The same items, from a frame at `at` (local) turned by `rot` within this one.
     B.child = (at, rot) => builder(placed(pl.view, add(pl.pos, apply(pl.rot, times(at, pl.k))), mul(pl.rot, rot), pl.k), items, dims, names, alpha, focus, time);
-    // The same items, from a frame of its own: at `pos` (metres), turned by `rot`, `k` metres a unit.
+    // The same items, from a frame of its own: at `pos` (meters), turned by `rot`, `k` meters a unit.
     B.frame = (pos, rot, k, f = focus) => builder(placed(pl.view, pos, rot, k), items, dims, names, alpha, f, time);
-    // A local point in metres, and a local turn as a turn of the scene.
+    // A local point in meters, and a local turn as a turn of the scene.
     B.world = p => add(pl.pos, apply(pl.rot, times(p, pl.k)));
     B.turned = r => mul(pl.rot, r);
     // The way to the eye, in local axes.
@@ -233,9 +233,9 @@ const redSizes = (() => {
   const ring = (ctx, x, y, r, alpha) => { ctx.globalAlpha = alpha; ctx.strokeStyle = '#c4fa79'; ctx.lineWidth = 1; ctx.setLineDash([3, 5]); ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.stroke(); ctx.setLineDash([]); };
   const fib = n => Array.from({ length: n }, (_, i) => { const z = 1 - 2 * (i + .5) / n, r = Math.sqrt(1 - z * z), t = i * 2.39996; return [Math.cos(t) * r, z, Math.sin(t) * r]; });
   const SIDES = [-1, 1];
-  // How strongly a thing of `size` shows on a frame S metres across its shorter side.
+  // How strongly a thing of `size` shows on a frame S meters across its shorter side.
   const presence = (size, S, out = [6, 14]) => { const f = size / S; return ease(Math.log(f / .004) / Math.log(4)) * (1 - ease(Math.log(f / out[0]) / Math.log(out[1] / out[0]))); };
-  // 0 → 1 as the frame narrows from `from` to `to` metres.
+  // 0 → 1 as the frame narrows from `from` to `to` meters.
   const narrowing = (S, from, to) => ease(Math.log(from / S) / Math.log(from / to));
   // In as the frame narrows from a to b, out from c to d.
   const between = (S, a, b, c, d) => narrowing(S, a, b) * (1 - narrowing(S, c, d));
@@ -252,9 +252,9 @@ const redSizes = (() => {
   }
 
   // ── the street: a man walking a beagle puppy past ───────────────────────────────────────
-  // World metres: the frame's middle is 0.7 m over the sidewalk, 2.6 m from the eye. A man
+  // World meters: the frame's middle is 0.7 m over the sidewalk, 2.6 m from the eye. A man
   // walks his puppy past, right to left: where they are follows the scroll (the film's mark),
-  // and their legs follow the ground they cover, so they stop when the visitor stops. The man is a metre further off than the puppy and a step ahead,
+  // and their legs follow the ground they cover, so they stop when the visitor stops. The man is a meter further off than the puppy and a step ahead,
   // on a leash.
   const DOG = { tan: '#c98a4a', black: '#1e1a17', white: '#f2ece0', ear: '#7a4a26', collar: '#e0473c' };
   const MAN = { coat: '#34465f', trousers: '#2f3236', shoe: '#17181a', skin: '#c99a7a', hat: '#8a3a2e' };
@@ -341,7 +341,7 @@ const redSizes = (() => {
     }
     return held;
   }
-  // In his own axes: x ahead, y up, z to his left; metres. 28 cm at the shoulder.
+  // In his own axes: x ahead, y up, z to his left; meters. 28 cm at the shoulder.
   function puppy(B, t, gait, f) {
     const { tan, black, white } = DOG, bob = Math.abs(Math.sin(gait)) * .012;
     for (const [x, z, ph] of [[.13, .055, 0], [.13, -.055, Math.PI], [-.13, .055, Math.PI], [-.13, -.055, 0]]) {
@@ -372,7 +372,7 @@ const redSizes = (() => {
   }
 
   // ── a pigeon and a sparrow circling, an oak leaf and an acorn falling ──────────────────────────
-  // Metres, a bird's own axes: x ahead, y up, z to its left; L is its length, beak to tail.
+  // Meters, a bird's own axes: x ahead, y up, z to its left; L is its length, beak to tail.
   // Rock pigeon 30 to 36 cm long with wings 50 to 67 cm across; house sparrow 14 to 16 cm,
   // wings 19 to 25 cm (Cornell Lab, All About Birds). Their shapes and colours are drawn.
   const PIGEON = { L: .32, span: .6, flap: 9, body: '#8d96a2', breast: '#9aa1ab', wing: '#a4acb5', tip: '#3a3d42', bar: '#2b2c30', neck: '#5e8a70', head: '#7d8692', tail: '#7f8894', tailTip: '#2e3034', beak: '#2f2f2f', eye: '#e0892a', head_r: .085 };
@@ -457,7 +457,7 @@ const redSizes = (() => {
   // leaf spirals down, the bee and the mosquito hover beside it. So all of them are there
   // together from the start, each is whole in the frame at its own stop, and the frame leaves
   // each behind as it narrows. Their paths and speeds are drawn (the birds fly far slower than
-  // birds do). Each gives where it is (metres from that point: x right, y up, z toward the eye),
+  // birds do). Each gives where it is (meters from that point: x right, y up, z toward the eye),
   // its axes, and how much it shows.
   const heading = (v, bank) => { const X = unit(v), Z = unit(cross(X, [0, 1, 0])), Y = cross(Z, X); return mul([X[0], Y[0], Z[0], X[1], Y[1], Z[1], X[2], Y[2], Z[2]], rotX(bank)); };
   const circling = ({ r, y = 0, period, phase = 0, tilt = .16, dir = 1, bank = .3 }) => time => {
@@ -498,7 +498,7 @@ const redSizes = (() => {
     H.dim([0, 0, 0], [0, L, 0], [1, 0, 0], L * .42, '12 cm', { focus: B.focus });
     H.name([0, L * 1.05, 0], 'Oak leaf · about 12 cm long', { focus: B.focus, leader: true });
   }
-  // An acorn, the oak's seed: about 2.5 cm long, in millimetres, its cup uppermost, falling.
+  // An acorn, the oak's seed: about 2.5 cm long, in millimeters, its cup uppermost, falling.
   function acorn(B, t, view) {
     const a = between(view.S, .5, .3, .03, .022); if (a < .01) return;
     const H = B.as(B.alpha * a);
@@ -507,7 +507,7 @@ const redSizes = (() => {
     H.dim([0, -14.5, 0], [0, 11, 0], [1, 0, 0], 13, '2.5 cm', { focus: B.focus });
     H.name([0, 14, 0], 'Acorn · an oak’s seed, about 2.5 cm', { focus: B.focus, leader: true });
   }
-  // A dandelion seed, in millimetres: the seed itself about 3 mm, hanging from a parachute of
+  // A dandelion seed, in millimeters: the seed itself about 3 mm, hanging from a parachute of
   // about a hundred bristles some 12 mm across (40 are drawn), drifting.
   const PAPPUS = fib(80).filter(d => d[1] > .12 && d[1] < .75).slice(0, 40);
   function dandelion(B, t, view) {
@@ -522,7 +522,7 @@ const redSizes = (() => {
   }
 
   // ── a honey bee ──────────────────────────────────────────────────────────────────────────
-  // Millimetres, the bee's own axes: x ahead, y up, z to its side. 13 mm from the sting to the
+  // Millimeters, the bee's own axes: x ahead, y up, z to its side. 13 mm from the sting to the
   // front of the head. Hovering, its wings a blur of four positions.
   const FUZZ = fib(90);
   function bee(B, t, view) {
@@ -559,7 +559,7 @@ const redSizes = (() => {
   }
 
   // ── a mosquito, hovering by the bee ────────────────────────────────────────────────────
-  // Millimetres along local x: Culex pipiens, about 5 mm from head to the tip of the abdomen,
+  // Millimeters along local x: Culex pipiens, about 5 mm from head to the tip of the abdomen,
   // legs longer than the body, two narrow wings (drawn as a blur).
   function mosquito(B, t, view) {
     if (view.explorer) return mosquitoNear(B, t, view);
@@ -589,10 +589,10 @@ const redSizes = (() => {
   // they now sit in the axes of the air over the skin (AIR_ROT: x to the right of the frame, y up
   // it, z out of the skin toward the eye), each at its own height above the skin, and none fades
   // out as the frame narrows: each leaves the frame as the zoom passes it.
-  // `at` is metres from the point 0.7 mm over the skin where the zoom goes in; `rot`, in AIR_ROT.
+  // `at` is meters from the point 0.7 mm over the skin where the zoom goes in; `rot`, in AIR_ROT.
   // The leaf and the acorn, in the street's axes as in the film, but without fading while in the
   // frame: the leaf comes down its spiral and is lifted back up by an eddy of the wind between the
-  // buildings, and the acorn drops at the speed a dropped acorn falls (it falls a metre in about
+  // buildings, and the acorn drops at the speed a dropped acorn falls (it falls a meter in about
   // half a second), starting and ending its drop out of the frame.
   const settle = u => u < .72 ? ease(u / .72) : 1 - ease((u - .72) / .28);
   const FLY_EXPLORER = {
@@ -671,7 +671,7 @@ const redSizes = (() => {
   }
 
   // ── a honey bee worker, close ──
-  // Millimetres, the bee's own axes: x ahead, y up (its back), z to its side. Measured: a worker
+  // Millimeters, the bee's own axes: x ahead, y up (its back), z to its side. Measured: a worker
   // 12 to 15 mm long (drawn 13); its compound eye 2.4 mm long with about 5,400 facets, each
   // 25 µm across, and ocelli 0.28 to 0.30 mm across (Streinzer and others, PLoS ONE 2013, for
   // Apis mellifera workers); a span of 2.9 mm between the wing bases (the same); the forewing
@@ -687,7 +687,7 @@ const redSizes = (() => {
   const BEE_HAIRS = (() => { const r = seeded(808); return Array.from({ length: 2600 }, () => { const y = 2 * r() - 1, a = r() * TAU, s = Math.sqrt(1 - y * y); return [Math.cos(a) * s, y, Math.sin(a) * s, r(), r()]; }); })();
   const HEAD_HAIRS = (() => { const r = seeded(809); const out = []; while (out.length < 320) { const y = 2 * r() - 1, a = r() * TAU, s = Math.sqrt(1 - y * y), d = [Math.cos(a) * s, y, Math.sin(a) * s];
     if (Math.abs(d[2]) > .5 && d[1] > -.75 && d[1] < .8) continue; out.push([...d, r(), r()]); } return out; })();
-  // The forewing and hind wing, in millimetres: u along the span from the root, v across it, the
+  // The forewing and hind wing, in millimeters: u along the span from the root, v across it, the
   // leading edge at v = 0. Outlines, then veins.
   const FOREWING = {
     out: [[0, .08], [1, .3], [3, .38], [5.4, .33], [7.4, .08], [8.6, -.4], [9.05, -1.0], [8.85, -1.62], [8.15, -2.2], [7, -2.68], [5.5, -2.96], [4, -2.86], [2.8, -2.42], [2, -2.0], [1.3, -1.42], [.6, -.72], [0, -.22]],
@@ -890,7 +890,7 @@ const redSizes = (() => {
   }
 
   // ── a mosquito (Culex pipiens), close ──
-  // Millimetres, its own axes: about 5 mm from the head to the tip of the abdomen; the proboscis
+  // Millimeters, its own axes: about 5 mm from the head to the tip of the abdomen; the proboscis
   // about 2 mm more; legs longer than the body; two narrow scaled wings, beating far faster than a
   // frame (a blur); a pale band at the front of each segment of the abdomen. Drawn.
   function mosquitoNear(B, t, view) {
@@ -924,7 +924,7 @@ const redSizes = (() => {
   }
 
   // ── on the skin and just over it, as the zoom closes in ──
-  // Micrometres in AIR_ROT, from the point 0.7 mm over the skin (the skin is at z = -700).
+  // Micrometers in AIR_ROT, from the point 0.7 mm over the skin (the skin is at z = -700).
   // Measured: a house dust mite 0.2 to 0.3 mm long with a striated cuticle (Wikipedia: House dust
   // mite); a cotton fiber about 20 µm wide (12 to 38), a flat ribbon with 50 to 100 twists to the
   // inch (University of Melbourne, Grimwade Centre; Cotton Incorporated); corneocytes 30 to 40 µm
@@ -943,7 +943,7 @@ const redSizes = (() => {
     c[7] = times(c[7], .82); return c; })();
   const SALT_FACES = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]];
   function nearHand(B, t, view) {
-    // All of it is over a millimetre from the middle: nothing is left in a frame under 0.4 mm.
+    // All of it is over a millimeter from the middle: nothing is left in a frame under 0.4 mm.
     const S = view.S, k = B.px; if (S > .3 || S < 4e-4) return;
     const sizeOn = (um, lo, hi) => ease((um * k - lo) / lo) * (1 - ease((um * k - hi) / hi));
     // A cotton fiber off his sleeve, dyed navy, lying across the skin, its end lifting.
@@ -1021,7 +1021,7 @@ const redSizes = (() => {
   }
 
   // ── a hair ───────────────────────────────────────────────────────────────────────────────
-  // Micrometres: one hair 100 µm across along local x, curving gently; once it is wide enough,
+  // Micrometers: one hair 100 µm across along local x, curving gently; once it is wide enough,
   // the cuticle's scales, overlapping like tiles, every 6 µm (drawn).
   const HAIR_INK = '#6b4a2e';
   function hair(B, t, view) {
@@ -1044,7 +1044,7 @@ const redSizes = (() => {
   }
 
   // ── the air: a droplet from a cough, pollen and dust ─────────────────────────────────────
-  // Micrometres round the droplet's middle, in the street's own axes.
+  // Micrometers round the droplet's middle, in the street's own axes.
   const DROP_R = 70;
   const GRAINS = (() => { const r = seeded(11); return Array.from({ length: 7 }, (_, i) => { const a = r() * TAU, d = i ? 140 + r() * 320 : 118, z = (r() - .5) * 160; return [Math.cos(a) * d, Math.sin(a) * d * .7 - (i ? 0 : 30), z, .85 + r() * .3]; }); })();
   const DUST = (() => { const r = seeded(7); return Array.from({ length: 70 }, () => [(r() - .5) * 1800, (r() - .5) * 1200, (r() - .5) * 900, .3 + r() * 1.3, r(), r()]); })();
@@ -1115,7 +1115,7 @@ const redSizes = (() => {
   }
 
   // ── a cheek cell ─────────────────────────────────────────────────────────────────────────
-  // Micrometres, in the cell's axes: it lies flat in x, y, about 2 µm thick, 55 µm across, its
+  // Micrometers, in the cell's axes: it lies flat in x, y, about 2 µm thick, 55 µm across, its
   // nucleus bulging above it. Organelles round the nucleus; bacteria from the mouth on top.
   const CELL_R = 27, NUC = { c: [4.2, 0, .3], r: [4.3, 4.3, 2.2] }, NUCLEOLUS = { c: [5.4, -1.2, .6], r: [1.1, 1.1, .85] };
   const CELL_EDGE = Array.from({ length: 48 }, (_, i) => { const t = i / 48 * TAU; return [Math.cos(t) * CELL_R * (1 + .12 * Math.sin(3 * t + 1) + .07 * Math.sin(7 * t)) + 3, Math.sin(t) * CELL_R * (.86 + .1 * Math.cos(2 * t) + .06 * Math.sin(5 * t + 2))]; });
@@ -1255,7 +1255,7 @@ const redSizes = (() => {
     C.dim([NUC.c[0] - NUC.r[0], NUC.c[1], NUC.c[2]], [NUC.c[0] + NUC.r[0], NUC.c[1], NUC.c[2]], [0, -1, 0], -(NUC.c[1] - NUC.r[1] - 1.4), '8.5 µm', { focus: nucF * nuc });
     C.name([NUC.c[0] + 2.4, NUC.c[1] + 3.7, 1.0], 'Cell nucleus · about 8.5 µm', { size: 1.5e-5, focus: nucF * nuc, leader: true });
   }
-  // A bacteriophage T4 on a surface (micrometres): a head about 120 × 86 nm on a 140 nm tail, legs splayed.
+  // A bacteriophage T4 on a surface (micrometers): a head about 120 × 86 nm on a 140 nm tail, legs splayed.
   function phage(B, foot, lean, d) {
     const up = unit([Math.sin(lean) * d[0], Math.sin(lean) * d[1], 1]), base = add(foot, times(up, .02)), top = add(base, times(up, .14));
     B.k(base, .011, top, .011, '#8fa0e0'); B.e(add(top, times(up, .06)), [.043, .043, .06], '#b9c8ff', { q: frameOf([1, 0, 0], up) });
@@ -1263,7 +1263,7 @@ const redSizes = (() => {
   }
 
   // ── at the nucleus: its envelope, the pores in it, viruses waiting ──────────────────────
-  // Nanometres, on the top of the nucleus: the envelope as a sheet, nuclear pores 120 nm across
+  // Nanometers, on the top of the nucleus: the envelope as a sheet, nuclear pores 120 nm across
   // in it (how many and where, drawn), each a ring of eight with a plug in its middle. An
   // adenovirus docks at the one under the middle of the frame; influenza, SARS-CoV-2 and
   // rhinoviruses wait nearby with ribosomes.
@@ -1446,7 +1446,7 @@ const redSizes = (() => {
   const under = depth => times(TOWARD_EYE, -depth / dot(TOWARD_EYE, OUT));
 
   // ── DNA wound round histones ─────────────────────────────────────────────────────────────
-  // Nanometres, inside the nucleus under the pore: a string of nucleosomes, each a core of
+  // Nanometers, inside the nucleus under the pore: a string of nucleosomes, each a core of
   // histones with DNA wound 1.65 turns round it in a left-handed coil (radius 4.18 nm and pitch
   // 2.39 nm, drawn), about 11 nm across and 6 thick; the DNA between them straight. The DNA the
   // zoom goes into runs from (−6.8, 0, 0) to (6.8, 0, 0): four turns of 3.4 nm.
@@ -1487,7 +1487,7 @@ const redSizes = (() => {
   const BASE_INKS = ['#ffcf6a', '#7fe3c2', '#ff9d8a', '#b8a6ff'];
   // Chromosome 2 in two cell-cycle states. Isolate its interphase territory first,
   // then show a division-stage chromosome at the same site. The selected fold of
-  // its long arm ends in the molecular model's coordinates (nanometres).
+  // its long arm ends in the molecular model's coordinates (nanometers).
   const divisionView = S => narrowing(S,21e-6,7.2e-6);
   const chromosome = (() => {
     const axes = mul(T3(mul(DEEP,CHAIN_ROT)),mul(rotZ(-.24),rotX(-.39)));
@@ -1674,7 +1674,7 @@ const redSizes = (() => {
     return (x, y, z, out) => { const X = o[0] + A[0] * x + A[1] * y + A[2] * z, Y = o[1] + A[3] * x + A[4] * y + A[5] * z, Z = o[2] + A[6] * x + A[7] * y + A[8] * z, f = D / Math.max(D * .1, D - Z);
       out[0] = V.cx + X * px * f; out[1] = V.cy - Y * px * f; out[2] = Z; out[3] = f; return out; }; };
   // The same frame moved `by` (its units) straight toward the eye: it draws the same on the
-  // screen (the eye is metres away) but is painted after anything that close behind it. The
+  // screen (the eye is meters away) but is painted after anything that close behind it. The
   // dividing cell's contents are painted after its own cytoplasm this way, so that the tissue
   // round the cell is painted behind or over the cell as a whole.
   const lifted = (B, view, by) => B.frame(add(B.pl.pos, times(apply(T3(view.R), [0, 0, 1]), by * B.pl.k)), B.pl.rot, B.pl.k);
@@ -1830,7 +1830,7 @@ const redSizes = (() => {
     }
     const { path } = CHAIN, w = view.w, h = view.h, on = s => { const q = B.pl.s(s.p); return q[0] > -60 && q[0] < w + 60 && q[1] > -60 && q[1] < h + 60; };
     if (detail < 1) for (let i = 3; i < path.length; i += 3) if (on(path[i])) B.as(B.alpha * strands * (1 - detail) * alphaOf(path[i])).k(path[i - 3].p, 1, path[i].p, 1, '#9fc2e6');
-    // Until a nanometre is 40 px, the strands go as short lines four base pairs long and each
+    // Until a nanometer is 40 px, the strands go as short lines four base pairs long and each
     // base as a thin line, flat: a rod for every base pair of everything in the frame is
     // thousands of shaded shapes a frame, too many for a phone.
     if (detail > 0 && B.px < 40) {
@@ -1892,7 +1892,7 @@ const redSizes = (() => {
   const H3 = toward(N3T, N1A, 1.01), H61 = toward(N6A, O4T, 1.01);
   const CPK = { N: ['#6a8cff', 1.55], C: ['#9aa3ad', 1.7], O: ['#ff5a4a', 1.52], H: ['#f2f2f2', 1.2] };
   const BONDS = (() => { const out = []; for (const base of [ADENINE, THYMINE]) for (let i = 0; i < base.length; i++) for (let j = i + 1; j < base.length; j++) if (Math.hypot(base[i][1] - base[j][1], base[i][2] - base[j][2]) < 1.62) out.push([base[i], base[j]]); out.push([N3T, H3], [N6A, H61]); return out; })();
-  // The pair's frame in the chain's nanometres: y toward adenine's backbone, x toward the
+  // The pair's frame in the chain's nanometers: y toward adenine's backbone, x toward the
   // major groove, z along the helix; its origin on the helix's axis.
   const PAIR = (() => {
     const s = CHAIN.path[CHAIN.middle], P1 = strandAt(s, 0), P2 = strandAt(s, 1), M = times(add(P1, P2), .5);
@@ -1921,7 +1921,7 @@ const redSizes = (() => {
     const wpos = B.world(PAIR.at(['', WATER_AT[0], WATER_AT[1]], WATER_AT[2])), wrot = B.turned(mul(PAIR.rot, mul(rotY(.5), rotZ(2.1))));
     water(B.frame(wpos, wrot, 1e-12, f), t, view);
   }
-  // In picometres: the oxygen at the middle, the hydrogens 95.7 pm from it at 104.5°, each
+  // In picometers: the oxygen at the middle, the hydrogens 95.7 pm from it at 104.5°, each
   // atom drawn to its van der Waals radius as a cloud of its electrons.
   const HALF = SIZES.angle / 2 * Math.PI / 180, OH = SIZES.oh / 1e-12, H_AT = SIDES.map(s => [s * OH * Math.sin(HALF), -OH * Math.cos(HALF), 0]);
   // wash: how strongly the glow fills in (less once the cloud is wider than the frame).
@@ -1965,7 +1965,7 @@ const redSizes = (() => {
   }
 
   // ── adenine's N1: the nitrogen atom ──────────────────────────────────────────────────────
-  // Picometres round N1, in the pair's frame: its seven electrons as a cloud 155 pm in radius,
+  // Picometers round N1, in the pair's frame: its seven electrons as a cloud 155 pm in radius,
   // its neighbours' clouds overlapping it.
   const NEIGHBOURS = [...ADENINE, ...THYMINE, H3, H61].filter(a => a !== N1A && Math.hypot(a[1] - N1A[1], a[2] - N1A[2]) < 6).map((a, i) => [[(a[1] - N1A[1]) * 100, (a[2] - N1A[2]) * 100, 0], CPK[a[0]][1] * 100, a[0] === 'H' ? '#ffd0c4' : a[0] === 'O' ? '#ffb4a8' : '#9fd0ff', 90 + i]);
   // Two of them named: the nearest carbon, bonded to N1, and thymine's hydrogen across the
@@ -1988,7 +1988,7 @@ const redSizes = (() => {
   }
 
   // ── one electron ─────────────────────────────────────────────────────────────────────────
-  // Picometres. An electron has shown no size (under 10⁻¹⁸ m in collisions), so it is drawn as
+  // Picometers. An electron has shown no size (under 10⁻¹⁸ m in collisions), so it is drawn as
   // a point; in the atom it is not at one place but spread through the cloud, and where the
   // point sits, 55 pm from the nucleus, is drawn.
   function electron(B, t, view) {
@@ -2006,12 +2006,12 @@ const redSizes = (() => {
   }
 
   // ── the nucleus, a proton ────────────────────────────────────────────────────────────────
-  // In femtometres: nitrogen-14's seven protons and seven neutrons, each drawn 0.84 fm in
+  // In femtometers: nitrogen-14's seven protons and seven neutrons, each drawn 0.84 fm in
   // radius; 2.56 fm the nucleus's charge radius. Then one proton and its three quarks.
   const NUCLEONS = (() => { const r = seeded(91), pts = fib(12).map(p => times(p, 1.7)); pts.push([.36, .3, .2], [-.34, -.32, -.24]); return pts.map((p, i) => [p, i % 2 === 0 ? 'p' : 'n', r()]); })();
   let PROTON = NUCLEONS[0], NEUTRON = NUCLEONS[1];
   const PLANE = mul(rotX(.5), rotZ(.3));
-  // Where the proton's quarks are at `t`, round its middle, in femtometres.
+  // Where the proton's quarks are at `t`, round its middle, in femtometers.
   const quarks = t => [0, 1, 2].map(i => { const a = i / 3 * TAU + t * .35 + Math.sin(t * 1.7 + i) * .3, r = .84; return apply(PLANE, [Math.cos(a) * r * .45, Math.sin(a) * r * .45, Math.sin(t + i) * r * .12]); });
   function nucleus(B, t, view) {
     const S = view.S, show = presence(SIZES.nucleus14 * 2, S, [3, 8]), held = THINGS[index.nucleus14].span * HOLD_RATE, into = ease(Math.log(held / S) / Math.log(held / THINGS[index.proton].span)), pFocus = focusOf(index.proton, S);
@@ -2084,7 +2084,7 @@ const redSizes = (() => {
     [SIZES.planck, 'Planck length', '1.6 × 10⁻³⁵ m', 'p'],
   ].map(([size, name, figure, kind]) => ({ size, name: [name], figure, kind }));
   // In the long gaps between experimental and model-dependent scales, a radius of exactly
-  // one power of ten is a ruler. Each sphere grows in metres under the camera before the
+  // one power of ten is a ruler. Each sphere grows in meters under the camera before the
   // next becomes visible. Omit a decade if a named radius already lies close to it.
   let rulerMarks = null, rulerModels = null;
   function explorerMarks(models) {
@@ -2149,7 +2149,7 @@ const redSizes = (() => {
     const glyph = drawTheory ? quark : show;
     const qr = clamp(Math.min(w, h) * .03, 12, 26);
     if (glyph > .01) { glow(ctx, cx, cy, qr * 3.2, '#ffe6c840', glyph); ball(ctx, cx, cy, qr, KIND_INK.q, glyph); }
-    // Each sphere has a fixed radius in metres. The most legible one gets a name, one
+    // Each sphere has a fixed radius in meters. The most legible one gets a name, one
     // radial dimension and a tap target. Smaller and passing spheres keep their depth.
     const shortSide = view.S * view.px, marks = models ? explorerMarks(models) : MARKS;
     const subject = referenceAt(view.S, models, shortSide);
@@ -2208,8 +2208,8 @@ const redSizes = (() => {
   // ── the things ───────────────────────────────────────────────────────────────────────────
   // Each: `span` (the frame's shorter side when the zoom stops at it; the street's is the
   // street's framing, worked out for the screen), `travel` and `hold` (film marks to get there
-  // and to stay, on red's homepage), `unit` (metres a local unit), `c` (the middle of its
-  // drawing, local), `d` (where it sits, metres, from the one before), `rot` (its axes in the
+  // and to stay, on red's homepage), `unit` (meters a local unit), `c` (the middle of its
+  // drawing, local), `d` (where it sits, meters, from the one before), `rot` (its axes in the
   // street's: x to the right, y up, z toward the eye), `title` and `note` (the scale app's list
   // of stops), and `build`, which draws it and fades it in and out itself.
   const PAIR_ROT = mul(CHAIN_ROT, PAIR.rot), N1_AT = PAIR.at(N1A);
@@ -2218,13 +2218,13 @@ const redSizes = (() => {
     { key: 'pigeon', title: 'Rock pigeon', note: 'About 32 cm long, wings 60 cm across', span: 1.1, travel: 14, hold: 8, unit: 1, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: pigeon, aside: true, fly: FLY.pigeon },
     { key: 'sparrow', title: 'House sparrow', note: 'About 16 cm long', span: .5, travel: 12, hold: 8, unit: 1, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: sparrow, aside: true, fly: FLY.sparrow, streetOffset: [.12, -.035, .008] },
     { key: 'leaf', title: 'Oak leaf', note: 'About 12 cm long', span: .3, travel: 12, hold: 8, unit: 1, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: leaf, aside: true, fly: FLY.leaf, flyE: FLY_EXPLORER.leaf, streetOffset: [.058, -.028, -.015] },
-    { key: 'bee', title: 'Honey bee', note: 'A worker, 12 to 15 millimetres', span: 3.4e-2, travel: 14, unit: 1e-3, c: [0, 0, 0], d: [.004, HAND.aim + .012, .04], rot: BEE_ROT, build: bee, aside: true, fly: FLY.bee, flyX: NEAR.bee },
+    { key: 'bee', title: 'Honey bee', note: 'A worker, 12 to 15 millimeters', span: 3.4e-2, travel: 14, unit: 1e-3, c: [0, 0, 0], d: [.004, HAND.aim + .012, .04], rot: BEE_ROT, build: bee, aside: true, fly: FLY.bee, flyX: NEAR.bee },
     // A stop with nothing of its own to build: the grain is drawn with the droplet's air.
-    { key: 'sand', title: 'Grain of sand', note: 'About half a millimetre', span: 3e-3, travel: 12, unit: 1e-6, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null, aside: true },
-    { key: 'hair', title: 'Human hair', note: 'About 100 micrometres across', span: 5e-4, travel: 14, unit: 1e-6, c: [0, 0, 0], d: [-2.6e-3, -1.8e-3, -5e-3], rot: HAIR_ROT, build: hair, aside: true },
+    { key: 'sand', title: 'Grain of sand', note: 'About half a millimeter', span: 3e-3, travel: 12, unit: 1e-6, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null, aside: true },
+    { key: 'hair', title: 'Human hair', note: 'About 100 micrometers across', span: 5e-4, travel: 14, unit: 1e-6, c: [0, 0, 0], d: [-2.6e-3, -1.8e-3, -5e-3], rot: HAIR_ROT, build: hair, aside: true },
     { key: 'droplet', title: 'Cough droplet', note: 'With ragweed pollen and dust beside it', span: 3.4e-4, travel: 10, unit: 1e-6, c: [0, 0, 0], d: [230e-6, 120e-6, 160e-6], rot: I3, build: air },
     { key: 'cell', title: 'Cheek cell', note: 'With the bacteria of a mouth', span: 9e-5, travel: 14, unit: 1e-6, c: [3, 0, 0], d: [-14e-6, 9e-6, 6e-6], rot: CELL_ROT, build: cell },
-    { key: 'nucleus', title: 'Cell nucleus', note: 'About 8.5 micrometres', span: 1.6e-5, travel: 14, unit: 1e-6, c: NUC.c, d: [0, 0, 0], rot: CELL_ROT, build: null },
+    { key: 'nucleus', title: 'Cell nucleus', note: 'About 8.5 micrometers', span: 1.6e-5, travel: 14, unit: 1e-6, c: NUC.c, d: [0, 0, 0], rot: CELL_ROT, build: null },
     { key: 'pore', title: 'Nuclear pore', note: 'Viruses waiting at the nucleus', span: 5e-7, travel: 18, unit: 1e-9, c: [0, 0, 0], d: apply(CELL_ROT, times(T_ENV, 1e-6)), rot: ENV_ROT, build: envelope },
     { key: 'nucleosome', title: 'Nucleosome', note: 'DNA wound round eight histones', span: 3.6e-8, travel: 14, unit: 1e-9, c: [0, COIL.R, 0], d: under(60e-9), rot: CHAIN_ROT, build: chromatin },
     { key: 'dna', title: 'DNA', note: 'The double helix, 2 nm wide', span: 9e-9, travel: 10, unit: 1e-9, c: [0, 0, 0], d: [0, 0, 0], rot: CHAIN_ROT, build: dnaMarks },
@@ -2232,18 +2232,18 @@ const redSizes = (() => {
     { key: 'atom', title: 'Nitrogen atom', note: 'N1 of the adenine', span: 4.5e-10, travel: 9, unit: 1e-12, c: [0, 0, 0], d: apply(CHAIN_ROT, times(N1_AT, 1e-9)), rot: PAIR_ROT, build: atom },
     // One of the atom's electrons, 55 pm from the nucleus (about where nitrogen's outer electrons
     // are most likely to be found), where red's homepage ends its zoom (`end`); the scale app
-    // passes it on the way to the nucleus. `off`: where it is from the atom's middle, picometres.
+    // passes it on the way to the nucleus. `off`: where it is from the atom's middle, picometers.
     { key: 'electron', span: 6e-11, travel: 12, hold: 16, unit: 1e-12, c: [0, 0, 0], d: [0, 0, 0], off: [38, 40, 0], rot: PAIR_ROT, build: electron, aside: true },
     { key: 'empty', title: 'Empty space', note: 'Between its electrons and its nucleus', span: 1e-11, travel: 12, unit: 1e-12, c: [0, 0, 0], d: [0, 0, 0], rot: PAIR_ROT, build: null },
     { key: 'nucleus14', title: 'Nitrogen-14 nucleus', note: 'Seven protons, seven neutrons', span: 1.3e-14, travel: 12, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: nucleus },
     { key: 'proton', title: 'Proton', note: 'Two up quarks and a down', span: 3.2e-15, travel: 10, unit: 1e-15, c: [0, 0, 0], d: null, rot: I3, build: null },
-    { key: 'quark', title: 'Up quark', note: 'No size found: under 0.43 × 10⁻¹⁸ metres', span: 2.5e-18, travel: 12, hold: 16, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
-    { key: 'ligo', title: 'LIGO’s smallest change', note: 'About 10⁻¹⁹ metres', span: 4e-19, travel: 8, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
+    { key: 'quark', title: 'Up quark', note: 'No size found: under 0.43 × 10⁻¹⁸ meters', span: 2.5e-18, travel: 12, hold: 16, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
+    { key: 'ligo', title: 'LIGO’s smallest change', note: 'About 10⁻¹⁹ meters', span: 4e-19, travel: 8, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
     { key: 'collider', title: 'Collider energy scale', note: 'A reference length from the LHC’s 13.6 TeV collision energy', span: 6e-20, travel: 8, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
-    { key: 'neutrino', title: 'A neutrino’s target', note: 'About 5 × 10⁻²² metres', span: 1.9e-21, travel: 8, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
-    { key: 'cosmic', title: 'Most energetic particle', note: 'Reduced wavelength, about 6 × 10⁻²⁸ metres', span: 2.4e-27, travel: 12, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
+    { key: 'neutrino', title: 'A neutrino’s target', note: 'About 5 × 10⁻²² meters', span: 1.9e-21, travel: 8, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
+    { key: 'cosmic', title: 'Most energetic particle', note: 'Reduced wavelength, about 6 × 10⁻²⁸ meters', span: 2.4e-27, travel: 12, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
     { key: 'gut', title: 'Grand unification', note: 'Hypothesis · Do the three gauge interactions have a common strength at high energy?', span: 8e-32, travel: 10, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
-    { key: 'planck', title: 'Planck length', note: '1.6 × 10⁻³⁵ metres', span: 4.2e-35, travel: 16, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
+    { key: 'planck', title: 'Planck length', note: '1.6 × 10⁻³⁵ meters', span: 4.2e-35, travel: 16, unit: 1e-15, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: null },
     // In the air with no stop of their own.
     { key: 'acorn', span: .07, unit: 1e-3, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: acorn, aside: true, fly: FLY.acorn, flyE: FLY_EXPLORER.acorn, stop: false },
     { key: 'dandelion', span: 3e-2, unit: 1e-3, c: [0, 0, 0], d: [0, 0, 0], rot: I3, build: dandelion, aside: true, fly: FLY.dandelion, flyX: NEAR.dandelion, stop: false },
@@ -2300,10 +2300,10 @@ const redSizes = (() => {
     return { A, U, T1, T2, rot: columns(T1, T2, U), X0, M, P0: add(M, times(U, 71e-6)),
       spindle: columns(A, cross(ZS, A), ZS), neighbour: add(M, times(T2, 12e-6)) };
   })();
-  // How far below the surface a point is, in micrometres, and the plane in focus.
+  // How far below the surface a point is, in micrometers, and the plane in focus.
   const depthOf = p => dot(sub(SKIN.P0, p), SKIN.U) / 1e-6;
   const depthPoint = (d, x = 0, y = 0) => add(SKIN.P0, add(times(SKIN.U, -d * 1e-6), add(times(SKIN.T1, x * 1e-6), times(SKIN.T2, y * 1e-6))));
-  // A plane d µm down: gone once the focus is a few micrometres below it, dimmer the deeper it is.
+  // A plane d µm down: gone once the focus is a few micrometers below it, dimmer the deeper it is.
   const inFocus = (d, focal, depth = 16) => d < focal ? 1 - ease((focal - d - 1.5) / 5) : Math.exp(-(d - focal) / depth);
   // ── how the skin is drawn ──
   // The surface is painted once into small tiles (cached, finer ones as the zoom closes in) and
@@ -3197,14 +3197,14 @@ const redSizes = (() => {
   const KARYOTYPE = [[248.9,.48],[242.2,.39],[198.3,.47],[190.2,.27],[181.5,.27],[170.8,.38],[159.3,.38],[145.1,.32],[138.4,.33],[133.8,.31],[135.1,.39],[133.3,.27],
     [114.4,.15],[107.0,.16],[102.0,.17],[90.3,.41],[83.3,.31],[80.4,.27],[58.6,.45],[64.4,.43],[46.7,.24],[50.8,.25]];
   const MCELL = 6.25, POLE = 4.5, AXIS_X = [1, 0, 0];
-  // A point of the chromosome model (nanometres) in the spindle's frame (micrometres): x along
+  // A point of the chromosome model (nanometers) in the spindle's frame (micrometers): x along
   // the spindle, the plate in y and z.
   const toSpindle = p => times(apply(T3(SKIN.spindle), sub(molecularPoint(p), SKIN.M)), 1e6);
   const METAPHASE = (() => {
     const list = [];
     KARYOTYPE.forEach(([bp, cen], n) => { for (let copy = 0; copy < 2; copy++) if (!(n === 1 && copy === 0)) list.push({ n: n + 1, bp, cen }); });
     list.push({ n: 'X', bp: 156.0, cen: .39 }, { n: 'Y', bp: 57.2, cen: .29 });
-    // Lengths in micrometres: chromosome 1 is about 5 µm in mitosis.
+    // Lengths in micrometers: chromosome 1 is about 5 µm in mitosis.
     for (const c of list) c.len = 5 * c.bp / 248.9;
     const random = seeded(4646);
     // Chromosome 2: the middle of its pair along its length, its centromere and its kinetochores.
@@ -3280,7 +3280,7 @@ const redSizes = (() => {
     }
     return { list: placed, kin2, face2, cen2 };
   })();
-  // The spindle's microtubules, as curves in the spindle's frame (micrometres).
+  // The spindle's microtubules, as curves in the spindle's frame (micrometers).
   const SPINDLE = (() => {
     const random = seeded(77), poles = [[-POLE, 0, 0], [POLE, 0, 0]];
     const jit = r => { const d = unit([random() - .5, random() - .5, random() - .5]); return times(d, r * Math.sqrt(random())); };
@@ -3507,7 +3507,7 @@ const redSizes = (() => {
   const short = (w, h) => Math.max(160, Math.min(w, h - CHROME));
   // The street's last framing, as a shorter side: a 1.75 m figure would fill `fillOf` of the frame's height.
   const first = (w, h) => EYE * short(w, h) / (FRAMING * fillOf(w, h) * h);
-  // The middle of the frame for a frame `S` metres on its shorter side: at a thing while the
+  // The middle of the frame for a frame `S` meters on its shorter side: at a thing while the
   // zoom stays there, moving to the next as the frame narrows to it.
   // Things beside the way (the birds, the bee, the hair, the electron) are not on it: the zoom
   // goes past them. `end`: the path stops at that thing after the last one before it (red's
@@ -3623,7 +3623,7 @@ const redSizes = (() => {
   }
 
   // ── a frame ──────────────────────────────────────────────────────────────────────────────
-  // W: the frame's width in metres. turn: the viewer's turn, 3×3 row-major. o.street draws the
+  // W: the frame's width in meters. turn: the viewer's turn, 3×3 row-major. o.street draws the
   // street's own things (the puppy and the grid on the sidewalk; red's homepage has no other
   // street up close). o.centre, o.only (keys drawn) and o.measured (keys measured, all drawn
   // ones when absent) are for the still.

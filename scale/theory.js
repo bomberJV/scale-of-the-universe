@@ -171,7 +171,7 @@ function probeWave(ctx, view, alpha) {
 
 export function drawTheory(ctx, view, time, turn, mark, alpha) {
   // Only a spatial model belongs inside its reference sphere. Its radius is always in
-  // metres, projected by the same pixels-per-metre scale as the rim and dimension line.
+  // meters, projected by the same pixels-per-meter scale as the rim and dimension line.
   if (mark !== THEORY_RADII[0] && mark !== THEORY_RADII[2]) return;
   const radius = mark.size * view.px;
   ctx.save(); ctx.beginPath(); ctx.arc(view.cx, view.cy, radius, 0, TAU); ctx.clip();

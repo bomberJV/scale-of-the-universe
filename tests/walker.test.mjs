@@ -12,7 +12,7 @@ function ink() {
   });
   return { ctx, seen };
 }
-// A camera d metres from a target, looking at it from a heading (degrees from north) and a tilt down.
+// A camera d meters from a target, looking at it from a heading (degrees from north) and a tilt down.
 function camera(target, yaw, pitch, d, w = 390, h = 664) {
   const y = yaw * Math.PI / 180, p = pitch * Math.PI / 180;
   const fwd = [Math.sin(y) * Math.cos(p), Math.cos(y) * Math.cos(p), -Math.sin(p)], right = [Math.cos(y), -Math.sin(y), 0];
@@ -45,7 +45,7 @@ test('the walker stays drawn however close the camera comes to his hand', () => 
   }
 });
 
-test('the puppy is drawn when the camera passes within half a metre of him', () => {
+test('the puppy is drawn when the camera passes within half a meter of him', () => {
   const { dog } = dogWalk(2);
   for (const d of [.2, .45, 1]) for (const yaw of [0, 90, 180, 270]) {
     const cam = camera([dog.u, dog.v, dog.z + .2], yaw, 15, d), { ctx } = ink();

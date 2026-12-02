@@ -643,6 +643,12 @@ const redSizes = (() => {
     return { x: s[0], y: s[1], z: s[2], r1: Math.sqrt(m + d), r2: Math.sqrt(Math.max(0, m - d)), th: .5 * Math.atan2(2 * xy, xx - yy) };
   }
   const inView = (view, x, y, r) => x + r > -20 && x - r < view.w + 20 && y + r > -20 && y - r < view.h + 20;
+  // Whether the box on the screen round a thing's outermost points (local), `pad` pixels wider, meets the frame.
+  function reachShows(pl, view, pts, pad) {
+    const P = projector(pl), q = [0, 0, 0, 0]; let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const p of pts) { P(p[0], p[1], p[2], q); if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; }
+    return x1 + pad > 0 && x0 - pad < view.w && y1 + pad > 0 && y0 - pad < view.h;
+  }
   // A closed surface drawn as a lit mesh of the quads that face the eye (in one item, so the
   // painter cannot cross them): P(u, v) for u, v in 0..1, `ink(u, v)` its colour.
   function shell(B, P, nu, nv, ink, bias, o = {}) {
@@ -705,6 +711,13 @@ const redSizes = (() => {
   // Hooks (hamuli) on the hind wing's leading edge, where it hooks to the forewing.
   const LOAD_DOTS = fib(46);
   const HAMULI = Array.from({ length: 20 }, (_, k) => 3.85 + k * .03);
+  // The bee's outermost points: sting, mandibles, antennae, feet and knees, the widest of the abdomen,
+  // thorax (with its hairs) and head, and the wings' outlines through their stroke.
+  const BEE_REACH = (() => { const pts = [[-7.32, -.74, 0], [5.66, -1.9, 0], [-3.7, 1.7, 0], [-3.7, -2.5, 0], [1.75, 2.7, 0], [4.72, 2.2, 0]];
+    for (const s of SIDES) { pts.push([7.55, .95, s * 1.3], [6.95, 1.35, s * .95], [5.35, -3.45, s * 2.3], [.15, -4.45, s * 3.9], [-4.35, -3.85, s * 3.5], [4.8, -3.25, s * 2.2], [2.25, -2.75, s * 2.35], [1.35, -3.75, s * 3.3], [-2.4, -3.45, s * 3.15], [-3.7, -.4, s * 2.3], [1.75, .22, s * 2.6], [4.72, .12, s * 2.3]);
+      for (const phi of [.5, .9, 1.3, 1.7, 2.11]) { const span = [-Math.cos(phi), .1, s * Math.sin(phi)], chord = [Math.sin(phi), 0, s * Math.cos(phi)];
+        for (const [W, root] of [[FOREWING, [2.45, 1.42, s * 1.32]], [HINDWING, [1.6, 1.32, s * 1.2]]]) for (const [u, v] of W.out) pts.push(add(root, add(times(span, u), times(chord, v)))); } }
+    return pts; })();
   function beeNear(B, t, view) {
     const S = view.S, H = B.as(B.alpha * narrowing(S, .6, .3)); if (H.alpha < .01) return;
     const pl = B.pl, k = B.px, o = pl.s([0, 0, 0]), sizePx = 13 * k * o[3];
@@ -713,8 +726,10 @@ const redSizes = (() => {
       const level = H.alpha * (1 - ease((Math.max(Math.abs(pan), Math.abs(vert)) - .76) / .38)) * (1 - ease((sizePx / Math.min(view.w, view.h) - 9) / 9));
       if (level > .008) view.bee = { pan: clamp(pan, -1, 1), depth: 1 - ease(Math.log(sizePx / Math.min(view.w, view.h) / .022) / Math.log(16)), level };
     }
-    // Nothing of it in the frame: nothing to draw (every part is within 10 mm of its middle).
+    // Nothing of it in the frame: nothing to draw (every part is within 10 mm of its middle; close
+    // in, where that says little, by the box round its outermost points).
     if (!inView(view, o[0], o[1], 10 * k * o[3])) return;
+    if (20 * k * o[3] > Math.min(view.w, view.h) && !reachShows(pl, view, BEE_REACH, .9 * k * o[3] + 6)) return;
     const N = pl.N, facing = n => apply(N, n)[2];
     // ── the abdomen: six tergites, amber in front, dark behind, each with a dark rear margin and
     // the front ones with a pale band of short hair. A mesh, lit, so the bands follow its curve.
@@ -893,9 +908,16 @@ const redSizes = (() => {
   // Millimeters, its own axes: about 5 mm from the head to the tip of the abdomen; the proboscis
   // about 2 mm more; legs longer than the body; two narrow scaled wings, beating far faster than a
   // frame (a blur); a pale band at the front of each segment of the abdomen. Drawn.
+  // The mosquito's outermost points: proboscis, abdomen, antennae, knees and feet, the wings through their stroke.
+  const MOSQUITO_REACH = (() => { const pts = [[3.4, -.5, 0], [-3.6, -.1, 0], [.55, .85, 0], [-1.8, .4, 0], [-1.8, -.5, 0]];
+    for (const s of SIDES) { pts.push([3.0, .25, s * .45], [1.8, -1.0, s * 1.4], [.2, -1.3, s * 1.9], [-1.4, -.9, s * 1.6], [3.2, -2.2, s * 2.2], [-.6, -3.0, s * 3.2], [-3.4, -2.2, s * 2.6], [4.4, -3.1, s * 2.6], [-1.6, -4.4, s * 3.8], [-5.2, -3.0, s * 3.0], [.45, .18, s * .6]);
+      for (const phi of [.5, .9, 1.25, 1.6, 2.0]) { const span = [-Math.cos(phi), .1, s * Math.sin(phi)], chord = [Math.sin(phi), 0, s * Math.cos(phi)];
+        for (const [u, v] of [[3.2, 0], [2.4, .4], [2.4, -.4], [.8, .4], [.8, -.4]]) pts.push(add([.6, .55, s * .2], add(times(span, u), times(chord, v)))); } }
+    return pts; })();
   function mosquitoNear(B, t, view) {
     const S = view.S, H = B.as(B.alpha * narrowing(S, .2, .1)); if (H.alpha < .01) return;
     const pl = B.pl, k = B.px, o = pl.s([0, 0, 0]); if (!inView(view, o[0], o[1], 7 * k * o[3])) return;
+    if (14 * k * o[3] > Math.min(view.w, view.h) && !reachShows(pl, view, MOSQUITO_REACH, .5 * k * o[3] + 6)) return;
     const brown = '#7a6448', dark = '#3e3326', pale = '#d9ccb0';
     const px = 3.3 * k * o[3], q = clamp(Math.round(px / 10), 6, 18);
     shell(H, (u, v) => { const x = mix(-.25, -3.6, u), r = .06 + .36 * Math.sin(Math.PI * Math.min(1, u * .95 + .04)) ** .7, th = v * TAU; return [x, -.08 * u + r * .85 * Math.cos(th), r * Math.sin(th)]; }, q, Math.max(8, q),
@@ -1033,7 +1055,7 @@ const redSizes = (() => {
     if (fine > .01) {
       const phi = Math.atan2(e[2], e[1]), spacing = 6;
       for (let x = Math.round((x0 - reach * .6) / spacing) * spacing; x < x0 + reach * .6; x += spacing) {
-        const c = at(x), pts = [];
+        const c = at(x), on = B.pl.s(c), pts = []; if (!inView(view, on[0], on[1], R * B.px * 1.3)) continue;
         for (let k = 0; k <= 10; k++) { const th = phi - 1.45 + k * .29; pts.push([c[0] + Math.sin(x * .7 + k) * 1.2 + 1.5 * Math.cos(k * .6), c[1] + Math.cos(th) * R * 1.01, c[2] + Math.sin(th) * R * 1.01]); }
         H.l(pts, .5, tone(HAIR_INK, .3), { alpha: fine * .55, bias: R * 1.2 });
       }
@@ -2678,7 +2700,7 @@ const redSizes = (() => {
   // street, then each level before the frame is narrow enough to want it. A tile not painted in
   // time never pops in: a coarser one stands in for it, and it is blended in over a few frames.
   const TILE = 256, GUT = 3, T0 = 32768, TILES = new Map(), POOL = [];
-  let tileFrame = 0, JOB = null, WANT = [], MISSING = [], FADING = false, FADE_STEP = .1, tileClock = 0;
+  let tileFrame = 0, JOB = null, WANT = [], MISSING = [], lacking = 0, FADING = false, FADE_STEP = .1, tileClock = 0;
   // Device pixels to a CSS pixel on the frame's canvas: the page's cap until the first frame drawn says.
   let DEVPX = Math.min(1.65, (typeof devicePixelRatio === 'number' && devicePixelRatio) || 1);
   const TILE_STATS = { painted: 0, slices: 0, worst: 0, bare: 0 };
@@ -2686,9 +2708,13 @@ const redSizes = (() => {
   // Safari counts every canvas against a small memory budget and frees one only when it is
   // resized: no more tiles than this are kept, a few spare canvases are reused, the rest emptied at once.
   const tileCap = () => innerWidth < 700 ? 64 : 150;
-  function makeRoom() {
+  // Room for one more: the tile longest undrawn goes, of those not planned for; a tile the frame
+  // lacks now (`urgent`) may also take the place of one only planned for, never of one being drawn.
+  function makeRoom(urgent) {
     if (TILES.size < tileCap()) return true;
-    let old = null; for (const t of TILES.values()) if (!t.pin && t.used < tileFrame - 2 && (!old || t.used < old.used)) old = t;
+    let old = null, least = Infinity;
+    for (const t of TILES.values()) { if (t.pin || t.used >= tileFrame - 2) continue; const planned = t.planned >= tileFrame - 2; if (planned && !urgent) continue;
+      const score = t.used + (planned ? 1e9 : 0); if (score < least) { least = score; old = t; } }
     if (!old) return false;
     TILES.delete(tileKey(old.L, old.i, old.j)); if (POOL.length < 6) POOL.push(old.c); else old.c.width = old.c.height = 0;
     return true;
@@ -2704,15 +2730,15 @@ const redSizes = (() => {
     const t0 = performance.now(); DEADLINE = t0 + ms; let stalled = false;
     for (let turn = 0; turn < 500; turn++) {
       if (!JOB) {
-        let next = null; for (const w of WANT) if (!TILES.has(tileKey(w[0], w[1], w[2]))) { next = w; break; }
+        let next = null, at = 0; for (; at < WANT.length; at++) { const w = WANT[at]; if (!TILES.has(tileKey(w[0], w[1], w[2]))) { next = w; break; } }
         if (!next) break;
-        if (!makeRoom()) { stalled = true; break; }
+        if (!makeRoom(at < lacking)) { stalled = true; break; }
         JOB = startTile(next[0], next[1], next[2]);
       }
       if (JOB.gen.next().done) {
         const { L, i, j, T, c } = JOB; JOB = null; TILE_STATS.painted++;
         // The four coarsest round the middle are kept: they stand in wherever nothing finer is ready.
-        TILES.set(tileKey(L, i, j), { c, L, i, j, T, fade: 0, used: tileFrame, seen: 0, pin: L === 1 && i >= -1 && i <= 0 && j >= -1 && j <= 0 });
+        TILES.set(tileKey(L, i, j), { c, L, i, j, T, fade: 0, used: tileFrame, planned: tileFrame, seen: 0, pin: L === 1 && i >= -1 && i <= 0 && j >= -1 && j <= 0 });
       }
       if (spent()) break;
     }
@@ -2736,22 +2762,28 @@ const redSizes = (() => {
     for (let i = a0; i <= a1; i++) for (let j = b0; j <= b1; j++) {
       const d = Math.hypot((i + .5) * T - cx, (j + .5) * T - cy);
       if (seen ? !squareShows(M, i * T, j * T, T, seen[0], seen[1], seen[2], seen[3]) : d > R + T * .71) continue;
-      const t = TILES.get(tileKey(L, i, j)); if (t) t.used = tileFrame; else ask.push([L, i, j, d]);
+      const t = TILES.get(tileKey(L, i, j)); if (t) t.planned = tileFrame; else ask.push([L, i, j, d]);
     }
     ask.sort((a, b) => a[3] - b[3]); for (const a of ask) WANT.push(a);
   }
   // What to paint next, for a frame S meters across showing `kd` device pixels to the micrometer:
   // what the last frame drawn lacked, the four coarsest tiles round the middle, then this level
-  // and the finer ones over what the frame will show of them when it wants them (none finer than
-  // the last the surface is sharp at). Showing, the frame reaches (hx, hy) µm on the plane either
-  // side of (cx, cy) and M maps the plane to it; still on its way, it is taken to come to the
-  // plane's origin facing it, turned any way, reaching `half` µm to its corners.
+  // and, as the frame narrows, the finer ones over what it will show of them when it wants them
+  // (none finer than the last the surface is sharp at); as it widens, the coarser one over twice
+  // what it shows now. Showing, the frame reaches (hx, hy) µm on the plane either side of (cx, cy)
+  // and M maps the plane to it; still on its way, it is taken to come to the plane's origin
+  // facing it, turned any way, reaching `half` µm to its corners.
+  let wasS = 0, widening = 0;
   function planTiles(S, kd, cx, cy, hx, hy, half, cover, M, w, h, showing) {
     WANT.length = 0;
     for (const w of MISSING) WANT.push(w);
+    lacking = WANT.length;
+    // (Which way: the last few frames' change of width, so a pause does not turn the plan round.)
+    if (wasS) widening = clamp(widening * .9 + Math.log(S / wasS) * 8, -1, 1); wasS = S;
     const x = Math.log2(T0 * kd / TILE), now = clamp(Math.ceil(x - .45), 1, 16), last = Math.max(now, Math.ceil(x + Math.log2(Math.max(1, S / 2.7e-4)) - .45));
     askFor(1, -1, -1, 1, 1, 0, 0);
-    for (let L = now; L <= Math.min(16, last, now + (showing ? 2 : 1)); L++) {
+    const out = showing && widening > .15 && now > 1;
+    for (let L = now; L <= Math.min(16, last, now + (out ? 0 : showing ? 2 : 1)); L++) {
       // Level L serves frames from 2^(x − L + .55) times this one's width down to half that; the
       // patch the surface arrives in (patchAt) is smaller than the frame at first.
       const widest = Math.min(1, 2 ** (x - L + .55)); let nx = 0, ny = 0, nr = 0;
@@ -2759,6 +2791,7 @@ const redSizes = (() => {
       if (showing) askFor(L, cx - nx, cy - ny, cx + nx, cy + ny, cx, cy, M, [w / 2, h / 2, (w / 2 + 8) * widest, (h / 2 + 8) * widest]);
       else askFor(L, -nr, -nr, nr, nr, 0, 0, null, null, nr);
     }
+    if (out) { const p = patchAt(S * 2, cover), r = p ? p.r2 : Infinity, nx = Math.min(hx * 2, r), ny = Math.min(hy * 2, r); askFor(now - 1, cx - nx, cy - ny, cx + nx, cy + ny, cx, cy, M, [w / 2, h / 2, w + 16, h + 16]); }
   }
   // Once a frame, before the surface is drawn or while the frame is still on its way to it. kd: device
   // pixels to the micrometer as the surface is drawn (fewer when it is drawn small, out of focus).
@@ -2808,24 +2841,28 @@ const redSizes = (() => {
     ctx.save(); ctx.transform(M[0], M[1], M[2], M[3], M[4], M[5]); ctx.imageSmoothingEnabled = true;
     const T = T0 / 2 ** L, [a0, b0, a1, b1] = span(L), cx = sight.x, cy = sight.y;
     // What to draw in each square of this level: its own tile, and under it while that blends in,
-    // or in its place, the nearest coarser one painted.
+    // or in its place, the nearest coarser one painted; failing that (the frame widening faster
+    // than the coarser level is painted), the four finer ones the last frames showed there.
     OPS.length = 0; let bare = relief <= .004, moving = false;
+    const put = (t, sx, sy, sw, x, y, w, a, rank) => { t.used = tileFrame; OPS.push(t, sx, sy, sw, x, y, w, a, rank); };
+    const fading = t => { if (t.seen !== tileFrame) { t.fade = Math.min(1, t.fade + FADE_STEP); t.seen = tileFrame; } if (t.fade < 1) moving = true; return t.fade; };
     if (relief > .004) for (let i = a0; i <= a1; i++) for (let j = b0; j <= b1; j++) {
       if (!squareShows(M, i * T, j * T, T, w / 2, h / 2, w / 2 + 8, h / 2 + 8)) continue;
       const t = TILES.get(tileKey(L, i, j)); let rank = 0, covered = false;
-      if (t) { t.used = tileFrame; if (t.seen !== tileFrame) { t.fade = Math.min(1, t.fade + FADE_STEP); t.seen = tileFrame; } if (t.fade < 1) moving = true;
+      if (t) { const f = fading(t);
         // (Over the level before it where that is painted; where it is not, there is nothing to come in over.)
-        const a = coming < 1 && L > 1 && TILES.has(tileKey(L - 1, i >> 1, j >> 1)) ? Math.min(t.fade, coming) : t.fade; OPS.push(t, 0, 0, TILE, i, j, a, rank++); covered = a >= 1; }
+        const a = coming < 1 && L > 1 && TILES.has(tileKey(L - 1, i >> 1, j >> 1)) ? Math.min(f, coming) : f; put(t, 0, 0, TILE, i * T, j * T, T, a, rank++); covered = a >= 1; }
       else MISSING.push([L, i, j, Math.hypot((i + .5) * T - cx, (j + .5) * T - cy)]);
       for (let up = 1; !covered && L - up >= 1 && rank < 3; up++) {
         const A = TILES.get(tileKey(L - up, i >> up, j >> up)); if (!A) continue;
-        const n = 2 ** up, sw = TILE / n; A.used = tileFrame; if (A.seen !== tileFrame) { A.fade = Math.min(1, A.fade + FADE_STEP); A.seen = tileFrame; }
-        OPS.push(A, (i - (i >> up) * n) * sw, (j - (j >> up) * n) * sw, sw, i, j, A.fade, rank++); covered = A.fade >= 1; if (!covered) moving = true;
+        const n = 2 ** up, sw = TILE / n, f = fading(A); put(A, (i - (i >> up) * n) * sw, (j - (j >> up) * n) * sw, sw, i * T, j * T, T, f, rank++); covered = f >= 1;
       }
+      if (!covered && !t) { let all = 0; for (let c = 0; c < 4; c++) { const q = TILES.get(tileKey(L + 1, 2 * i + (c & 1), 2 * j + (c >> 1))); if (q && q.fade >= 1) all++; }
+        if (all === 4) { for (let c = 0; c < 4; c++) { const q = TILES.get(tileKey(L + 1, 2 * i + (c & 1), 2 * j + (c >> 1))); put(q, 0, 0, TILE, (2 * i + (c & 1)) * T / 2, (2 * j + (c >> 1)) * T / 2, T / 2, 1, rank); } covered = true; } }
       if (!covered) { bare = true; TILE_STATS.bare++; }
     }
     if (MISSING.length > 1) MISSING.sort((a, b) => a[3] - b[3]);
-    const blit = (o, a) => { const t = OPS[o], sx = OPS[o + 1], sy = OPS[o + 2], sw = OPS[o + 3], x = OPS[o + 4] * T, y = OPS[o + 5] * T, e = sw / TILE * .8, w = T;
+    const blit = (o, a) => { const t = OPS[o], sx = OPS[o + 1], sy = OPS[o + 2], sw = OPS[o + 3], x = OPS[o + 4], y = OPS[o + 5], w = OPS[o + 6], e = sw / TILE * .8;
       ctx.globalAlpha = a; ctx.drawImage(t.c, GUT + sx - e, GUT + sy - e, sw + 2 * e, sw + 2 * e, x - w * e / sw, y - w * e / sw, w + 2 * w * e / sw, w + 2 * w * e / sw); };
     if (under) {
       // The hole, soft at the patch's edge; then, each under what is there: the plain tone for the
@@ -2836,11 +2873,11 @@ const redSizes = (() => {
       ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
       ctx.globalCompositeOperation = 'destination-over'; ctx.fillStyle = TONE_INK;
       if (relief < .995) { ctx.globalAlpha = 1 - relief; ctx.fillRect(x0, y0, x1 - x0, y1 - y0); }
-      for (let rank = 0; rank < 3; rank++) for (let o = 0; o < OPS.length; o += 8) if (OPS[o + 7] === rank) blit(o, OPS[o + 6]);
+      for (let rank = 0; rank <= 3; rank++) for (let o = 0; o < OPS.length; o += 9) if (OPS[o + 8] === rank) blit(o, OPS[o + 7]);
       ctx.globalAlpha = 1; ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
     } else {
       if (bare) { ctx.globalAlpha = 1; ctx.fillStyle = TONE_INK; ctx.fillRect(x0, y0, x1 - x0, y1 - y0); }
-      for (let rank = 2; rank >= 0; rank--) for (let o = 0; o < OPS.length; o += 8) if (OPS[o + 7] === rank) blit(o, OPS[o + 6]);
+      for (let rank = 3; rank >= 0; rank--) for (let o = 0; o < OPS.length; o += 9) if (OPS[o + 8] === rank) blit(o, OPS[o + 7]);
     }
     ctx.restore();
     if (moving) FADING = true;

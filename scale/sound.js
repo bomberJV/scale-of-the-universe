@@ -8,7 +8,7 @@ try { enabled = localStorage.getItem(KEY) !== 'off'; } catch { /* private browsi
 let ac, master, street, field, timer, listener, nextMix = 0, lastHowl = -60;
 let graphUnavailable = false, graphAudible = false, requested = false, away = false;
 let media, currentTrack, objectURL, alternateURL, mediaTimer;
-let nativeWanted = false, nativePlaying = false, nativeMixAt = 0;
+let nativeWanted = false, nativePlaying = false, nativeMixAt = 0, nativeRetries = 0, retryTimer;
 let currentWidth = Math.log10(90), currentListener, currentSources;
 const layers = [];
 const smooth = x => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
@@ -44,6 +44,16 @@ function nativeMix(retry = false) {
     for (const event of ['playing', 'pause', 'error']) media.addEventListener(event, () => {
       nativePlaying = nativeWanted && !media.paused && !media.error && media.readyState >= 2;
       if (event === 'error' && media.error) tryAlternate();
+      // A browser can pause the player by itself: WebKit does when the Web Audio context that
+      // has not yet come unstuck stirs at a touch, sometimes while the next recording is still
+      // loading. It is started again a moment later, a few times at most for each touch or
+      // recording, so the sound does not stay off until the next touch.
+      if (event === 'pause' && nativeWanted && enabled && !away && !document.hidden && !graphAudible && nativeRetries < 4) {
+        nativeRetries++; clearTimeout(retryTimer);
+        retryTimer = setTimeout(() => {
+          if (nativeWanted && media.paused && !media.error && enabled && !away && !document.hidden && !graphAudible) playNative();
+        }, 180 * nativeRetries);
+      }
       listener?.();
     });
   }
@@ -76,6 +86,7 @@ function nativeMix(retry = false) {
     media.src = objectURL || url;
   }
   if (changed || retry) {
+    nativeRetries = 0;
     // Call play inside the same activation as resume: Safari may leave the
     // latter pending indefinitely and a later timeout cannot unlock media.
     if (media.error) media.load();
@@ -84,7 +95,7 @@ function nativeMix(retry = false) {
 }
 
 function stopNative() {
-  clearTimeout(mediaTimer);
+  clearTimeout(mediaTimer); clearTimeout(retryTimer);
   nativeWanted = nativePlaying = false;
   if (media && !media.paused) media.pause();
 }

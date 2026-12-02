@@ -24,6 +24,10 @@ jobs:
           (cd /tmp/old && nohup python3 -m http.server 8002 >/dev/null 2>&1 &)
           (cd /tmp/older && nohup python3 -m http.server 8003 >/dev/null 2>&1 &)
           sleep 2
+      - name: Raw Wikimedia answers
+        run: |
+          for w in 960 500; do curl -s -A "Mozilla/5.0" "https://en.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&origin=*&titles=File:New_york_times_square-terabass.jpg&prop=imageinfo&iiprop=url%7Cextmetadata%7Cmime&iiurlwidth=$w&iiextmetadatafilter=Artist%7CCredit%7CLicenseShortName%7CLicenseUrl" | python3 -m json.tool | head -60; done
+          u=$(curl -s -A "Mozilla/5.0" "https://en.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&titles=File:New_york_times_square-terabass.jpg&prop=imageinfo&iiprop=url&iiurlwidth=960" | python3 -c "import sys,json;print(json.load(sys.stdin)['query']['pages'][0]['imageinfo'][0]['thumburl'])"); echo "$u"; curl -s -o /dev/null -w "%{http_code} %{size_download}\n" -A "Mozilla/5.0 (iPhone)" "$u"
       - name: Note photos, WebKit
         env: { SCALE_TEST_URL: "http://127.0.0.1:8001/scale/phone.html" }
         run: node tests/browser/note-photo.cjs --webkit

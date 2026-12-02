@@ -6,9 +6,13 @@
 //
 // Cost (Brandon reviews on an old iPhone; Safari keeps little canvas memory): everything here is
 // a handful of canvas calls a frame. Flat things on the ground are batched into one path per ink
-// and skipped below a pixel; standing things are sorted with the street's actors and culled off
-// screen; the steam is a few small cached sprites (96 px, no full-size canvases); people are
-// projected silhouettes, not meshes, with fewer strokes the smaller they are.
+// and skipped below a pixel; the concrete's grain is one 128 px tile whose pattern is made once
+// per canvas and fades out where app.js blurs the street (below 0.65 m); standing things are
+// sorted with the street's actors and culled off screen; the steam is ten puffs drawn unturned
+// from three 64 px sprites per tint (made once; no full-size canvases), skipped when faint, off
+// screen or bigger than the frame; people are projected, shaded shapes (a dozen fills each), not
+// meshes. Measured with an alternating on/off frame test, the whole module (with the walker's
+// cup) costs about 2.5 to 3% of the frame at 2 m and 0.5 m on a phone-sized and a desktop view.
 //
 // Sizes and sources (each name the frame writes has a note in notes.js):
 // - Chewing gum: flattened gum is the black spotting of New York's pavements (Legal Affairs, "The
@@ -26,10 +30,18 @@
 //   from its manholes is rain or groundwater boiled off the hot pipes, or a small leak (Wikipedia,
 //   New York City steam system). Prevailing winter winds in New York are from the northwest, so
 //   the plume leans a little southeast. The pavement round a venting manhole stays wet, and at
-//   night it mirrors the signs. Covers drawn about 75 cm across with a plain lattice (no lettering).
+//   night it mirrors the signs. Con Edison: visible steam is water falling on a steam pipe or a
+//   cover, or a leak. Covers drawn 69 cm across (above) with a plain lattice (no lettering).
 // - Times Square's plazas: "Almost every plaza holds immobile benches and moveable tables and
 //   chairs" (NYC Street Activity Permit Office, Times Square); metal security bollards stand along
 //   the plazas (NYPD, 2017); granite planters; free-newspaper boxes at the corners (no names).
+//   Not confirmed: whether the movable chairs stay out in winter, and their color.
+// - The pedestrian signal on the island: countdown heads (NYC, from 2010) with their bottoms about
+//   2.4 m up and numbers 18 cm tall, and an accessible push button about 1.1 m up, its face
+//   parallel to the crosswalk and its arrow along it (NYC DOT APS; MUTCD 2009, 4E.05, 4E.07,
+//   4E.08, 4E.12). Whether this island has its own pole is not confirmed.
+// - People waiting on the island: two late crossers, caught by the flashing hand, wait on its
+//   north end for the next walk signal, as people do on wide avenues.
 // - Breath: visible when the air is below about 45 °F (Farmers' Almanac). The air temperature is
 //   not measured here: it is Central Park's 1991-2020 normal for the date and hour (NWS, daily
 //   normal highs and lows), so the walker's breath shows on a typical cold evening, not a mild one.
@@ -108,8 +120,10 @@ const RECEIPT = { u: .64, v: -6.8, turn: .55, w: .08, l: .17 };
 const JOINTS = [[[-1.3, -8.55], [1.65, -8.55]], [[-1.3, -7.05], [1.65, -7.05]], [[.18, -10.12], [.18, -6.08]]];
 
 // ── the roadway ────────────────────────────────────────────────────────────────────────────────
-export const STEAM = Object.freeze({ u: 1.35, v: -1.1, r: .38 });
-const MANHOLES = [STEAM, { u: -3.6, v: -3.4, r: .38 }];
+// Covers 69 cm across: New York's standard 27-inch sewer manhole frame (NYC DEP sewer design
+// standards); Con Edison's own cover size was not found, so the steam's is drawn the same.
+export const STEAM = Object.freeze({ u: 1.35, v: -1.1, r: .345 });
+const MANHOLES = [STEAM, { u: -3.6, v: -3.4, r: .345 }];
 const WET = Array.from({ length: 14 }, (_, i) => { const a = i / 14 * TAU, r = 1.15 + .35 * Math.sin(a * 3 + 1) + .2 * Math.sin(a * 5 + 2); return [STEAM.u + .25 + r * Math.cos(a) * 1.1, STEAM.v - .2 + r * Math.sin(a) * .8]; });
 // Utility cuts patched in a different asphalt: very New York.
 const PATCHES = [[[2.1, -4.6], [3.9, -4.6], [3.9, -3.3], [2.1, -3.3]], [[-2.6, 1.2], [-1.4, 1.2], [-1.4, 3.9], [-2.6, 3.9]]];
@@ -437,7 +451,7 @@ export function streetDetail(g) {
     ctx.save();
     ctx.beginPath(); for (const [u, v, r, sq, t] of STAINS) { const pts = []; for (let i = 0; i < 10; i++) { const a = t + i / 10 * TAU; pts.push([u + Math.cos(a) * r, v + Math.sin(a) * r * sq]); } polyAt(pts, TOP + .0005); }
     apply(ctx, .1); ctx.fillStyle = g.thingInk('#1a1c1a', lit); ctx.fill();
-    if (!(globalThis.__skip || '').includes('grain')) texture(ctx, ISLAND, TOP + .0004, .4, .55 * (.55 + .45 * night) * sharp);
+    texture(ctx, ISLAND, TOP + .0004, .4, .55 * (.55 + .45 * night) * sharp);
     // Joints: a groove and the tooled edge either side.
     if (seen(c, .006) > .25) {
       ctx.beginPath(); for (const [a, b] of JOINTS) g.segment(at(a[0], a[1], TOP + .001), at(b[0], b[1], TOP + .001));
@@ -832,13 +846,14 @@ export function streetDetail(g) {
     // back, seen from the camera's side.
     const sr = Math.abs(su * ru + sv * rv), fr = Math.abs(across);
     const half = (a, b) => Math.sqrt((a * sr) ** 2 + (b * fr) ** 2);
-    const opacity = t.opacity ?? 1, big = tall > 70, fine = tall > 160;
+    // Shading gradients only for the few drawn large; flat inks for the rest of the crowd.
+    const opacity = t.opacity ?? 1, big = tall > 70, round = tall > 120, fine = tall > 160;
     // The light comes from one side (the Sun by day, the avenue's screens at night).
     const lightLeft = g.lightLeft;
     const coat = tone(t.coat || '#2c2c34'), coatDark = mixHex(coat, '#000000', .38), coatLit = mixHex(coat, '#ffffff', .16);
     const pants = tone(style.pants || '#1f2229'), boots = tone('#151413');
     const shade = (x0, x1, ink, dark = .38, light = .14) => {
-      if (!big || Math.abs(x1 - x0) < 2) return ink;
+      if (!round || Math.abs(x1 - x0) < 2) return ink;
       const gr = ctx.createLinearGradient(x0, 0, x1, 0), a = mixHex(ink, '#ffffff', light), b = mixHex(ink, '#000000', dark);
       gr.addColorStop(0, lightLeft ? a : b); gr.addColorStop(.5, ink); gr.addColorStop(1, lightLeft ? b : a);
       return gr;
@@ -949,7 +964,7 @@ export function streetDetail(g) {
       ctx.fillStyle = shade(hx - hr * 1.3, hx + hr * 1.3, coat); ctx.beginPath(); ctx.ellipse(hx - side * profile * hr * .12, hy - hv * .05, hr * 1.32, hv * 1.22, 0, 0, TAU); ctx.fill();
     }
     let headInk = skin;
-    if (big) { const gr = ctx.createRadialGradient(hx + (lightLeft ? -1 : 1) * hr * .35, hy - hv * .3, hr * .1, hx, hy, hv * 1.1); gr.addColorStop(0, mixHex(skin, '#ffffff', .12)); gr.addColorStop(1, mixHex(skin, '#000000', .3)); headInk = gr; }
+    if (round) { const gr = ctx.createRadialGradient(hx + (lightLeft ? -1 : 1) * hr * .35, hy - hv * .3, hr * .1, hx, hy, hv * 1.1); gr.addColorStop(0, mixHex(skin, '#ffffff', .12)); gr.addColorStop(1, mixHex(skin, '#000000', .3)); headInk = gr; }
     if (face > .02 || profile > .3) {
       ctx.fillStyle = headInk; ctx.beginPath(); ctx.ellipse(hx, hy, hr, hv, 0, 0, TAU); ctx.fill();
       // The nose, standing off the face's side in profile.
@@ -1011,10 +1026,8 @@ export function streetDetail(g) {
   }
   D.breath = breath;
   // Timing, for tuning (tests and the coordinator's frame-time check): set globalThis.__sdTime = { ms: 0 }.
-  const SKIP = globalThis.__skip || '';
-  if (SKIP) for (const key of Object.keys(D)) { const f = D[key]; if (SKIP.includes(key)) D[key] = key === 'person' ? () => true : () => {}; else if (key === 'draw') D.draw = (ctx, t) => SKIP.includes(t.what) ? undefined : f(ctx, t); }
   const T = globalThis.__sdTime;
-  if (T) for (const key of Object.keys(D)) { const f = D[key]; D[key] = (...a) => { const t0 = performance.now(); try { return f(...a); } finally { T.ms += performance.now() - t0; } }; }
+  if (T) for (const key of Object.keys(D)) { const f = D[key]; D[key] = (...a) => { const t0 = performance.now(); try { return f(...a); } finally { const d = performance.now() - t0; T.ms += d; const part = key === 'draw' ? a[1].what : key; T[part] = (T[part] || 0) + d; } }; }
   return D;
 }
 // The symbols of a pedestrian signal (MUTCD): an upraised hand and a walking figure, in the

@@ -1113,7 +1113,7 @@ export function drawWalker(ctx, actor, at, scr, near, focal, w, h, alpha) {
   paintHead(pt, actor, pt.px(pt.cam(body, [sway, -.02, 1.65]), .236));
   // The hand round his coffee cup, and the one round the lead.
   paintHand(pt, RH, 'cup', -1, false);
-  paintCup(pt, RH);
+  if (globalThis.SCALE_STREET_DETAIL !== false) paintCup(pt, RH);
   paintHand(pt, H, 'fist', 1, false);
   paintClothes(pt, B, arms, tall);
   if (actor.dog) paintLead(pt, H, collarPoint(actor.dog, actor.dog.time ?? actor.time ?? 0));

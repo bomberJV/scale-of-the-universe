@@ -2709,7 +2709,7 @@ const redSizes = (() => {
   // Device pixels to a CSS pixel on the frame's canvas: the page's cap until the first frame drawn says.
   let DEVPX = Math.min(1.65, (typeof devicePixelRatio === 'number' && devicePixelRatio) || 1);
   const TILE_STATS = { painted: 0, slices: 0, worst: 0, bare: 0 };
-  const tileKey = (L, i, j) => L * 1e8 + (i + 5000) * 1e4 + (j + 5000);
+  const tileKey = (L, i, j) => L * 1e8 + (i + 5000) * 1e4 + (j + 5000), LEAD = .25;
   // Safari counts every canvas against a small memory budget and frees one only when it is
   // resized: no more tiles than this are kept, a few spare canvases are reused, the rest emptied at once.
   const tileCap = () => innerWidth < 700 ? 64 : 150;
@@ -2787,7 +2787,7 @@ const redSizes = (() => {
     // (Which way: the last few frames' change of width, so a pause does not turn the plan round.)
     if (wasS) widening = clamp(widening * .9 + Math.log(S / wasS) * 4, -1, 1); wasS = S;
     outward = widening > (outward ? 0 : .12);
-    const x = Math.log2(T0 * kd / TILE), now = clamp(Math.ceil(x - .45), 1, 16), last = Math.max(now, Math.ceil(x + Math.log2(Math.max(1, S / 2.7e-4)) - .45));
+    const x = Math.log2(T0 * kd / TILE) + LEAD, now = clamp(Math.ceil(x - .45), 1, 16), last = Math.max(now, Math.ceil(x + Math.log2(Math.max(1, S / 2.7e-4)) - .45));
     askFor(1, -1, -1, 1, 1, 0, 0);
     const out = showing && outward && now > 1;
     for (let L = now; L <= Math.min(16, last, now + (out ? 0 : showing ? 2 : 1)); L++) {
@@ -2829,22 +2829,26 @@ const redSizes = (() => {
   // under a hole cut in what is drawn already, so that no layer the size of the frame is needed
   // for it to come in softly.
   const OPS = [];
-  function drawSurface(ctx, M, box, sight, w, h, alpha, patch = null, main = false) {
+  function drawSurface(ctx, M, box, sight, w, h, alpha, patch = null, main = false, cut = false) {
     if (!PAINT) return;
     const m = ctx.getTransform(), dev = Math.hypot(m.a, m.b) || 1, k = Math.max(Math.hypot(M[0], M[1]), Math.hypot(M[2], M[3]));
     if (main) DEVPX = dev;
     let [x0, y0, x1, y1] = box;
     if (patch) { x0 = Math.max(x0, -patch.r2); y0 = Math.max(y0, -patch.r2); x1 = Math.min(x1, patch.r2); y1 = Math.min(y1, patch.r2); }
     if (x0 >= x1 || y0 >= y1) return;
+    // Seen far turned, the frame reaches further over the plane than tiles are laid (`box` stops at a
+    // distance from the middle): past them it is the skin's plain tone, to the frame's last corner.
+    const far = !patch && cut, f0 = far ? -1e8 : x0, f1 = far ? -1e8 : y0, fw = far ? 2e8 : x1 - x0, fh = far ? 2e8 : y1 - y0;
     // The relief's contrast: none while a furrow's plateau is a few pixels across (the surface is its
     // plain mean tone then, as the walker's hand under it is), all of it once the plateau is a dozen.
     const relief = main ? 1 - ease((1 / (k * dev) - 50) / 44) : 1, under = main && (patch || alpha < .995 || relief < .995);
-    const fine = Math.log2(T0 * k * dev / TILE) - .45; let L = clamp(Math.ceil(fine), 1, 16);
+    const fine = Math.log2(T0 * k * dev / TILE) - .45 + LEAD; let L = clamp(Math.ceil(fine), 1, 16);
     const span = L => { const T = T0 / 2 ** L; return [Math.floor(x0 / T), Math.floor(y0 / T), Math.floor(x1 / T), Math.floor(y1 / T)]; };
     while (L > 1) { const s = span(L); if ((s[2] - s[0] + 1) * (s[3] - s[1] + 1) <= 90) break; L--; }
-    // A level comes in over the one before it as the frame narrows by a fifth from where it is first
-    // wanted, not all at once there: the relief sharpens with the zoom, whichever way it moves.
-    const coming = L === Math.ceil(fine) ? smooth((fine - (L - 1)) / .32) : 1;
+    // A level comes in over the one before it as the frame narrows by a sixth, not all at once at one
+    // width: the relief sharpens with the zoom, whichever way it moves. It is whole where it used to
+    // take over (a tile's pixel 0.68 of the screen's), so the picture is never softer than it was.
+    const coming = L === Math.ceil(fine) ? smooth((fine - (L - 1)) / LEAD) : 1;
     ctx.save(); ctx.transform(M[0], M[1], M[2], M[3], M[4], M[5]); ctx.imageSmoothingEnabled = true;
     const T = T0 / 2 ** L, [a0, b0, a1, b1] = span(L), cx = sight.x, cy = sight.y;
     // What to draw in each square of this level: its own tile, and under it while that blends in,
@@ -2877,13 +2881,13 @@ const redSizes = (() => {
       ctx.globalCompositeOperation = 'destination-out';
       if (patch) { const gr = ctx.createRadialGradient(0, 0, patch.r1, 0, 0, patch.r2); for (let n = 0; n <= 8; n++) gr.addColorStop(n / 8, `rgba(0,0,0,${(alpha * (1 - smooth(n / 8))).toFixed(4)})`); ctx.fillStyle = gr; ctx.globalAlpha = 1; }
       else { ctx.fillStyle = '#000'; ctx.globalAlpha = alpha; }
-      ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+      ctx.fillRect(f0, f1, fw, fh);
       ctx.globalCompositeOperation = 'destination-over'; ctx.fillStyle = TONE_INK;
-      if (relief < .995) { ctx.globalAlpha = 1 - relief; ctx.fillRect(x0, y0, x1 - x0, y1 - y0); }
+      if (relief < .995) { ctx.globalAlpha = 1 - relief; ctx.fillRect(f0, f1, fw, fh); }
       for (let rank = 0; rank <= 3; rank++) for (let o = 0; o < OPS.length; o += 9) if (OPS[o + 8] === rank) blit(o, OPS[o + 7]);
-      ctx.globalAlpha = 1; ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+      ctx.globalAlpha = 1; ctx.fillRect(f0, f1, fw, fh);
     } else {
-      if (bare) { ctx.globalAlpha = 1; ctx.fillStyle = TONE_INK; ctx.fillRect(x0, y0, x1 - x0, y1 - y0); }
+      if (bare || far) { ctx.globalAlpha = 1; ctx.fillStyle = TONE_INK; ctx.fillRect(f0, f1, fw, fh); }
       for (let rank = 3; rank >= 0; rank--) for (let o = 0; o < OPS.length; o += 9) if (OPS[o + 8] === rank) blit(o, OPS[o + 7]);
     }
     ctx.restore();
@@ -3007,7 +3011,8 @@ const redSizes = (() => {
   function skinSurface(B, t, view) {
     const S = view.S, focal = depthOf(view.C), on = surfaceOn(S, focal), M = planeMap(B, 0), k = B.px;
     FADING = false;
-    const sight = sightAt(B, view, 0), cap = sight.R * 2.4, box = planeBox(M, view, sight, cap);
+    const sight = sightAt(B, view, 0), cap = sight.R * 2.4, box = planeBox(M, view, sight, cap), whole = planeBox(M, view, sight, Infinity);
+    const cut = whole[0] < box[0] - 1 || whole[1] < box[1] - 1 || whole[2] > box[2] + 1 || whole[3] > box[3] + 1;
     // While it arrives over the walker's hand it is a round patch that grows (patchAt); `cover` is
     // how far the frame will reach over the plane when the patch has to cover it.
     const cover = sight.R * ARRIVE[3] / S, patch = patchAt(S, cover);
@@ -3018,8 +3023,8 @@ const redSizes = (() => {
     if (on < .01) return;
     let K = B.as(B.alpha * on);
     const surfaceAlpha = K.alpha;
-    B.f([sight.x, sight.y, 0], ctx => { if (blur < 2) { drawSurface(ctx, M, box, sight, view.w, view.h, surfaceAlpha, patch, true); return; }
-      const m = ctx.getTransform(), dev = Math.hypot(m.a, m.b) || 1; blurred(ctx, dev * Math.min(blur, 18), g => drawSurface(g, M, box, sight, view.w, view.h, 1), 'source-over', surfaceAlpha); }, -.2);
+    B.f([sight.x, sight.y, 0], ctx => { if (blur < 2) { drawSurface(ctx, M, box, sight, view.w, view.h, surfaceAlpha, patch, true, cut); return; }
+      const m = ctx.getTransform(), dev = Math.hypot(m.a, m.b) || 1; blurred(ctx, dev * Math.min(blur, 18), g => drawSurface(g, M, box, sight, view.w, view.h, 1, null, false, cut), 'source-over', surfaceAlpha); }, -.2);
     // What stands off the surface (hairs, lifting flakes, bacteria) blurs away with it, a little sooner.
     { const crisp = 1 - ease((blur - 1.5) / 6); if (crisp < 1) K = K.as(K.alpha * crisp); }
     // How strongly something `size` µm across shows: from `lo` pixels up, until it is `hi` pixels.

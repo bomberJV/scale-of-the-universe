@@ -224,7 +224,7 @@ uniform vec4 geo;
 uniform vec3 sun;
 uniform sampler2D globe, globeHi, ny1, ny5, land, s16, s64, area, grid;
 uniform vec4 use, look, landBox, gridBox;
-uniform float hiMix, pass, veil, lit, far, onLand, mpp, towers;
+uniform float hiMix, pass, veil, lit, far, onLand, mpp, towers, plain;
 uniform vec2 eye, turn;
 ${LIGHT_GLSL}
 float inside(vec2 u) { return smoothstep(0., .04, u.x) * smoothstep(0., .04, 1. - u.x) * smoothstep(0., .05, u.y) * smoothstep(0., .05, 1. - u.y); }
@@ -271,6 +271,8 @@ ${derivatives ? '  vec2 ex = dFdx(en), ey = dFdy(en), fw = abs(ex) + abs(ey);' :
     shore = mix(1., smoothstep(.12, .55, texture2D(land, clamp(ul, 0., 1.)).r), onLand * edge.x * edge.y);
   }
   vec3 c = glow(v) * look.x * shore;
+  // Without the street maps (the watchdog's third step), the processor's look: the dimmed glow.
+  if (plain > 0.) c += vec3(1., .47, .14) * plain * pow(v, 1.6);
   if (look.x < .999 || look.z > 0.) {
     // Below 200 km: a dim glow on the land where there are roads, and the streets as the light.
     vec2 ua = vec2(en.x / ${(2 * AREA.half).toFixed(1)} + .5, .5 - en.y / ${(2 * AREA.half).toFixed(1)});
@@ -336,7 +338,7 @@ function build(state) {
     return { p, corner: g.getAttribLocation(p, 'corner'), u: Object.fromEntries(names.map(n => [n, g.getUniformLocation(p, n)])) };
   };
   const globe = program(QUAD_VS, globeFS(precision), ['M', 'sun', 'disc', 'box', 'lo', 'hi', 'hiMix', 'lit', 'veil', 'low', 'gain', 'gamma', 'warm']);
-  const ground = program(GROUND_VS, groundFS(precision, derivatives), ['V', 'T', 'lens', 'depth', 'near', 'geo', 'sun', 'globe', 'globeHi', 'ny1', 'ny5', 'use', 'hiMix', 'pass', 'veil', 'lit', 'far', 'eye', 'gain', 'gamma', 'warm', 'land', 'landBox', 'onLand', 's16', 's64', 'area', 'grid', 'look', 'gridBox', 'mpp', 'turn', 'towers']);
+  const ground = program(GROUND_VS, groundFS(precision, derivatives), ['V', 'T', 'lens', 'depth', 'near', 'geo', 'sun', 'globe', 'globeHi', 'ny1', 'ny5', 'use', 'hiMix', 'pass', 'veil', 'lit', 'far', 'eye', 'gain', 'gamma', 'warm', 'land', 'landBox', 'onLand', 's16', 's64', 'area', 'grid', 'look', 'gridBox', 'mpp', 'turn', 'towers', 'plain']);
   const quad = g.createBuffer(); g.bindBuffer(g.ARRAY_BUFFER, quad); g.bufferData(g.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), g.STATIC_DRAW);
   const R = PLANE, plane = g.createBuffer(); g.bindBuffer(g.ARRAY_BUFFER, plane); g.bufferData(g.ARRAY_BUFFER, new Float32Array([-R, -R, R, -R, -R, R, R, R]), g.STATIC_DRAW);
   // A black one-pixel map stands in for any map not yet uploaded, so every sampler has a texture.
@@ -821,7 +823,9 @@ function groundSetup(G, ctx, s) {
   bind(5, u.s16, m16); bind(6, u.s64, m64); bind(7, u.area, area);
   g.uniform4f(u.landBox, BM.WEST, BM.NORTH, 1 / BM.WIDTH, 1 / BM.HEIGHT); g.uniform1f(u.onLand, land ? onLand * glLevel('land') : 0);
   g.uniform4f(u.use, k1 * glLevel(NY1.name), k5 * glLevel(NY5.name), m16 ? k.inner * glLevel(S16.name) * fine : 0, 1); g.uniform1f(u.hiMix, few ? 0 : hiMix);
-  g.uniform4f(u.look, 1 - (1 - k.far) * on, k.base, k.roads * on, grid ? k.grid * gridIn : 0);
+  // As the watchdog takes the street maps away, the look eases to the processor's (cpuGround).
+  g.uniform4f(u.look, 1 - (1 - k.far) * Math.min(1, on + 1 - streets), k.base, k.roads * on, grid ? k.grid * gridIn : 0);
+  g.uniform1f(u.plain, (1 - k.far) * k.base * 1.6 * (1 - streets));
   const gb = gl.gridBox || [0, 0, 1, 1]; g.uniform4f(u.gridBox, gb[0], gb[1], gb[2], gb[3]);
   const turn = streetGrid ? streetGrid.angle : GRID_TURN; g.uniform2f(u.turn, Math.cos(turn), Math.sin(turn)); g.uniform1f(u.mpp, mpp);
   g.uniform1f(u.far, far); g.uniform2f(u.eye, eye[0], eye[1]);

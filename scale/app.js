@@ -59,7 +59,7 @@ function updateCityTime() {
   const traffic = level < .43 ? "light traffic" : level < .76 ? "moderate traffic" : "heavy traffic";
   cityTime.textContent = localTime.format(date);
   $("#city-pattern").textContent = "Typically " + traffic;
-  dirty = true;
+  redraw();
 }
 let mapView = cityViews.midtown, mapCentre = [...mapView.centre];
 // The regional map and the close street view share a continuous camera move into the crossing.
@@ -68,7 +68,7 @@ function chooseMap(view) {
   mapView = view;
   updateCityTime();
   if (reduced) mapCentre = [...view.centre];
-  lastWidth = null; dirty = true;
+  lastWidth = null; redraw();
 }
 const camera = new SurfaceCamera();
 let V = camera.orbit, turnedView = false;
@@ -80,13 +80,21 @@ function setTurned(on) {
   if (!on) camera.reset();
   turnedView = on;
   $("#level").hidden = !on;
-  dirty = true;
+  redraw();
 }
 let w = 0, h = 0, range = null, lw = Math.log10(90), playing = false, dirty = true, last = 0, clock = startClock(), seenPuppy = null;
 // Debug only, never set for visitors: `?clock=43` starts the street's clock (seconds) there, to
 // check a moment of the signal cycle (as sun.js's `?time=` holds the Sun).
 let VOID = false, HOLD = true; try { const q = new URLSearchParams(location.search); VOID = q.has('void'); HOLD = q.get('hold') !== 'off'; } catch { /* no address */ }
 function startClock() { try { const c = Number(new URLSearchParams(location.search).get('clock')); return Number.isFinite(c) ? c : 0; } catch { return 0; } }
+// A frame is asked for only while something changes: a travel, a gesture, the zoom playing, the
+// visitor's hand, the street, the air and the map's traffic (which move by themselves), light's
+// waves in their strip, a name fading in, or the sound while it plays. Under reduced motion
+// nothing moves by itself, so the page asks for none until something changes. Nothing is drawn
+// while the frame is scrolled out of view (as in the gravity views); it is drawn as it comes back.
+let frameID = 0, inView = true;
+function wake() { if (!frameID) frameID = requestAnimationFrame(frame); }
+function redraw() { dirty = true; wake(); }
 let flight = null, gestureTarget = null, gestureRate = 18, sliding = false;
 const wheelZoom = new WheelZoom();
 let listenToStreet = null;
@@ -105,7 +113,7 @@ const STOPS = [
   ["Beagle puppy", 3.6, "A beagle on a lead at the Times Square crossing"],
   ["Man walking the puppy", 7, "The dog and his walker on the pedestrian refuge"],
   ["Cars", 22, "A yellow cab, a sedan, an SUV and a pickup, 4.6 to 5.9 m"],
-  ["Trucks and buses", 55, "A van, box, garbage and tractor-trailer trucks, and buses, 6 to 18.5 m"], ["Times Square", 90, "Broadway at Seventh Avenue"], ["Titanic", 520, "269 m long, set down on Seventh Avenue for scale"], ["Midtown’s towers", 3200, "The Empire State Building, 443 m, and its tall neighbours"],
+  ["Trucks and buses", 55, "A van, box, garbage and tractor-trailer trucks, and buses, 6 to 18.5 m"], ["Times Square", 90, "Broadway at Seventh Avenue"], ["Titanic", 520, "269 m long, set down on Seventh Avenue for scale"], ["Midtown’s towers", 3200, "The Empire State Building, 443 m, and its tall neighbors"],
   ["Manhattan", 2.6e4, "The grid and Central Park"], ["New York", 7e4, "The five boroughs"], ["Earth", 3.2e7, "12,742 km across"],
   ["Moon", 1.3e9, "384,400 km away"], ["Giant stars", 3.2e12, "Betelgeuse and the largest star known, set where the Sun is"], ["Planets", 1.1e13, "Out to Neptune and Pluto"], ["Nearest stars", 3e17, "Within about 15 light-years"],
   ["Milky Way", null, "100,000 light-years across"], ["Local Group", 4.2e6 * LY, "Andromeda, 2.6 million light-years away"],
@@ -193,8 +201,9 @@ function thingAt(x, y) {
   return textAt(x, y) || redSizes.pick(x, y) || streetObject;
 }
 // The text at a point: the whole name for either line of one written on two (red/ink.js).
+// A figure written over a thing (a measure across it) leaves the press to the thing.
 function textAt(x, y) {
-  for (let i = texts.length - 1; i >= 0; i--) { const r = texts[i]; if (x > r.x0 - 6 && x < r.x1 + 6 && y > r.y0 - 6 && y < r.y1 + 6) return redInk.whole(r.t); }
+  for (let i = texts.length - 1; i >= 0; i--) { const r = texts[i]; if (x > r.x0 - 6 && x < r.x1 + 6 && y > r.y0 - 6 && y < r.y1 + 6 && redInk.opens(redInk.whole(r.t))) return redInk.whole(r.t); }
   return null;
 }
 
@@ -209,7 +218,7 @@ function draw() {
   field.view = V; field.bee = null; field.stars.length = field.particles.length = 0;
   const source = sound.active ? hearSource : null;
   // The surveys' galaxies are fetched once the frame is out past the Earth, before they are needed.
-  if (lw > range.globe) far.load(() => { dirty = true; });
+  if (lw > range.globe) far.load(redraw);
   // Each scene leaves the context as it found it; the frame always starts opaque.
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over"; ctx.fillStyle = "#0c1512"; ctx.fillRect(0, 0, w, h);
   ctx.save();
@@ -444,7 +453,7 @@ function readout() {
 }
 
 const now = () => performance.now() / 1000;
-function bark() { lastBark = now(); sound.bark(); dirty = true; }
+function bark() { lastBark = now(); sound.bark(); redraw(); }
 // How open the puppy's mouth is, for the half second after a bark.
 let lastBark = -10;
 const barking = () => Math.max(0, 1 - (now() - lastBark) / .5);
@@ -455,7 +464,7 @@ const barking = () => Math.max(0, 1 - (now() - lastBark) / .5);
 // frames. They go on as soon as the camera rests, or once it is out past the Earth.
 let movedAt = -1e9;
 globalThis.studioHold = () => lw < 6 && performance.now() - movedAt < 500;
-function set(l) { const to = clamp(l, range.min, range.max); if (to !== lw) movedAt = performance.now(); lw = to; dirty = true; }
+function set(l) { const to = clamp(l, range.min, range.max); if (to !== lw) movedAt = performance.now(); lw = to; redraw(); }
 function stopGesture() { gestureTarget = null; sliding = false; wheelZoom.clear(); }
 function travel(l) {
   if (!range) return;
@@ -463,6 +472,7 @@ function travel(l) {
   stopGesture(); flight = null; setPlaying(false);
   if (reduced || distance < .002) { set(to); return; }
   flight = { from: lw, to, elapsed: 0, duration: Math.min(3.5, .28 + .5 * Math.sqrt(distance)) };
+  wake();
 }
 function nudge(delta, rate, stepped = false, at = 0) {
   if (!range || !delta || !Number.isFinite(delta)) return;
@@ -474,11 +484,12 @@ function nudge(delta, rate, stepped = false, at = 0) {
   if (stepped) wheelZoom.retarget(lw, to, at, pending);
   else wheelZoom.clear();
   gestureTarget = to; gestureRate = rate; sliding = false;
+  wake();
 }
 function setPlaying(on) {
   if (playing === on) return;
   playing = on; play.setAttribute("aria-pressed", String(on)); play.querySelector("span").textContent = on ? "Pause" : "Zoom out";
-  if (on) { flight = null; stopGesture(); if (lw > range.max - .05) set(range.min); }
+  if (on) { flight = null; stopGesture(); if (lw > range.max - .05) set(range.min); wake(); }
 }
 
 let lastCityDraw = 0;
@@ -494,9 +505,10 @@ canvas.addEventListener("contextlost", event => {
   event.preventDefault();
   clearTimeout(lostTimer); lostTimer = setTimeout(showStill, 1500);
 });
-canvas.addEventListener("contextrestored", () => { clearTimeout(lostTimer); failedFrame = null; w = 0; resize(); dirty = true; });
+canvas.addEventListener("contextrestored", () => { clearTimeout(lostTimer); failedFrame = null; w = 0; resize(); redraw(); });
 const meter = frameMeter(); let meterAt = 0;
 function frame(now) {
+  frameID = 0;
   const elapsed = last ? clamp((now - last) / 1000, 0, .15) : 0, dt = Math.min(.05, elapsed); last = now;
   if (!reduced) clock += dt;
   if (mapCentre.some((v, i) => v !== mapView.centre[i])) {
@@ -533,7 +545,9 @@ function frame(now) {
   }
   // The street and the air move continuously. The galaxy requests frames as its stars load and twinkle.
   const moving = !reduced && !document.hidden && (lw < 3 || (lw < 5.14 && now - lastCityDraw >= 80));
-  if (w && range && (dirty || moving) && !(failedFrame && failedFrame.lw === lw && failedFrame.w === w && failedFrame.h === h)) {
+  // The puppy's mouth closes after a bark, under reduced motion too.
+  if (barking() > 0) dirty = true;
+  if (inView && w && range && (dirty || moving) && !(failedFrame && failedFrame.lw === lw && failedFrame.w === w && failedFrame.h === h)) {
     // draw() can request the next frame, including on the first jump to the Milky Way.
     dirty = false;
     try {
@@ -550,13 +564,17 @@ function frame(now) {
       failedFrame = {lw, w, h};
       showStill();
       console.error("Scale scene could not draw", error);
-      requestAnimationFrame(frame);
       return;
     }
     if (settling) dirty = true;
-  } else if (!failedFrame && w && range && wavesMove && !reduced && !document.hidden) drawWaves();
+  } else if (inView && !failedFrame && w && range && wavesMove && !reduced && !document.hidden) drawWaves();
+  // Out of view, the readout and the list beside it still follow a travel.
+  else if (!inView && w && range && dirty) readout();
   sound.frame(lw, listenToStreet, !reduced, field);
-  requestAnimationFrame(frame);
+  const easing = mapCentre.some((v, i) => v !== mapView.centre[i]) || poreFocus !== Number(poreSelected);
+  const changing = wheelZoom.target !== null || gestureTarget !== null || flight || playing || easing;
+  const animated = !reduced && !document.hidden && (lw < 5.14 || wavesMove);
+  if (w && range && (changing || sound.active || (inView && (dirty || animated)))) wake();
 }
 
 function resize() {
@@ -574,7 +592,7 @@ function showSound() {
   soundButton.querySelector("span").textContent = sound.active ? "Sound on" : sound.on ? "Enable sound" : "Sound off";
 }
 soundButton.addEventListener("click", () => sound.set(!sound.active));
-sound.onChange(() => { showSound(); dirty = true; });
+sound.onChange(() => { showSound(); redraw(); });
 showSound();
 // Sound may start only after the visitor clicks, taps or presses a key.
 // Phones need the sound to be unlocked inside a tap; try on every kind of press until it runs.
@@ -634,6 +652,7 @@ slider.addEventListener("input", () => {
   flight = null; setPlaying(false);
   if (reduced) { stopGesture(); set(to); return; }
   wheelZoom.clear(); gestureTarget = to; gestureRate = 12; sliding = true;
+  wake();
 });
 play.addEventListener("click", () => setPlaying(!playing));
 canvas.addEventListener("wheel", e => {
@@ -692,7 +711,7 @@ strip.addEventListener("click", e => { const hit = laneAt(e); if (hit) openNote(
 strip.addEventListener("pointermove", e => { strip.style.cursor = laneAt(e) ? "pointer" : ""; });
 $("#level").addEventListener("click", () => setTurned(false));
 
-function wakeFrame() { dirty = true; }
+function wakeFrame() { redraw(); }
 Z.onFrame(wakeFrame);
 // The night lights are fetched once the page has started, never before it.
 onLightsReady(wakeFrame);
@@ -700,9 +719,10 @@ addEventListener("load", () => setTimeout(() => (globalThis.requestIdleCallback 
 if (typeof pageTheme !== "undefined") pageTheme.onChange(() => {
   companion.firstElementChild?.redraw();
   noteModelFigure?.redraw();
-  dirty = true;
+  redraw();
 });
 resize();
 if (typeof ResizeObserver !== "undefined") new ResizeObserver(resize).observe(canvas);
 else addEventListener("resize", resize);
-requestAnimationFrame(frame);
+new IntersectionObserver(([entry]) => { inView = entry.isIntersecting; if (inView) redraw(); }, { rootMargin: "100px" }).observe(stage);
+wake();

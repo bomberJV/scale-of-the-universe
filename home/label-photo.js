@@ -16,7 +16,18 @@ const labelPhoto = (() => {
     moon: ['FullMoon2010.jpg', 'The full Moon, photographed through a telescope.'],
     'milky way': ['Milky Way Arch.jpg', 'The Milky Way seen from Earth at Cerro Paranal. This is a sky panorama, not a view from outside the galaxy.'],
     'e. coli': ['E. coli Bacteria (7316101966).jpg', 'A scanning electron micrograph of E. coli bacteria; this is microscopy, not a naked-eye view.'],
+    // The article has no free lead picture.
+    'chrysler building': ['Chrysler Building NYC-20090519-RM-094845.jpg', ''],
+    'wolf 359': ['Wolf359.jpg', ''],
+    'ross 128': ['The sky around the red dwarf star Ross 128 (eso1736b).tiff', 'The sky around Ross 128.'],
+    fomalhaut: ['Wide-field view of the sky around the bright star Fomalhaut (eso1216c).jpg', 'The sky around Fomalhaut.'],
+    'wavelength of the most energetic particle seen (a cosmic ray, 1991)': ['Crshower2 nasa.jpg', 'An illustration of the particle shower a cosmic ray sets off in the atmosphere.'],
+    chromatin: ['Chromatin and histones.jpg', 'An illustration of DNA wound around histones to form chromatin.'],
+    muon: ['CMS muon chambers.jpg', 'Muon chambers of the CMS detector at CERN.'],
+    throttle: ['Throttle body.jpg', 'A throttle body.'],
   };
+  // Notes that get no picture: every candidate shows something else.
+  const NONE = new Set(['counties i work in']);
   const cache = new Map();
   const plain = html => new DOMParser().parseFromString(html || '', 'text/html').body.textContent.replace(/\s+/g, ' ').trim();
   const short = (t, n = 90) => t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t;
@@ -32,19 +43,31 @@ const labelPhoto = (() => {
   // The lead picture of an article, or of the first article a search finds. Wikipedia only
   // offers freely licensed files here (pilicense=free).
   async function leadPicture(source) {
-    const params = { prop: 'pageimages', piprop: 'name', pilicense: 'free', redirects: '1' };
-    const data = await ask(source.article ? { ...params, titles: source.article }
-      : { ...params, generator: 'search', gsrsearch: source.search, gsrnamespace: '0', gsrlimit: '1' });
-    const page = (data?.query?.pages || []).find(p => p.pageimage);
+    const params = { prop: 'pageimages|description', piprop: 'name', pilicense: 'free', redirects: '1' };
+    if (source.article) {
+      const page = (await ask({ ...params, titles: source.article }))?.query?.pages?.find(p => p.pageimage);
+      return page ? { file: page.pageimage, article: page.title } : null;
+    }
+    // A search for "<name> star" or "<name> galaxy" only counts when Wikipedia describes the
+    // article it finds as one ("Cih" alone finds a computer virus).
+    const kind = / (star|galaxy)$/i.exec(source.search)?.[1].toLowerCase(), fits = p => p?.pageimage && (!kind || new RegExp('\\b' + kind + '\\b', 'i').test(p.description || ''));
+    // The name itself first ("Deneb Algedi" leads to Delta Capricorni; a search puts Deneb first).
+    if (kind) {
+      const named = (await ask({ ...params, titles: source.search.slice(0, -kind.length - 1) }))?.query?.pages?.[0];
+      if (fits(named)) return { file: named.pageimage, article: named.title };
+    }
+    const pages = (await ask({ ...params, generator: 'search', gsrsearch: source.search, gsrnamespace: '0', gsrlimit: kind ? '5' : '1' }))?.query?.pages || [];
+    const page = pages.sort((a, b) => (a.index || 0) - (b.index || 0))
+      .find(fits);
     return page ? { file: page.pageimage, article: page.title } : null;
   }
   async function fileInfo(file) {
     const data = await ask({ titles: 'File:' + file, prop: 'imageinfo', iiprop: 'url|extmetadata|mime', iiurlwidth: THUMB, iiextmetadatafilter: 'Artist|Credit|LicenseShortName|LicenseUrl' });
     const info = data?.query?.pages?.[0]?.imageinfo?.[0];
-    if (!info || !/^image\/(jpeg|png|webp|gif|svg\+xml)$/.test(info.mime)) return null;
+    if (!info || !/^image\/(jpeg|png|webp|gif|svg\+xml|tiff)$/.test(info.mime)) return null;
     if (!/^https:\/\/(upload|thumb)\.wikimedia\.org\//.test(info.thumburl || '') || !/^https:\/\/(commons|en)\.wikipedia\.org\/|^https:\/\/commons\.wikimedia\.org\//.test(info.descriptionurl || '')) return null;
-    const meta = info.extmetadata || {}, credit = short(plain(meta.Artist?.value) || plain(meta.Credit?.value)), licence = plain(meta.LicenseShortName?.value);
-    if (!credit || !licence) return null;
+    const meta = info.extmetadata || {}, credit = short(plain(meta.Artist?.value) || plain(meta.Credit?.value) || 'Wikimedia Commons'), licence = plain(meta.LicenseShortName?.value);
+    if (!licence) return null;
     return { src: info.thumburl, width: info.thumbwidth, height: info.thumbheight, href: info.descriptionurl, credit, licence, licenceUrl: /^https:\/\//.test(meta.LicenseUrl?.value || '') ? meta.LicenseUrl.value : null };
   }
   // Where a note's picture comes from, in order of preference.
@@ -58,8 +81,10 @@ const labelPhoto = (() => {
       const search = /^https:\/\/en\.wikipedia\.org\/w\/index\.php\?(.*)$/.exec(href || '');
       if (search) { const q = new URLSearchParams(search[1]).get('search'); if (q) out.push({ search: q }); }
     }
-    // Nothing to follow: search for the note's title, then for the label as drawn.
-    for (const text of [note.title, label]) {
+    // Nothing to follow: search for the note's title, then for the label as drawn. A note that
+    // links to Wikipedia keeps to its links; a bare name can find something else entirely.
+    // A note taken from a pane (a project's figures, "19.7%") only uses the sources it cites.
+    if (!note.pane && !out.some(s => s.article || s.search)) for (const text of [note.title, label]) {
       const name = String(text || '').replace(/^theory · /i, '').split(' · ')[0].trim();
       if (name && !out.some(s => (s.search || '').toLowerCase() === name.toLowerCase())) out.push({ search: name });
     }
@@ -67,7 +92,7 @@ const labelPhoto = (() => {
   }
   // A picture for a note: { src, width, height, href, credit, licence, licenceUrl, caption }, or null.
   function find(note, label) {
-    if (!note || note.photo === false) return Promise.resolve(null);
+    if (!note || note.photo === false || NONE.has(note.key)) return Promise.resolve(null);
     const list = sources(note, label), key = JSON.stringify(list);
     if (!cache.has(key)) cache.set(key, (async () => {
       for (const s of list) {

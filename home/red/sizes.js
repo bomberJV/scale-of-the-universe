@@ -203,7 +203,7 @@ const redSizes = (() => {
     };
     // A radius: from the centre c out to the edge point e.
     B.radius = (c, e, text, f = focus) => { if (f > .02) { const p = pl.s(c), q = pl.s(e); dims.push({ a: p, b: q, A: p, B: q, text, alpha: alpha * f, radius: true, size: SIZE }); } };
-    B.name = (c, text, o = {}) => { const f = o.focus ?? focus; if (f > .02) names.push({ at: pl.s(c), lines: linesOf(text), alpha: alpha * f, leader: o.leader, size: o.size ?? SIZE, priority: o.priority, hitRadius: o.hitRadius, pickOnly: o.pickOnly, caption: o.caption ?? 1 }); };
+    B.name = (c, text, o = {}) => { const f = o.focus ?? focus; if (f > .02) names.push({ at: pl.s(c), lines: linesOf(text), alpha: alpha * f, leader: o.leader, size: o.size ?? SIZE, priority: o.priority, hitRadius: o.hitRadius, pickOnly: o.pickOnly, caption: o.caption ?? 1, body: o.body && pl.s(o.body) }); };
     return B;
   }
   // A shaded ellipse.
@@ -1067,7 +1067,11 @@ const redSizes = (() => {
     }
     const c = at(x0 + 40);
     H.dim(add(c, times(across, R)), add(c, times(across, -R)), [1, 0, 0], x0 + 40, '100 µm');
-    H.name(add(at(x0 + 300), times(across, R * 1.7)), 'Human hair · about 100 µm across', { leader: true });
+    // Named along it from the point nearest the frame's middle on the screen. The point nearest the
+    // frame's centre in depth is off the frame where the hair passes far behind (at the grain of sand).
+    const qa = B.pl.s(at(x0 - reach / 2)), qb = B.pl.s(at(x0 + reach / 2)), ux = qb[0] - qa[0], uy = qb[1] - qa[1];
+    const xn = x0 + reach * (clamp(((view.w / 2 - qa[0]) * ux + (view.h / 2 - qa[1]) * uy) / (ux * ux + uy * uy || 1)) - .5);
+    H.name(add(at(xn + 300), times(across, R * 1.7)), 'Human hair · about 100 µm across', { leader: true, body: at(xn + 300) });
   }
 
   // ── the air: a droplet from a cough, pollen and dust ─────────────────────────────────────
@@ -1090,7 +1094,9 @@ const redSizes = (() => {
     // by the Wentworth scale); a grain of table salt, a cube about 0.3 mm; a grain of silt, 30 µm
     // (silt is 4 to 62 µm); a mushroom spore about 10 µm; a mould spore about 3 µm. Wind carries
     // all of them but the poppy seed and the salt, which are here for their size. Each is named
-    // from when the frame is about its size until it is some twenty times that.
+    // from when the frame is about its size until it is some twenty times that. The grain of sand
+    // sits by the middle of the frame where the zoom stops for it (the stop has no build of its own),
+    // in front of the skin of the walker's hand where the explorer dives into it.
     const near = size => (1 - ease((-Math.log(S / size) - .4) / .4)) * (1 - ease((Math.log(S / size) - 2.9) / .6));
     const speck = (c, radii, ink, size, name, figure, o = {}) => {
       const a = between(S, size * 60, size * 30, size * .8, size * .5); if (a < .01) return;
@@ -1103,14 +1109,14 @@ const redSizes = (() => {
       else { G.e(d, radii, ink, { q: rotZ(o.turn || 0) }); if (o.lump) G.e(add(d, o.lump), times(radii, .62), tone(ink, -.06)); }
       const f = near(size);
       G.dim([d[0] - radii[0], d[1], d[2]], [d[0] + radii[0], d[1], d[2]], [0, -1, 0], -(d[1] - radii[1] * 1.5), figure, { size: size * 1.6, focus: f });
-      G.name([d[0] + radii[0] * .7, d[1] + radii[1] * 1.1, d[2]], name, { size: size * 1.6, focus: f, leader: true });
+      G.name([d[0] + radii[0] * .7, d[1] + radii[1] * 1.1, d[2]], name, { size: size * 1.6, focus: f, leader: true, body: d });
     };
     speck([2100, -1500, 300], [520, 400, 360], '#59616e', 1e-3, 'Poppy seed · about 1 mm', '1 mm', { turn: .4 });
-    speck([-1150, 1050, -200], [255, 205, 190], '#d8c49a', 5e-4, 'Grain of sand · about 0.5 mm', '0.5 mm', { turn: -.3, lump: [70, -40, 60] });
+    speck([-560, -1010, 150], [255, 205, 190], '#d8c49a', 5e-4, 'Grain of sand · about 0.5 mm', '0.5 mm', { turn: -.3, lump: [70, -40, 60] });
     speck([760, -900, 150], [150, 150, 150], '#eef1f4', 3e-4, 'Grain of table salt · a cube about 0.3 mm', '0.3 mm', { cube: true });
     speck([172, -124, 40], [15, 12, 11], '#b7a488', 3e-5, 'Grain of silt · about 30 µm', '30 µm', { turn: .5, lump: [4, 3, 3] });
     speck([-131, 96, 20], [5, 3.6, 3.6], '#8a6248', 1e-5, 'Mushroom spore · about 10 µm', '10 µm', { turn: .7 });
-    speck([101, 99, -10], [1.5, 1.5, 1.5], '#86a37e', 3e-6, 'Mould spore · about 3 µm', '3 µm');
+    speck([101, 99, -10], [1.5, 1.5, 1.5], '#86a37e', 3e-6, 'Mold spore · about 3 µm', '3 µm');
     // Ragweed pollen: a ball about 20 µm across, covered in short spines.
     const pollen = between(S, 3.5e-3, 1.2e-3, 2.5e-5, 1.2e-5);
     if (pollen > .01) for (const [i, [x, y, z, k]] of GRAINS.entries()) {
@@ -1118,7 +1124,7 @@ const redSizes = (() => {
       P.e(c, [r, r, r], '#d9c46a');
       const spines = ease((r * B.px - 2.5) / 6);
       if (spines > .01) for (const d of SPINES) P.k(add(c, times(d, r * .96)), r * .11, add(c, times(d, r * 1.24)), r * .02, '#efe0a0', { alpha: spines });
-      if (!i) { P.dim([x - r, y, z], [x + r, y, z], [0, -1, 0], -(y - r - 9), '20 µm', { size: 3.6e-5 }); P.name([x + r * .8, y + r * 1.3, z], 'Ragweed pollen · about 20 µm', { size: 3.6e-5, leader: true }); }
+      if (!i) { P.dim([x - r, y, z], [x + r, y, z], [0, -1, 0], -(y - r - 9), '20 µm', { size: 3.6e-5 }); P.name([x + r * .8, y + r * 1.3, z], 'Ragweed pollen · about 20 µm', { size: 3.6e-5, leader: true, body: c }); }
     }
     // The droplet: a ball of water from a cough, 140 µm across; inside it, a faint tint.
     const drop = view.explorer ? 0 : narrowing(S, 4e-3, 1.5e-3) * (1 - narrowing(S, 2.5e-6, 1.2e-6)); if (drop < .01) return;
@@ -1138,7 +1144,7 @@ const redSizes = (() => {
     }, DROP_R * 3);
     const f = focusOf(index.droplet, S);
     B.dim([-DROP_R, 0, 0], [DROP_R, 0, 0], [0, -1, 0], DROP_R + 22, '140 µm', { focus: f });
-    B.name([DROP_R * .55, DROP_R * 1.05, 0], 'Droplet from a cough · about 140 µm', { focus: f, leader: true });
+    B.name([DROP_R * .55, DROP_R * 1.05, 0], 'Droplet from a cough · about 140 µm', { focus: f, leader: true, body: [0, 0, 0] });
   }
 
   // ── a cheek cell ─────────────────────────────────────────────────────────────────────────
@@ -4215,16 +4221,27 @@ const redSizes = (() => {
     for (const d of dims) d.alpha *= dimShows(d,w,h);
     for (const n of names) {
       const [x,y] = n.at, onScreen = x >= 0 && x <= w && y >= 0 && y <= h;
+      n.strength = n.alpha;                                         // the thing's own, before its name fades at the frame's edge
       n.bodyVisible = n.hitRadius && n.alpha>.12 && x+n.hitRadius>=0 && x-n.hitRadius<=w && y+n.hitRadius>=0 && y-n.hitRadius<=h;
       if (!(n.priority && onScreen)) n.alpha *= nameShows(n, w, h);
     }
     // Every named thing in the frame can be pressed, whether or not its name is among the few written.
+    // That goes by the thing, not by its name: a name fades as its point nears the frame's edge, where
+    // it has no room, but the thing is still there (the grain of sand's hair and poppy seed, at its
+    // edges). A thing without a hit radius of its own is in the frame while a point inside it lies
+    // within about a third of its size of its middle (`body`; else the point its name starts from).
+    // The press, and the dot of one whose name is not written, go on the part of it inside the frame.
     picks = [];
     for (const n of names) {
       const caption = n.caption ?? 1;
-      if (!o.only && (n.bodyVisible || n.alpha>.15) && redInk.opens(n.lines[0])) {
-        const r = n.hitRadius ? Math.max(12,n.hitRadius) : clamp((n.size || S*.15)*view.px*.5,16,64);
-        picks.push({x:n.at[0],y:n.at[1],r,text:n.lines[0],marker:n.pickOnly ? 0 : caption});
+      if (!o.only && redInk.opens(n.lines[0])) {
+        const at = n.body || n.at, reach = n.hitRadius || (n.size || S * .15) * view.px * (at[3] || 1) * .3;
+        const x = clamp(at[0], 12, w - 12), y = clamp(at[1], bounds[0] - 16, h - bounds[1] + 16), off = Math.hypot(x - at[0], y - at[1]) / reach;
+        if (n.bodyVisible || n.alpha > .15 || (!n.hitRadius && n.strength > .15 && off <= 1)) {
+          const r = n.hitRadius ? Math.max(12,n.hitRadius) : clamp((n.size || S*.15)*view.px*.5,16,64);
+          const marker = (n.pickOnly ? 0 : caption) * (n.hitRadius ? 1 : ease((n.strength - .15) / .3)) * (1 - ease((off - .6) / .4));
+          picks.push({ x, y, r, text: n.lines[0], marker, at, reach });
+        }
       }
       n.alpha *= caption;
     }
@@ -4236,7 +4253,14 @@ const redSizes = (() => {
     for (const n of captions) { sized(n); if (label(ctx, n, w, h)) written.add(n.lines[0]); }
     redInk.scale(1);
     // A named thing whose name is not written is marked with the dot a name's leader starts from: pressing it opens its note.
-    // (With a dark edge, so it shows on a thing of its own colour.)
+    // (With a dark edge, so it shows on a thing of its own colour.) Off the words written, toward the frame's middle,
+    // while that is still on the thing.
+    for (const p of picks) if (p.marker > .04 && !written.has(p.text)) for (let k = 0, fx = p.x, fy = p.y; k < 12 && !redInk.free(fx - 7, fy - 7, 14, 14); k++) {
+      const dx = w / 2 - fx, dy = h / 2 - fy, d = Math.hypot(dx, dy); if (d < 12) break;
+      fx += dx / d * 12; fy += dy / d * 12;
+      if (Math.hypot(fx - p.at[0], fy - p.at[1]) > p.reach) break;
+      if (redInk.free(fx - 7, fy - 7, 14, 14)) { p.x = fx; p.y = fy; }
+    }
     if (PRESS) { ctx.save(); for (const p of picks) if (p.marker>.04 && !written.has(p.text)) { ctx.globalAlpha = .75*p.marker; ctx.fillStyle = redInk.PLATE; ctx.beginPath(); ctx.arc(p.x, p.y, 4.5, 0, TAU); ctx.fill(); redInk.dot(ctx, p.x, p.y, .9*p.marker); } ctx.restore(); }
     // The grid's square, in the corner.
     if (grid && grid.show > .05 && !o.only) redInk.note(ctx, 'Grid ' + lengthName(grid.step), w - redInk.margin(w), redInk.room.top + 10, grid.show * .8, 'right', redInk.DIM);

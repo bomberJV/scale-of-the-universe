@@ -577,7 +577,7 @@ function thumbTube(pose, mirror) {
   const nail = unit3([.05, -.8 * mirror, .6]);
   return tube(pts, [[.0155, .0135], [.0118, .0102], [.0106, .0092], [.0098, .0082]], (s, T) => cross3(nail, T), { fillet: .8, samples: 64 });
 }
-// Each finger's colour along it: redder over the knuckles, paler under the nails' free edges.
+// Each finger's color along it: redder over the knuckles, paler under the nails' free edges.
 function fingerInk(tb) {
   return (s, t) => {
     const th = t * TAU, dorsal = Math.sin(th);

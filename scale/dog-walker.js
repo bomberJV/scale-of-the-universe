@@ -874,6 +874,12 @@ function headFrame(actor) {
   // His left (x), back (y) and up (z) in street axes.
   return { origin: [actor.u + actor.sway + .006, actor.v - .008, actor.z + 1.652], X: unit3(left), Y: mul(face, -1), Z: up };
 }
+/** Where his breath leaves him (between the lips, street coordinates) and the way his face is
+ * turned (u, v): street-detail.js draws it on a cold evening. */
+export function mouthPoint(actor) {
+  const H = headFrame(actor), f = mul(H.Y, -1);
+  return { at: add(add(H.origin, mul(f, .1)), mul(H.Z, -.065)), face: unit3([f[0], f[1], 0]).slice(0, 2) };
+}
 // A head: a sphere stretched to the head's proportions, the jaw and chin narrowed, the face
 // flattened, the back of the skull full. s from crown to chin, t round from his left.
 const HR = [.075, .097, .118];

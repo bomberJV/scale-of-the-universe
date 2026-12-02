@@ -16,7 +16,8 @@ import { streetAim } from "./surface-camera.js";
 import { BOUNDARIES } from "./boundaries.js";
 import { BOROUGH_ROUTES, drawBoroughMap } from "./boroughs.js";
 import { PERCH, REFUGE, createPigeon, drawRefuge, drawPerch, drawPigeon } from "./pigeon.js";
-import { dogWalk, drawWalker, drawDog, handPoint, handFrame, setStreetLight } from "./dog-walker.js";
+import { dogWalk, drawWalker, drawDog, handPoint, handFrame, setStreetLight, mouthPoint } from "./dog-walker.js";
+import { streetDetail, passerAt, PASSERS, clearOfCamera, styleOf, coatOf, breathShows, saltSeason, leafSeason } from "./street-detail.js";
 import { BASKET, drawBasket } from "./litter-basket.js";
 import { MATERIALS, wallTones, solidTones, landmarkMaterial, profileFor, makeBlock, writeBuildings, drawCrown, parcelView, roofEquipment, orderStreetScene, inkInfo } from "./architecture.js";
 import * as facadeArt from "./facades.js";
@@ -532,6 +533,19 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   // GPU every lot beyond it, each lot on its own (not a whole region at once), with its windows.
   let meshDrawn = false, meshCut = Infinity;
   const pigeon = pigeonAt(time);
+  // What stands, lies and walks round the walker at arm's length (street-detail.js): the island's
+  // litter and wear, the roadway's manholes and steam, the plazas' furniture, people crossing.
+  // (globalThis.SCALE_STREET_DETAIL = false turns it all off, to measure what it costs.)
+  let SD = null;
+  if (near > .001 && globalThis.SCALE_STREET_DETAIL !== false) {
+    const toUV = (e, n) => { const a = e * UX + n * UY, b = e * VX + n * VY, l = Math.hypot(a, b) || 1; return [a / l, b / l]; };
+    const right = toUV(V[0][0], -V[0][1]), ahead = toUV(V[2][0], -V[2][1]), ms = sunNow();
+    const key = L.sun > .002 ? L.dir : [-.35, -.6, .72];
+    SD = streetDetail({ at, scr, path, segment, NEAR, F, w, h, W, time, L, cu, cv, camZ: cam[2], right, view: ahead, alpha, near, quiet, below,
+      lightLeft: key[0] * right[0] + key[1] * right[1] < 0, breath: breathShows(ms), salt: saltSeason(ms), leaves: leafSeason(ms),
+      thingInk, groundInk, sunlitAt: (u, v, z) => L.sun > .002 ? sunlitAt(u, v, z, L, 1) : 1, box: (...a) => box(...a),
+      label, mark: (x0, y0, x1, y1, name) => { if (x1 > 0 && y1 > 0 && x0 < w && y0 < h) objects.push([x0, y0, x1, y1, name]); } });
+  }
   if (near > .001) {
     things.push({ kind: 'perch', u: (PERCH.left + PERCH.right) / 2, v: PERCH.v, z: PERCH.top * .58 });
     things.push({ kind: 'pigeon', ...pigeon });
@@ -631,8 +645,10 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       ctx.lineWidth=1;ctx.stroke();
     }
     if (near > .001) {
+      if (SD && layer !== 'pair') SD.road(ctx);
       ctx.globalAlpha = alpha * near;
       drawRefuge(ctx, at, path, ink => thingInk(ink, sunlitAt(0, -7.5, .3, L)));
+      if (SD && layer !== 'pair') SD.island(ctx);
     }
     // The buildings' shadows on the street: every lot near enough to throw one into the frame,
     // swept away from the Sun, filled as one shape so where shadows overlap they are no darker.
@@ -763,17 +779,30 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       for (const [id, [u, v, speed, across, coat]] of PEOPLE.entries()) {
         const opacity = ease((activity.pedestrians - hash(id, 71)) / .09);
         if (opacity <= .001) continue;
-        let pu = u, pv = v, walking = true;
+        let pu = u, pv = v, walking = true, way = 1;
         if (id >= 120) {
           const step = crosswalk(time + speed * 2);
-          pu = step.u; walking = step.walking;
-        } else if (across) pu = walkLine(u, speed, time, 260);
-        else pv = walkLine(v, speed, time, 150);
+          pu = step.u; walking = step.walking; way = step.dir;
+        } else if (across) { pu = walkLine(u, speed, time, 260); way = Math.sign(walkLine(u, speed, time + .05, 260) - pu) || 1; }
+        else { pv = walkLine(v, speed, time, 150); way = Math.sign(walkLine(v, speed, time + .05, 150) - pv) || 1; }
         if (Math.abs(pu) < ROAD && pv < -9) continue;
         // Walk around the end of the refuge where it meets the south crosswalk.
         if (across && pv < 0) pv += Math.max(0, REFUGE.back + .34 - pv) * (1 - ease((Math.abs(pu) - 1.6) / 3));
+        // Nobody walks through the camera when it stands in the street: they step round it.
+        if (cam[2] < 3) [pu, pv] = clearOfCamera(pu, pv, cu, cv);
         const visible = opacity * (1 - hullCover(pu, pv));
-        if (visible > .001) things.push({kind:'person',id,u:pu,v:pv,coat,phase:hash(u,v)*TAU,walking,opacity:visible,sunlit:L.sun > .002 ? sunlitAt(pu, pv, 1.2, L, 1) : 1});
+        const along = id >= 120 || across;
+        if (visible > .001) things.push({kind:'person',id,u:pu,v:pv,phase:hash(u,v)*TAU,walking,opacity:visible,sunlit:L.sun > .002 ? sunlitAt(pu, pv, 1.2, L, 1) : 1,
+          fu: along ? way : 0, fv: along ? 0 : way, amp: walking ? 1 : 0, gait: TAU * (along ? pu : pv) * way / 1.5 + id, style: styleOf(id), coat: coatOf(id)});
+      }
+      // A few more crossing close behind the walker with the walk signal (street-detail.js).
+      if (SD && layer !== 'pair') for (let k = 0; k < PASSERS.length; k++) {
+        const opacity = ease((activity.pedestrians - .06 - k * .07) / .09);
+        if (opacity <= .001) continue;
+        const p = passerAt(k, time);
+        const [pu, pv] = cam[2] < 3 ? clearOfCamera(p.u, p.v, cu, cv) : [p.u, p.v];
+        things.push({ kind: 'person', id: 1000 + k, u: pu, v: pv, fu: p.fu, fv: p.fv, amp: p.amp, gait: p.gait, walking: p.amp > .05, coat: PASSERS[k][4], style: PASSERS[k][5], opacity,
+          phase: k, sunlit: L.sun > .002 ? sunlitAt(pu, pv, 1.2, L, 1) : 1 });
       }
       const pair = dogWalk(time);
       // Their shadows lie on the pavement, so they stay with the street when the pair is drawn apart.
@@ -801,6 +830,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       if (layer !== 'nopair') things.push(pair.walker, pair.dog);
     }
     if (near > .01) for (const [what, u, v, k] of FURNITURE) things.push({ kind: 'furniture', what, u, v, k, sunlit: L.sun > .002 ? sunlitAt(u, v, 2, L, 1) : 1 });
+    if (near > .01 && SD && layer !== 'pair') SD.things(t => things.push(t));
   }
 
   // Everything that stands up, farthest first.
@@ -827,6 +857,8 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       halfU = halfV = 2;
     } else if (t.kind === 'basket') {
       halfU = halfV = .4;
+    } else if (t.kind === 'detail') {
+      halfU = t.halfU; halfV = t.halfV; top = t.top;
     }
     t.halfU = halfU; t.halfV = halfV;
     if (visibleParcel(t.u-halfU,t.v-halfV,2*halfU,2*halfV,(t.z || 0)+top)) paint.push(t);
@@ -874,6 +906,8 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         if (!quiet && box[2]-box[0] > 12) redInk.take(box[0]-2,box[1]-2,box[2]-box[0]+4,box[3]-box[1]+4);
         const name = w < 520 ? 'Man walking the puppy' : 'Man walking the puppy · 178 cm';
         label(at(t.u, t.v, t.z + 1.8), name, below(W, 12, 28) * detail, true);
+        // His breath, on a cold evening.
+        if (SD && SD.breath && box[3] - box[1] > 60) { const m = mouthPoint(t); ctx.save(); ctx.globalAlpha = alpha * detail; SD.breath(ctx, m.at, m.face, 0); ctx.restore(); }
       }
       continue;
     }
@@ -913,7 +947,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       }
       continue;
     }
-    if (t.kind === 'tower') tower(t); else if (t.kind === 'solid') { pick = mark(t.name); box(t.u, t.v, t.bw, t.bh, t.top, t.inks, t.shade, t.z0); pick = null; } else if (t.kind === 'statue') statue(t); else if (t.kind === 'car') { boxSun = t.sunlit; car(t); boxSun = 1; } else if (t.kind === 'dog') dog(t); else if (t.kind === 'furniture') { boxSun = t.sunlit; furniture(t); boxSun = 1; } else person(t);
+    if (t.kind === 'tower') tower(t); else if (t.kind === 'solid') { pick = mark(t.name); box(t.u, t.v, t.bw, t.bh, t.top, t.inks, t.shade, t.z0); pick = null; } else if (t.kind === 'statue') statue(t); else if (t.kind === 'car') { boxSun = t.sunlit; car(t); boxSun = 1; } else if (t.kind === 'dog') dog(t); else if (t.kind === 'furniture') { boxSun = t.sunlit; furniture(t); boxSun = 1; } else if (t.kind === 'detail') { if (SD) SD.draw(ctx, t); } else person(t);
   }
 
   function box(u, v, bw, bh, top, inks, shade = 1, z0 = 0) {
@@ -1388,6 +1422,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   }
 
   function person(t) {
+    if (SD && SD.person(ctx, t)) return;
     const feet = at(t.u, t.v, 0); if (feet[2] < NEAR * 2) return;
     const k = F / feet[2]; if (k * 1.7 < 1.2) return;
     const P = z => scr(at(t.u, t.v, z)), [fx, fy] = P(0), [hx, hy] = P(.9), [sx, sy] = P(1.45), [nx, ny] = P(1.62);

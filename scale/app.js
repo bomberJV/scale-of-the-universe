@@ -81,7 +81,10 @@ function setTurned(on) {
   $("#level").hidden = !on;
   dirty = true;
 }
-let w = 0, h = 0, range = null, lw = Math.log10(90), playing = false, dirty = true, last = 0, clock = 0, seenPuppy = null;
+let w = 0, h = 0, range = null, lw = Math.log10(90), playing = false, dirty = true, last = 0, clock = startClock(), seenPuppy = null;
+// Debug only, never set for visitors: `?clock=43` starts the street's clock (seconds) there, to
+// check a moment of the signal cycle (as sun.js's `?time=` holds the Sun).
+function startClock() { try { const c = Number(new URLSearchParams(location.search).get('clock')); return Number.isFinite(c) ? c : 0; } catch { return 0; } }
 let flight = null, gestureTarget = null, gestureRate = 18;
 const wheelZoom = new WheelZoom();
 let listenToStreet = null;

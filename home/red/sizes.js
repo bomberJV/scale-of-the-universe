@@ -1842,11 +1842,21 @@ const redSizes = (() => {
   const hexMix = (a, b, t) => '#' + [1, 3, 5].map(i => Math.round(mix(parseInt(a.slice(i, i + 2), 16), parseInt(b.slice(i, i + 2), 16), t)).toString(16).padStart(2, '0')).join('');
   // Chromosome 2's two palettes at a frame S wide, in 16 steps (each step's granule sprites are
   // made once; a step is too small a change to see).
+  // Closing on the dividing cell the view becomes a fluorescence microscope's (fluoAt, see
+  // mitosis): the chromosomes' DNA glows blue, as a DNA dye shows it, and chromosome 2 gold, as a
+  // chromosome paint (a probe that binds that one chromosome's DNA) shows it. The outline keeps its
+  // dark rim until the molecular scale (the tests find the chromatids by it).
   const CHR2_INKS = new Map();
-  const chr2Inks = S => { const n = Math.round(molecularAt(S) * 16); let p = CHR2_INKS.get(n); if (p) return p;
-    const t = n / 16, m = (a, b) => hexMix(a, b, t);
-    p = NATURAL_INK.map((A, i) => { const Z = PAINT_INK[i]; return { halo: m(A.halo, Z.halo), rim: m(A.rim, Z.rim), body: m(A.body, Z.body), core: m(A.core, Z.core), grain: A.grain.map((g, j) => m(g, Z.grain[j])) }; });
-    CHR2_INKS.set(n, p); return p; };
+  const chr2Inks = S => { const n = Math.round(molecularAt(S) * 16), f = Math.round(fluoAt(S) * 16), key = n * 17 + f; let p = CHR2_INKS.get(key); if (p) return p;
+    const t = Math.max(n, f) / 16, m = (a, b) => hexMix(a, b, t), r = (a, b) => hexMix(a, b, n / 16);
+    p = NATURAL_INK.map((A, i) => { const Z = PAINT_INK[i]; return { halo: m(A.halo, Z.halo), rim: r(A.rim, Z.rim), body: m(A.body, Z.body), core: m(A.core, Z.core), grain: A.grain.map((g, j) => m(g, Z.grain[j])) }; });
+    CHR2_INKS.set(key, p); return p; };
+  const FLUO_DNA = { halo: '#4a78ff', body: '#2a54d8', core: '#5d8cff', grain: ['#13308f', '#2f5fe6', '#6a98ff', '#b4ccff'] };
+  const DNA_INKS = new Map();
+  const dnaInk = S => { const f = Math.round(fluoAt(S) * 16); let p = DNA_INKS.get(f); if (p) return p;
+    const t = f / 16, m = (a, b) => hexMix(a, b, t);
+    p = { halo: m(DNA_INK.halo, FLUO_DNA.halo), rim: DNA_INK.rim, body: m(DNA_INK.body, FLUO_DNA.body), core: m(DNA_INK.core, FLUO_DNA.core), grain: DNA_INK.grain.map((g, j) => m(g, FLUO_DNA.grain[j])) };
+    DNA_INKS.set(f, p); return p; };
   const CHR2 = chromosome.arms.map(({ side, sections }) => makeTube(sections.map(s => s.p), sections.map(s => s.radius), 14000, side > 0 ? 2057 : 701));
 
   function condensedChromosome(B,view) {
@@ -3196,6 +3206,10 @@ const redSizes = (() => {
   // Below about 2 µm the zoom passes the reach of light: the warm tissue and cytoplasm give way,
   // gradually over some ten steps of the slider, to the dark ground the molecules are drawn on.
   const molecularAt = S => narrowing(S, 2.4e-6, 6e-7);
+  // How far the view has become a fluorescence microscope's: none while the dividing cell is one
+  // of many in the basal layer (55 µm across), all of it once the cell fills the frame (14 µm).
+  const fluoAt = S => narrowing(S, 5.5e-5, 1.4e-5);
+  let FLUO_CAPTION = 0;
   const diveDepth = S => {
     const K = DIVE_KNOTS, n = K.length; if (S >= K[0][0]) return K[0][1]; if (S <= K[n - 1][0]) return K[n - 1][1];
     let i = 0; while (S < K[i + 1][0]) i++;
@@ -3777,6 +3791,15 @@ const redSizes = (() => {
   // the cytoplasm round them (as they show by polarized-light and DIC microscopy).
   // (Painted over, not added, so where hundreds of them meet at a pole they do not add up to a glare.)
   const SPINDLE_INK = '#e8d0b8', FIBRE_INK = '#f1dcc6', KINETOCHORE_INK = '#8a5a6c';
+  // The same, as a fluorescence microscope shows them (fluoAt): the field dark, the spindle's
+  // tubulin green, the kinetochores red (antibody stains), the centrosomes bright at the poles.
+  const FLUO = { spindle: '#2fd68a', fibre: '#5cf5ae', kinetochore: '#ff3d62', pole: '#7dffc4', centriole: '#e6fff2', field: '#04070b' };
+  const FLUO_INKS = new Map();
+  const fluoInks = S => { const f = Math.round(fluoAt(S) * 16); let p = FLUO_INKS.get(f); if (p) return p;
+    const t = f / 16, m = (a, b) => hexMix(a, b, t);
+    p = { t, spindle: m(SPINDLE_INK, FLUO.spindle), fibre: m(FIBRE_INK, FLUO.fibre), kinetochore: m(KINETOCHORE_INK, FLUO.kinetochore),
+      pole: m('#1e1814', FLUO.pole) + 'ff', poleCore: m('#2a221c', '#d8fff0') + 'ff', centriole: m('#b8a690', FLUO.centriole), centriole2: m('#ad9a84', FLUO.centriole) };
+    FLUO_INKS.set(f, p); return p; };
   // The plate shows as the plane in focus reaches the cell, once the cell is some tens of pixels across.
   // (Until then the basal plane draws the plate as the dark band it is from above, out of focus with its cell: see drawCell.)
   const plateShows = (focal, cellPx) => basalSharp(focal, cellPx / MCELL) * ease((cellPx - 30) / 40);
@@ -3800,6 +3823,12 @@ const redSizes = (() => {
     { const e = C.eye(), side = unit(Math.abs(e[0]) < .9 ? sub(AXIS_X, times(e, e[0])) : cross(e, [0, 1, 0])), across = unit(cross(e, side));
       C.dim(times(across, -MCELL), times(across, MCELL), side, MCELL + 1.2, '12.5 µm', { focus: f * others * reveal }); }
     C.name([1.6, 4.6, 3.9], 'Dividing skin cell · metaphase', { focus: f * reveal, leader: true, priority: true, size: 1.4e-5 });
+    // The fluorescence view: the field goes dark by degrees over everything behind the cell's
+    // contents (the tissue round it shows only faintly, as unstained tissue does), and a caption
+    // says what the colors are.
+    const fl = fluoAt(S), FI = fluoInks(S), veil = fl * show;
+    if (veil > .01) lifted(C, view, MCELL + .5).f([0, 0, 0], ctx => { ctx.save(); ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = .86 * veil; ctx.fillStyle = FLUO.field; ctx.fillRect(-view.w, -view.h, 3 * view.w, 3 * view.h); ctx.restore(); }, -MCELL - .3);
+    FLUO_CAPTION = veil * reveal;
     if (detail < .01) return;
     // What is inside the cell is drawn in a few passes, each stroke and fill straight from the
     // models' own points (nothing is made anew for a frame): the spindle's clear region and the
@@ -3811,7 +3840,7 @@ const redSizes = (() => {
     const curve = (ctx, pts, upto) => { at(pts[0][0], pts[0][1], pts[0][2], q); ctx.moveTo(q[0], q[1]); for (let i = 1; i < upto; i++) { const p = pts[i]; at(p[0], p[1], p[2], q); ctx.lineTo(q[0], q[1]); } };
     // (Whether a curve from a to b can be in the frame at all: not when both ends are off it on one side, with room for its bow.)
     const off = (a, b, m) => { at(a[0], a[1], a[2], q); const x = q[0], y = q[1]; at(b[0], b[1], b[2], q); return (x < -m && q[0] < -m) || (x > w + m && q[0] > w + m) || (y < -m && q[1] < -m) || (y > h + m && q[1] > h + m); };
-    const organelles = ease((cellPx - 60) / 140);
+    const organelles = ease((cellPx - 60) / 140) * (1 - .85 * fl);
     // The spindle's region is clear of organelles, so a little brighter (light added to the cytoplasm).
     const clear = ctx => {
       at(-POLE, 0, 0, q); const x0 = q[0], y0 = q[1]; at(POLE, 0, 0, q); const x1 = q[0], y1 = q[1], half = Math.hypot(x1 - x0, y1 - y0) / 2 + .9 * px, across = 4.2 * px;
@@ -3843,17 +3872,17 @@ const redSizes = (() => {
     // (Painted over, each fibre a stroke of its own, so that where hundreds of them meet at a pole they build up.)
     const fibre = (ctx, fb) => {
       if (off(fb.k, SPINDLE.poles[fb.side], bow)) return;
-      ctx.strokeStyle = FIBRE_INK; ctx.lineWidth = each; ctx.globalAlpha = spindle * strandA; ctx.beginPath(); for (let j = 0; j < tubes; j++) curve(ctx, fb.strands[j], 9); ctx.stroke();
+      ctx.strokeStyle = FI.fibre; ctx.lineWidth = each; ctx.globalAlpha = spindle * strandA * (1 + 1.4 * FI.t); ctx.beginPath(); for (let j = 0; j < tubes; j++) curve(ctx, fb.strands[j], 9); ctx.stroke();
     };
     // Those from each pole that reach past the plate and overlap, and the astral ones out to the cell's surface: behind the chromosomes.
     const web = ctx => {
-      ctx.lineCap = ctx.lineJoin = 'round'; ctx.strokeStyle = SPINDLE_INK;
+      ctx.lineCap = ctx.lineJoin = 'round'; ctx.strokeStyle = FI.spindle;
       // Each kinetochore fibre as one soft band under its microtubules, six to a stroke (toward the poles the strokes build up).
-      ctx.lineWidth = Math.max(1.2, .3 * px); ctx.globalAlpha = spindle * .1;
+      ctx.lineWidth = Math.max(1.2, .3 * px); ctx.globalAlpha = spindle * .1 * (1 + 1.5 * FI.t);
       for (let i = 0; i < SPINDLE.fibres.length; i += 6) { ctx.beginPath(); for (let j = i; j < Math.min(SPINDLE.fibres.length, i + 6); j++) { const fb = SPINDLE.fibres[j]; if (!off(fb.k, SPINDLE.poles[fb.side], bow)) curve(ctx, fb.axis, 9); } ctx.stroke(); }
-      ctx.lineWidth = each; ctx.globalAlpha = spindle * .2;
+      ctx.lineWidth = each; ctx.globalAlpha = spindle * .2 * (1 + 1.2 * FI.t);
       for (let i = 0; i < SPINDLE.overlap.length; i += 4) { ctx.beginPath(); for (let j = i; j < i + 4; j++) { const pts = SPINDLE.overlap[j]; if (!off(pts[0], pts[8], bow)) curve(ctx, pts, 9); } ctx.stroke(); }
-      ctx.lineWidth = each * .9; ctx.globalAlpha = spindle * .16;
+      ctx.lineWidth = each * .9; ctx.globalAlpha = spindle * .16 * (1 + 1.2 * FI.t);
       for (let i = 0; i < SPINDLE.astral.length; i += 5) { ctx.beginPath(); for (let j = i; j < Math.min(SPINDLE.astral.length, i + 5); j++) { const pts = SPINDLE.astral[j]; if (!off(pts[0], pts[6], bow)) curve(ctx, pts, 7); } ctx.stroke(); }
     };
     // The other 45 chromosomes, mottled with granules about 80 nm across. Closing on chromosome 2
@@ -3866,21 +3895,21 @@ const redSizes = (() => {
     // all but hidden by those in front, and further from the focus: they keep their shape and
     // lose their mottle and core, by degrees with their depth, so a turned view changes nothing at once.)
     const fineAt = z => ease(((z - zFar) / ((zNear - zFar) || 1) - .25) / .3);
-    const kr = Math.max(.35, .11 * px), kw = Math.max(.6, .16 * px);
+    const kr = Math.max(.35, .11 * px), kw = Math.max(.6, .16 * px), DI = dnaInk(S);
     const group = (ctx, from, to) => {
       ctx.lineCap = ctx.lineJoin = 'round';
       for (let n = from; n < to; n++) {
         const i = PLATE_ORDER[n], m = list[i];
         fibre(ctx, SPINDLE.fibres[2 * i]); fibre(ctx, SPINDLE.fibres[2 * i + 1]);
         opts.mottle = near * fineAt(PLATE_DEPTH[i]);
-        if (m.on0) tubeDraw(ctx, m.sisters[0], pl, DNA_INK, opts, A);
-        if (m.on1) tubeDraw(ctx, m.sisters[1], pl, DNA_INK, opts, A);
+        if (m.on0) tubeDraw(ctx, m.sisters[0], pl, DI, opts, A);
+        if (m.on1) tubeDraw(ctx, m.sisters[1], pl, DI, opts, A);
         if (!m.on0 && !m.on1) continue;
         // Its kinetochores, each on the stretched chromatin of the centromere.
-        ctx.lineCap = 'round'; ctx.strokeStyle = DNA_INK.body; ctx.lineWidth = kw; ctx.globalAlpha = A * .8 * near; ctx.beginPath();
+        ctx.lineCap = 'round'; ctx.strokeStyle = DI.body; ctx.lineWidth = kw; ctx.globalAlpha = A * .8 * near; ctx.beginPath();
         for (let j = 0; j < 2; j++) { const a = m.face[j], b = m.kin[j]; at(a[0], a[1], a[2], q); ctx.moveTo(q[0], q[1]); at(b[0], b[1], b[2], q); ctx.lineTo(q[0], q[1]); }
         ctx.stroke();
-        ctx.fillStyle = KINETOCHORE_INK; ctx.globalAlpha = A * .75 * near; ctx.beginPath();
+        ctx.fillStyle = FI.kinetochore; ctx.globalAlpha = A * (.75 + .25 * FI.t) * near; ctx.beginPath();
         for (let j = 0; j < 2; j++) { const b = m.kin[j]; at(b[0], b[1], b[2], q); ctx.moveTo(q[0] + kr, q[1]); ctx.arc(q[0], q[1], kr, 0, TAU); }
         ctx.fill();
       }
@@ -3900,13 +3929,13 @@ const redSizes = (() => {
       L.f([0, 0, 0], ctx => { const m = PAINT ? ctx.getTransform() : null, dev = m ? Math.hypot(m.a, m.b) || 1 : 1;
         // (What is added as light is soft already, and is added to the frame itself: light cannot be added through a picture laid over.)
         clear(ctx); ctx.globalCompositeOperation = 'lighter';
-        for (const pole of SPINDLE.poles) { at(pole[0], pole[1], pole[2], q); const x = q[0], y = q[1]; glow(ctx, x, y, 1.1 * px, '#1e1814ff', A * .5); glow(ctx, x, y, .45 * px, '#2a221cff', A * .5); }
+        for (const pole of SPINDLE.poles) { at(pole[0], pole[1], pole[2], q); const x = q[0], y = q[1]; glow(ctx, x, y, 1.1 * px, FI.pole, A * .5); glow(ctx, x, y, .45 * px, FI.poleCore, A * .5); }
         ctx.globalCompositeOperation = 'source-over';
         // (Where there is no canvas to draw small in, as in the tests, it is drawn as it is.)
         (PAINT ? blurred : (c, f, draw) => draw(c))(ctx, dev * soft, g => {
           back(g); web(g); for (let from = 0; from < list.length; from += 9) group(g, from, Math.min(list.length, from + 9));
           for (const [i, pole] of SPINDLE.poles.entries()) { const side = i ? 1 : -1;
-            if (cen > .01) { g.lineCap = 'round'; g.strokeStyle = '#b8a690'; g.lineWidth = .24 * px; g.globalAlpha = A * cen; g.beginPath();
+            if (cen > .01) { g.lineCap = 'round'; g.strokeStyle = FI.centriole; g.lineWidth = .24 * px; g.globalAlpha = A * cen; g.beginPath();
               for (const [a, b] of [[[side * .05, -.22, -.05], [side * .05, .23, -.05]], [[side * .2, .02, .03], [side * .2, .07, .48]]]) { at(pole[0] + a[0], pole[1] + a[1], pole[2] + a[2], q); g.moveTo(q[0], q[1]); at(pole[0] + b[0], pole[1] + b[1], pole[2] + b[2], q); g.lineTo(q[0], q[1]); }
               g.stroke(); } }
         }, 'source-over', 1); }, zc > q[2] ? 2 * MCELL : -MCELL);
@@ -3916,9 +3945,9 @@ const redSizes = (() => {
       for (let from = 0; from < list.length; from += 9) { const to = Math.min(list.length, from + 9); L.f(list[PLATE_ORDER[(from + to) >> 1]].cen, ctx => group(ctx, from, to)); }
       for (const [i, pole] of SPINDLE.poles.entries()) {
         const side = i ? 1 : -1;
-        glowAt(D, pole, 1.1, '#1e1814ff', .5); glowAt(D, pole, .45, '#2a221cff', .5, .3);
-        D.k(add(pole, [side * .05, -.22, -.05]), .12, add(pole, [side * .05, .23, -.05]), .12, '#b8a690', { bias: .5, alpha: cen });
-        D.k(add(pole, [side * .2, .02, .03]), .12, add(pole, [side * .2, .07, .48]), .12, '#ad9a84', { bias: .5, alpha: cen });
+        glowAt(D, pole, 1.1, FI.pole, .5); glowAt(D, pole, .45, FI.poleCore, .5, .3);
+        D.k(add(pole, [side * .05, -.22, -.05]), .12, add(pole, [side * .05, .23, -.05]), .12, FI.centriole, { bias: .5, alpha: cen });
+        D.k(add(pole, [side * .2, .02, .03]), .12, add(pole, [side * .2, .07, .48]), .12, FI.centriole2, { bias: .5, alpha: cen });
       }
     }
     // Chromosome 2's own two fibres, at its depth.
@@ -3928,7 +3957,7 @@ const redSizes = (() => {
     for (const m of list) D.name(m.cen, 'Metaphase chromosome', { focus: f, hitRadius: m.len * .4 * px, pickOnly: true });
     // Chromosome 2's kinetochores, on the stretched chromatin of its centromere.
     const K2 = L.as(C.alpha * detail * (1 - narrowing(S, 2.3e-6, 700e-9))), inks = chr2Inks(S);
-    METAPHASE.kin2.forEach((k, i) => { K2.k(METAPHASE.face2[i], .09, k, .07, inks[i].body); K2.e(k, [.11, .11, .11], KINETOCHORE_INK, { flat: px * .11 < 3 }); });
+    METAPHASE.kin2.forEach((k, i) => { K2.k(METAPHASE.face2[i], .09, k, .07, inks[i].body); K2.e(k, [.11, .11, .11], FI.kinetochore, { flat: px * .11 < 3 }); });
     K2.name(METAPHASE.kin2[1], 'Kinetochore · where the spindle holds it', { focus: between(S, 9e-6, 6.5e-6, 3e-6, 2.2e-6), hitRadius: Math.max(10, .3 * px), pickOnly: true });
     D.name([0, -4.4, 1.2], 'Metaphase plate · 46 chromosomes', { focus: f * inner, leader: true, size: 6e-6 });
   }
@@ -4245,6 +4274,8 @@ const redSizes = (() => {
       }
       n.alpha *= caption;
     }
+    if (FLUO_CAPTION > .02 && !o.only) redInk.caption(ctx, w, h, ['Fluorescence view', 'DNA blue · chromosome 2 gold · spindle green · kinetochores red'], FLUO_CAPTION, { strong: 1 });
+    FLUO_CAPTION = 0;
     for (const d of o.only ? dims : fewest(dims, w < 600 ? 2 : 3, S, d => d.text)) { sized(d); dimension(ctx, d, w, h); }
     const written = new Set();
     const priority = names.filter(n=>n.priority && n.alpha>.035);

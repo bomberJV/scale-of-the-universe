@@ -280,7 +280,7 @@ function ready() {
 }
 // The drawing canvas covers the frame at no more than 1.5 device pixels a point (1 on old phones).
 function size(ctx, w, h) {
-  const s = Math.min(LOW ? 1 : 1.5, ctx.canvas.width / w || 1), cw = Math.max(1, Math.round(w * s)), ch = Math.max(1, Math.round(h * s));
+  const s = (OFF.has('half') ? .5 : 1) * Math.min(LOW ? 1 : 1.5, ctx.canvas.width / w || 1), cw = Math.max(1, Math.round(w * s)), ch = Math.max(1, Math.round(h * s));
   if (gl.canvas.width !== cw || gl.canvas.height !== ch) { gl.canvas.width = cw; gl.canvas.height = ch; }
   return s;
 }
@@ -365,7 +365,7 @@ const tone = pixelsPerKm => {
  * P turns the Earth's axes (as sun.js's earthVector) into the frame's (right, down, away).
  */
 export function drawNightSide(ctx, w, h, x, y, r, P, alpha = 1) {
-  if (OFF.has('lights')) return;
+  if (OFF.has('lights') || OFF.has('globe')) return;
   if (alpha < .01 || r < 3) return;
   const sun = sunDirection(now());
   const x0 = Math.max(0, Math.floor(x - r - 1)), y0 = Math.max(0, Math.floor(y - r - 1)), x1 = Math.min(w, Math.ceil(x + r + 1)), y1 = Math.min(h, Math.ceil(y + r + 1));
@@ -420,7 +420,7 @@ function looks(W, mpp) {
  * as city.js builds them. veil darkens the chart on the night side; lit scales the lights.
  */
 export function drawGroundLights(ctx, w, h, W, cam, veil, lit, towers = 0) {
-  if (OFF.has('lights')) return;
+  if (OFF.has('lights') || OFF.has('ground') || (towers && OFF.has('over'))) return;
   if (veil < .005 && lit < .005) return;
   const sun = sunDirection(now()), pxPerKm = 1000 * w / W, t = tone(pxPerKm);
   // The sharper maps take over once their pixels are at least about one screen point.
@@ -442,9 +442,9 @@ export function drawGroundLights(ctx, w, h, W, cam, veil, lit, towers = 0) {
       // Below 400 km, the streets (see looks()).
       const k = looks(W, W / (w * s)), near = W < 4e5;
       // Fetched a little ahead, so they have arrived by the time they are wanted.
-      if (W < 2e6) { want(S64.name); want(AREA.name); }
-      if (W < 4e5 && !LOW) want(S16.name);
-      const m64 = streetMap(S64.name, near), area = streetMap(AREA.name, near, true), m16 = streetMap(S16.name, W < 8e4 && !LOW);
+      if (W < 2e6 && !OFF.has('streets')) { want(S64.name); want(AREA.name); }
+      if (W < 4e5 && !LOW && !OFF.has('streets')) want(S16.name);
+      const noStreets = OFF.has('streets'), m64 = noStreets ? null : streetMap(S64.name, near), area = noStreets ? null : streetMap(AREA.name, near, true), m16 = noStreets ? null : streetMap(S16.name, W < 8e4 && !LOW);
       const grid = near && (k.grid > 0 || towers > 0) ? gridTexture() : null, on = m64 && area ? Math.min(level(S64.name), level(AREA.name)) : 0;
       // A phone with only the 8 texture units WebGL promises reads the global map once.
       const few = gl.units < 9;

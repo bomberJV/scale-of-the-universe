@@ -85,7 +85,7 @@ function setTurned(on) {
 let w = 0, h = 0, range = null, lw = Math.log10(90), playing = false, dirty = true, last = 0, clock = startClock(), seenPuppy = null;
 // Debug only, never set for visitors: `?clock=43` starts the street's clock (seconds) there, to
 // check a moment of the signal cycle (as sun.js's `?time=` holds the Sun).
-let VOID = false; try { VOID = new URLSearchParams(location.search).has('void'); } catch { /* no address */ }
+let VOID = false, HOLD = true; try { const q = new URLSearchParams(location.search); VOID = q.has('void'); HOLD = q.get('hold') !== 'off'; } catch { /* no address */ }
 function startClock() { try { const c = Number(new URLSearchParams(location.search).get('clock')); return Number.isFinite(c) ? c : 0; } catch { return 0; } }
 let flight = null, gestureTarget = null, gestureRate = 18, sliding = false;
 const wheelZoom = new WheelZoom();
@@ -269,13 +269,18 @@ function draw() {
       // Only a device too slow to draw the blurred street inside a frame holds it, for one to
       // three frames (never where it is still nearly sharp): the sharp things in front keep the
       // full rate. A device that can draws it every frame, so its frames stay even.
-      const hold = backCost > 9 && soft > 2 ? Math.min(3, Math.floor(backCost / 5)) : 0;
-      if (!back || !backFound || backHeld >= hold) {
+      // Closer than about 8 cm the hand fills the frame but for its corners, and the camera's last
+      // steps toward it leave the far street where it was on the screen: there the street is drawn
+      // on every fourth frame, and closer than 5 cm on every sixth, on any device.
+      const hold = Math.max(soft > 5 ? 5 : soft > 4 ? 3 : 0, backCost > 9 && soft > 2 ? Math.min(3, Math.floor(backCost / 5)) : 0);
+      // (The camera's distance from his hand: city.js lensFor.)
+      const lensD = W * Math.max(w, h * .8) / 2 / Math.tan((30 + 32 * streetLens) * Math.PI / 360) / w;
+      if (!back || !backFound || backHeld >= hold || !HOLD) {
         const t0 = performance.now();
         back ??= document.createElement("canvas"); if (back.width !== ow || back.height !== oh) { back.width = ow; back.height = oh; }
         const b = back.getContext("2d"); b.setTransform(ow / w, 0, 0, oh / h, 0, 0); b.globalAlpha = 1; b.fillStyle = "#0c1512"; b.fillRect(0, 0, w, h);
         backFound = street(b, w, h, W, clock, 1, streetV, streetLens, barking(), soft > 2, aim(cityViews.midtown.centre), 'nopair');
-        const cost = performance.now() - t0; backCost += (cost - backCost) * (backCost ? .15 : 1); backHeld = 0;
+        const cost = performance.now() - t0; backCost += (cost - backCost) * (backCost ? .15 : 1); backHeld = 0; backD = lensD;
       } else backHeld++;
       cityFound = soft <= 2 ? backFound : null;
       seenPuppy = cityFound && cityFound.puppy; listenToStreet = backFound.listen;
@@ -283,7 +288,13 @@ function draw() {
       // graphics chip. The small picture's edges are hard, and enlarged alone they show as steps:
       // so it is laid down several times half a small pixel apart, which turns each edge into a ramp.
       ctx.save(); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "low";
-      const up = Math.min(dpr * .6, q * 2.6);
+      const up = Math.min(dpr * .6, q * 2.6), ow0 = back.width;
+      // A held picture: the camera has since moved toward his hand (or away), which enlarges what
+      // is near behind it (the ground at his feet and the basket, about 0.9 m beyond) and hardly
+      // moves the far street. It is enlarged as that ground is, so the corners of the frame keep
+      // moving with the zoom between one drawing of the street and the next.
+      const grow = backHeld ? (.9 + backD) / (.9 + lensD) : 1;
+      const held = g => { if (grow < 1) g(); if (grow !== 1) { ctx.translate(w / 2, h / 2); ctx.scale(grow, grow); ctx.translate(-w / 2, -h / 2); } g(); };
       const spread = (g, gw, gh, o) => {
         g.globalAlpha = 1; g.drawImage(back, 0, 0, gw, gh);
         [[-o, -o], [o, o], [o, -o], [-o, o]].forEach(([x, y], k) => { g.globalAlpha = 1 / (k + 2); g.drawImage(back, x, y, gw, gh); });
@@ -292,9 +303,9 @@ function draw() {
       if (up > q * 1.4) {
         const mw = Math.max(1, Math.round(w * up)), mh = Math.max(1, Math.round(h * up));
         backMid ??= document.createElement("canvas"); if (backMid.width !== mw || backMid.height !== mh) { backMid.width = mw; backMid.height = mh; }
-        const m = backMid.getContext("2d"); m.imageSmoothingEnabled = true; m.imageSmoothingQuality = "low"; spread(m, mw, mh, .5 * mw / ow);
-        ctx.drawImage(backMid, 0, 0, w, h);
-      } else spread(ctx, w, h, .5 * w / ow);
+        const m = backMid.getContext("2d"); m.imageSmoothingEnabled = true; m.imageSmoothingQuality = "low"; spread(m, mw, mh, .5 * mw / ow0);
+        held(() => ctx.drawImage(backMid, 0, 0, w, h));
+      } else held(() => spread(ctx, w, h, .5 * w / ow0));
       ctx.restore();
       // A veil, so what is in focus stands out.
       ctx.save(); ctx.globalAlpha = clamp(soft / 14, 0, .45) * (1 - .5 * daylight().day); ctx.fillStyle = "#0a120f"; ctx.fillRect(0, 0, w, h); ctx.restore();
@@ -358,7 +369,7 @@ function onBack(view, W) {
 }
 // The wavelengths that fit this frame, in their strip.
 function drawWaves() { wavesMove = waves(sctx, w, stripTall, 10 ** lw, reduced ? 0 : clock); }
-let vignette = null, back = null, backMid = null, backFound = null, backCost = 0, backHeld = 0, cityFound = null, wavesMove = false, settling = false, stripTall = 0;
+let vignette = null, back = null, backMid = null, backFound = null, backCost = 0, backHeld = 0, backD = 0, cityFound = null, wavesMove = false, settling = false, stripTall = 0;
 // A ruler in the corner: a round length and how long it is at this width.
 function rule(W) {
   const want = W * Math.min(.22, 150 / w), e = 10 ** Math.floor(Math.log10(want)), len = [5, 2, 1].map(m => m * e).find(m => m <= want * 1.0001), px = len / W * w, x = 16, y = h - 18;

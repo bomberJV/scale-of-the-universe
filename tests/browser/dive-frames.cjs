@@ -78,7 +78,8 @@ const width = W => W < 1 ? (W * 100).toPrecision(2) + ' cm' : W.toPrecision(2) +
     // Budgets, loose enough for a shared machine: the pass that draws the walker and his dog alone
     // must stay cheap, and the whole street close in must not creep back up.
     for (const r of report) {
-      if (r.pair) assert.ok(r.pair.med < 12, `the walker and dog alone take ${r.pair.med.toFixed(1)} ms between ${r.lo} and ${r.hi} m (budget 12)`);
+      // (A band the pass only just reaches has a frame or two, its first and slowest: no median to hold to a budget.)
+      if (r.pair && r.pair.n >= 5) assert.ok(r.pair.med < 12, `the walker and dog alone take ${r.pair.med.toFixed(1)} ms between ${r.lo} and ${r.hi} m (budget 12)`);
       if (r.full && r.hi <= 3) assert.ok(r.full.med < 45, `the whole street takes ${r.full.med.toFixed(1)} ms between ${r.lo} and ${r.hi} m (budget 45)`);
     }
     await context.close();

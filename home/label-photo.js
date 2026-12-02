@@ -42,7 +42,7 @@ const labelPhoto = (() => {
     const data = await ask({ titles: 'File:' + file, prop: 'imageinfo', iiprop: 'url|extmetadata|mime', iiurlwidth: THUMB, iiextmetadatafilter: 'Artist|Credit|LicenseShortName|LicenseUrl' });
     const info = data?.query?.pages?.[0]?.imageinfo?.[0];
     if (!info || !/^image\/(jpeg|png|webp|gif|svg\+xml)$/.test(info.mime)) return null;
-    if (!/^https:\/\/upload\.wikimedia\.org\//.test(info.thumburl || '') || !/^https:\/\/(commons|en)\.wikipedia\.org\/|^https:\/\/commons\.wikimedia\.org\//.test(info.descriptionurl || '')) return null;
+    if (!/^https:\/\/(upload|thumb)\.wikimedia\.org\//.test(info.thumburl || '') || !/^https:\/\/(commons|en)\.wikipedia\.org\/|^https:\/\/commons\.wikimedia\.org\//.test(info.descriptionurl || '')) return null;
     const meta = info.extmetadata || {}, credit = short(plain(meta.Artist?.value) || plain(meta.Credit?.value)), licence = plain(meta.LicenseShortName?.value);
     if (!credit || !licence) return null;
     return { src: info.thumburl, width: info.thumbwidth, height: info.thumbheight, href: info.descriptionurl, credit, licence, licenceUrl: /^https:\/\//.test(meta.LicenseUrl?.value || '') ? meta.LicenseUrl.value : null };

@@ -5,7 +5,7 @@
 import { globe, below, tag, globeTurn, turnFor, TURN } from "./earth.js";
 import { now as sunNow, sunDirection, earthInGalaxy } from "./sun.js";
 import { prefetchLights, onLightsReady, lightsBusy, endLightsFrame } from "./night-lights.js";
-import { city as street, cityViews, handTarget, handFacing, TARGET } from "./city.js";
+import { city as street, planCityLights, cityViews, handTarget, handFacing, TARGET } from "./city.js";
 import { cityActivity } from "./city-activity.js";
 import { daylight } from "./daylight.js";
 import { prepareBoroughMap } from "./boroughs.js";
@@ -212,21 +212,6 @@ function draw() {
     // Water round the city, down to where the frame is all street.
     const water = 1 - below(W, 40, 400);
     if (water > .01) { ctx.globalAlpha = water; ctx.fillStyle = "#0a1826"; ctx.fillRect(0, 0, w, h); ctx.globalAlpha = 1; }
-    const earth = 1 - below(W, 6e4, 3e5);
-    if (earth > .01) {
-      const r = EARTH / W * w, frame = globeFrame(w, h, W, r, V);
-      ctx.save(); ctx.globalAlpha = earth; studioScenes.field(ctx, w, h, "#10121c"); ctx.restore();
-      // Under the regional chart (opaque from 2,000 km across) the night side is left out.
-      globe(ctx, w, h, frame.x, frame.y, r, earth, V, { night: W > 1.9e6 });
-      if (W > REGIONAL_WIDTH) {
-        const visible = below(W, 6e6, 1.2e7) * frame.visible;
-        if (visible > .01) {
-          ctx.save(); ctx.globalAlpha = visible; ctx.fillStyle = "#c4fa79"; ctx.beginPath();
-          ctx.arc(frame.cityX, frame.cityY, 2.4, 0, Math.PI * 2); ctx.fill(); ctx.restore();
-          tag(ctx, frame.cityX, frame.cityY, "New York City", visible, w);
-        }
-      }
-    }
     // The street stays behind the small things, going out of focus the way it would behind a
     // macro lens, until it fades between a hair's width and a virus's.
     const streetLens = below(W, 3e3, 3e4), streetFocus = .65;
@@ -237,9 +222,29 @@ function draw() {
     // Close in, the camera keeps to the back of his hand, within 55° of facing it squarely, so a
     // view turned earlier never carries it through his hand to the target on the far side.
     const streetV = W < 1.5 ? onBack(camera.streetView(W), W) : V;
-    if (W >= streetFocus && W <= REGIONAL_WIDTH) {
-      const weight = mapWeight(W), centre = aim(cityViews.midtown.centre.map((v, i) => v + (mapCentre[i] - v) * weight));
-      cityFound = street(ctx, w, h, W, clock, 1, streetV, streetLens, barking(), false, centre);
+    const streetShown = W >= streetFocus && W <= REGIONAL_WIDTH;
+    const streetCentre = () => aim(cityViews.midtown.centre.map((v, i) => v + (mapCentre[i] - v) * mapWeight(W)));
+    const earth = 1 - below(W, 6e4, 3e5);
+    if (earth > .01) {
+      const r = EARTH / W * w, frame = globeFrame(w, h, W, r, V);
+      ctx.save(); ctx.globalAlpha = earth; studioScenes.field(ctx, w, h, "#10121c"); ctx.restore();
+      // Under the regional chart (opaque from 2,000 km across) the night side is left out. Where
+      // both are in the frame, the chart's lights are planned first, so night-lights.js renders
+      // them with the globe's night side, once (city() plans them again, to the same result).
+      const night = W > 1.9e6;
+      if (night && streetShown) planCityLights(w, h, W, 1, streetV, streetLens, streetCentre());
+      globe(ctx, w, h, frame.x, frame.y, r, earth, V, { night });
+      if (W > REGIONAL_WIDTH) {
+        const visible = below(W, 6e6, 1.2e7) * frame.visible;
+        if (visible > .01) {
+          ctx.save(); ctx.globalAlpha = visible; ctx.fillStyle = "#c4fa79"; ctx.beginPath();
+          ctx.arc(frame.cityX, frame.cityY, 2.4, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+          tag(ctx, frame.cityX, frame.cityY, "New York City", visible, w);
+        }
+      }
+    }
+    if (streetShown) {
+      cityFound = street(ctx, w, h, W, clock, 1, streetV, streetLens, barking(), false, streetCentre());
       seenPuppy = cityFound.puppy; listenToStreet = cityFound.listen;
     }
     else if (W < streetFocus) {
@@ -294,7 +299,7 @@ function draw() {
   rule(W);
   // Fading labels, and skin tiles still being painted, keep the frame drawing.
   settling = redInk.settling() || redSizes.busy() || lightsBusy();
-  endLightsFrame();
+  endLightsFrame(W);
   drawWaves();
 }
 // A street view turned, as the frame narrows from 60 to 15 cm, until its line of sight is within

@@ -2376,14 +2376,17 @@ const redSizes = (() => {
   // over. From a frame 10 cm across a small round patch of it comes in where the zoom is headed,
   // soft at its edge and inside the hand's outline (which is 1.6 cm from that point at its
   // nearest); it is whole at 6.2 cm, widens slowly until the outline has left the frame (3.3 cm)
-  // and then quickly, so that it covers the frame at 2.4 cm. What it shows meanwhile is the skin's
-  // plain mean tone, into which the relief comes up as its furrows resolve (drawSurface).
-  const ARRIVE = [.10, .062, .033, .024];
+  // and then quickly, so that it covers the frame at 2.4 cm. What it shows at first is the skin's
+  // plain mean tone, the tone the hand under it has; the relief's contrast comes up in it all the
+  // way from 10 cm to 1 cm (reliefOn), as its furrows pass from under a pixel to several, so the
+  // texture is not at full strength the moment it covers the frame.
+  const ARRIVE = [.10, .062, .033, .024, .010];
   // How opaque the surface is at its middle: coming in over the hand, and out as the focus goes under it.
   // It thins out over the whole of the stratum corneum, so the cells under it come through gradually.
   // It goes out of focus as the plane in focus sinks under it (see skinSurface), so it does not
   // change look at any one step: over the whole stratum corneum and into the granular layer.
   const surfaceOn = (S, focal) => ease(Math.log(ARRIVE[0] / S) / Math.log(ARRIVE[0] / ARRIVE[1])) * (1 - ease((focal - 1) / 21));
+  const reliefOn = S => ease(Math.log(ARRIVE[0] / S) / Math.log(ARRIVE[0] / ARRIVE[4]));
   // The patch for a frame S meters across: whole within r1 µm of the plane's origin, nothing past
   // r2; null once it covers everything. cover: how far from the origin the frame reaches at 2.4 cm.
   function patchAt(S, cover) {
@@ -2513,11 +2516,12 @@ const redSizes = (() => {
   // tiles is brought to it (TONE_GAIN), so the picture neither darkens nor reddens as coarser tiles
   // give way to finer ones, and the surface arrives over the walker's hand as this plain tone
   // before its relief resolves (scale/dog-walker.js brings the hand's own tone to it by 6 cm:
-  // redSizes.skinTone). Measured: the mean of the levels whose furrows are resolved (4 and finer)
-  // over 16 mm of skin, against the same skin without relief.
-  const SKIN_TONE = [208, 159, 128], TONE_INK = rgb(SKIN_TONE);
+  // redSizes.skinTone). Measured: the mean of the surface as this file draws it, alone, over a phone's
+  // frame 2 cm across (206.7, 159.2, 128.5; within a level and a half of that from 2.4 cm to 1 cm).
+  // The page's vignette comes after and darkens the hand and the skin alike.
+  const SKIN_TONE = [207, 159, 128], TONE_INK = rgb(SKIN_TONE);
   // Coarse tiles blur the furrows wider than they are, which darkened and reddened them; by level.
-  const TONE_GAIN = [null, [1.0225, 1.0388, 1.0372], [1.0395, 1.0643, 1.0598], [1.012, 1.0208, 1.0196]], NO_GAIN = [1, 1, 1];
+  const TONE_GAIN = [null, [1.0135, 1.025, 1.0244], [1.0395, 1.0643, 1.0598], [1.012, 1.0208, 1.0196]], NO_GAIN = [1, 1, 1];
   // A tile is painted a little at a time, so that no frame waits for it (tileWork): `spent` says
   // when this frame's time for painting is up, and the painter stops where it is until the next.
   let DEADLINE = Infinity;
@@ -2526,7 +2530,7 @@ const redSizes = (() => {
   // height field (furrows as troughs of their depth, pores and follicles as pits, plateaus domed
   // at their edges), worked out on a coarse grid, lit, and laid under crisp lines where the grid
   // is too coarse for them.
-  let SCRATCH = null, SCRATCH_IMAGE = null;
+  const SCRATCH = {};
   // Chrome only records what is drawn on a canvas and rasterizes it when the canvas is first used, so
   // tiles painted ahead would all be rasterized in the one frame that first lays them: drawing one
   // pixel of the tile onto itself makes it do that work now, in the painter's own time.
@@ -2536,10 +2540,11 @@ const redSizes = (() => {
   const expn = x => { const u = x * 512, n = u | 0; return n >= 4096 ? Math.exp(-x) : EXPN[n] + (EXPN[n + 1] - EXPN[n]) * (u - n); };
   const CREASE = [.17, .25, .23], SHEEN = [255, 245, 235];
   function* paintRelief(g, x0, y0, size, texel, level = 9) {
-    const N = 96, step = size / N, x1 = x0 + size, y1 = y0 + size, L = light2(), L3 = lit3(), H = unit([L3[0], L3[1], L3[2] + 1]);
-    // On the coarsest level a furrow is a small part of a pixel: its troughs are laid down as lines
-    // and spread out all at once (below), which costs a twentieth of going to each in turn.
-    const far = step >= 140, blur = step * (far ? 1 : 1.35), domeOn = !far, reach = 3 * Math.hypot(45, blur) + 40;
+    // The coarsest level is level 2 seen at half the size: the same grid spacing on the skin (so twice
+    // the points across), and the same blur. With a tile 16 mm wide that is far too many troughs to go
+    // to each from every point: they are laid down as lines and spread out all at once (below).
+    const far = level <= 1, N = far ? 192 : 96, step = size / N, x1 = x0 + size, y1 = y0 + size, L = light2(), L3 = lit3(), H = unit([L3[0], L3[1], L3[2] + 1]);
+    const blur = step * 1.35, domeOn = !far, reach = 3 * Math.hypot(45, blur) + 40;
     const q = [[x0 - reach, y0 - reach], [x1 + reach, y0 - reach], [x0 - reach, y1 + reach], [x1 + reach, y1 + reach]].map(p => RELIEF.toLat(...p));
     const i0 = Math.floor(Math.min(...q.map(p => p[0]))) - 1, i1 = Math.ceil(Math.max(...q.map(p => p[0]))), j0 = Math.floor(Math.min(...q.map(p => p[1]))) - 1, j1 = Math.ceil(Math.max(...q.map(p => p[1])));
     // The furrows [from, middle, to, depth 0 to 1], a few rows of the lattice at a time; then the
@@ -2554,7 +2559,8 @@ const redSizes = (() => {
     const M = N + 3, hgt = new Float32Array(M * M), crease = new Float32Array(M * M);
     if (far) {
       // Each trough's volume goes into the grid where it lies, and the grid is then blurred to the
-      // troughs' width: the same field as summing every trough at every point, but for where two meet.
+      // troughs' width (less what laying it in the grid has spread it already): the same field as
+      // summing every trough at every point, but for where two meet.
       const pad = 4, GW = M + 2 * pad, dens = new Float32Array(GW * GW), gx = x0 - (1 + pad) * step, gy = y0 - (1 + pad) * step, cell = 1 / (step * step);
       const drop = (x, y, v) => { const u = (x - gx) / step, w = (y - gy) / step, a = Math.floor(u), b = Math.floor(w); if (a < 0 || b < 0 || a >= GW - 1 || b >= GW - 1) return;
         const fu = u - a, fw = w - b, o = b * GW + a; dens[o] += v * (1 - fu) * (1 - fw); dens[o + 1] += v * fu * (1 - fw); dens[o + GW] += v * (1 - fu) * fw; dens[o + GW + 1] += v * fu * fw; };
@@ -2564,16 +2570,14 @@ const redSizes = (() => {
           const ax = F[n + 2 * half], ay = F[n + 2 * half + 1], ex = F[n + 2 * half + 2] - ax, ey = F[n + 2 * half + 3] - ay, len = Math.hypot(ex, ey), ns = Math.max(1, Math.ceil(len / (step * .5)));
           for (let s = 0; s < ns; s++) drop(ax + ex * (s + .5) / ns, ay + ey * (s + .5) / ns, lam * len / ns);
         }
-        if (n % 7000 === 0 && spent()) yield;
+        if (n % 3500 === 0 && spent()) yield;
       }
       for (let n = 0; n < pits.length; n += 3) { const w = pits[n + 2], we = Math.hypot(w, blur); drop(pits[n], pits[n + 1], (w === 9 ? 14 * 9 : 30 * 20) / we * Math.PI * we * we * cell); }
-      const we = Math.hypot(27, blur), K = Math.ceil(2.3 * we / step), wt = []; let sum = 0;
+      const we = Math.sqrt(27 * 27 + blur * blur - step * step / 3), K = Math.ceil(2.3 * we / step), wt = []; let sum = 0;
       for (let n = -K; n <= K; n++) { const v = Math.exp(-((n * step / we) ** 2)); wt.push(v); sum += v; }
       const tmp = new Float32Array(GW * GW);
-      for (let b = 0; b < GW; b++) for (let a = K; a < GW - K; a++) { let v = 0; for (let n = -K; n <= K; n++) v += dens[b * GW + a + n] * wt[n + K]; tmp[b * GW + a] = v / sum; }
-      if (spent()) yield;
-      for (let b = 0; b < M; b++) for (let a = 0; a < M; a++) { let v = 0; for (let n = -K; n <= K; n++) v += tmp[(b + pad + n) * GW + a + pad] * wt[n + K]; const h = -80 * (1 - Math.exp(-v / sum / 80)); crease[b * M + a] = hgt[b * M + a] = h; }
-      if (spent()) yield;
+      for (let b = 0; b < GW; b++) { for (let a = K; a < GW - K; a++) { let v = 0; for (let n = -K; n <= K; n++) v += dens[b * GW + a + n] * wt[n + K]; tmp[b * GW + a] = v / sum; } if (b % 32 === 31 && spent()) yield; }
+      for (let b = 0; b < M; b++) { for (let a = 0; a < M; a++) { let v = 0; for (let n = -K; n <= K; n++) v += tmp[(b + pad + n) * GW + a + pad] * wt[n + K]; const h = -80 * (1 - Math.exp(-v / sum / 80)); crease[b * M + a] = hgt[b * M + a] = h; } if (b % 32 === 31 && spent()) yield; }
     } else {
       // Troughs as segments, widened to the grid's spacing: [ax, ay, ex, ey, length², depth, width², strength]
       // and the box each reaches.
@@ -2620,8 +2624,8 @@ const redSizes = (() => {
     const CG = far ? 16 : 8, col = new Float32Array((CG + 1) * (CG + 1) * 3);
     for (let b = 0; b <= CG; b++) for (let a = 0; a <= CG; a++) { const c = skinColor(x0 + a * size / CG, y0 + b * size / CG), o = (b * (CG + 1) + a) * 3; col[o] = c[0]; col[o + 1] = c[1]; col[o + 2] = c[2]; }
     if (spent()) yield;
-    SCRATCH ??= canvasOf(N + 1, N + 1);
-    const sc = SCRATCH.getContext('2d'), im = SCRATCH_IMAGE ??= sc.createImageData(N + 1, N + 1), dd = im.data, i2s = 1 / (2 * step), amb = .55, dif = .45, norm = 1 / (amb + dif * L3[2]), gain = TONE_GAIN[level] || NO_GAIN;
+    const scratch = SCRATCH[N] ??= { c: canvasOf(N + 1, N + 1), im: null };
+    const sc = scratch.c.getContext('2d'), im = scratch.im ??= sc.createImageData(N + 1, N + 1), dd = im.data, i2s = 1 / (2 * step), amb = .55, dif = .45, norm = 1 / (amb + dif * L3[2]), gain = TONE_GAIN[level] || NO_GAIN;
     for (let b = 0; b <= N; b++) {
       const fy = b / N * CG, cy = Math.min(CG - 1, Math.floor(fy)), ty = fy - cy;
       for (let a = 0; a <= N; a++) {
@@ -2635,9 +2639,9 @@ const redSizes = (() => {
         }
         dd[o + 3] = 255;
       }
-      if (b % 16 === 15 && spent()) yield;
+      if (b % 8 === 7 && spent()) yield;
     }
-    sc.putImageData(im, 0, 0); g.imageSmoothingEnabled = true; g.drawImage(SCRATCH, .5, .5, N, N, x0, y0, size, size);
+    sc.putImageData(im, 0, 0); g.imageSmoothingEnabled = true; g.drawImage(scratch.c, .5, .5, N, N, x0, y0, size, size);
     g.lineCap = 'round'; g.lineJoin = 'round'; rasterNow(g);
     if (spent()) yield;
     // Corneocytes, once they are a few pixels across.
@@ -2836,7 +2840,7 @@ const redSizes = (() => {
   // under a hole cut in what is drawn already, so that no layer the size of the frame is needed
   // for it to come in softly.
   const OPS = [];
-  function drawSurface(ctx, M, box, sight, w, h, alpha, patch = null, main = false, cut = false) {
+  function drawSurface(ctx, M, box, sight, w, h, alpha, patch = null, main = false, cut = false, relief = 1) {
     if (!PAINT) return;
     const m = ctx.getTransform(), dev = Math.hypot(m.a, m.b) || 1, k = Math.max(Math.hypot(M[0], M[1]), Math.hypot(M[2], M[3]));
     if (main) DEVPX = dev;
@@ -2846,9 +2850,8 @@ const redSizes = (() => {
     // Seen far turned, the frame reaches further over the plane than tiles are laid (`box` stops at a
     // distance from the middle): past them it is the skin's plain tone, to the frame's last corner.
     const far = !patch && cut, f0 = far ? -1e8 : x0, f1 = far ? -1e8 : y0, fw = far ? 2e8 : x1 - x0, fh = far ? 2e8 : y1 - y0;
-    // The relief's contrast: none while a furrow's plateau is a few pixels across (the surface is its
-    // plain mean tone then, as the walker's hand under it is), all of it once the plateau is a dozen.
-    const relief = main ? 1 - ease((1 / (k * dev) - 50) / 44) : 1, under = main && (patch || alpha < .995 || relief < .995);
+    // relief: the texture's contrast (see reliefOn); short of 1, the plain tone is mixed in.
+    const under = main && (patch || alpha < .995);
     const fine = Math.log2(T0 * k * dev / TILE) - .45 + LEAD; let L = clamp(Math.ceil(fine), 1, 16);
     const span = L => { const T = T0 / 2 ** L; return [Math.floor(x0 / T), Math.floor(y0 / T), Math.floor(x1 / T), Math.floor(y1 / T)]; };
     while (L > 1) { const s = span(L); if ((s[2] - s[0] + 1) * (s[3] - s[1] + 1) <= 90) break; L--; }
@@ -2896,6 +2899,7 @@ const redSizes = (() => {
     } else {
       if (bare || far) { ctx.globalAlpha = 1; ctx.fillStyle = TONE_INK; ctx.fillRect(f0, f1, fw, fh); }
       for (let rank = 3; rank >= 0; rank--) for (let o = 0; o < OPS.length; o += 9) if (OPS[o + 8] === rank) blit(o, OPS[o + 7]);
+      if (relief < .995 && relief > .004) { ctx.globalAlpha = 1 - relief; ctx.fillStyle = TONE_INK; ctx.fillRect(f0, f1, fw, fh); }
     }
     ctx.restore();
     if (moving) FADING = true;
@@ -3030,7 +3034,7 @@ const redSizes = (() => {
     if (on < .01) return;
     let K = B.as(B.alpha * on);
     const surfaceAlpha = K.alpha;
-    B.f([sight.x, sight.y, 0], ctx => { if (blur < 2) { drawSurface(ctx, M, box, sight, view.w, view.h, surfaceAlpha, patch, true, cut); return; }
+    B.f([sight.x, sight.y, 0], ctx => { if (blur < 2) { drawSurface(ctx, M, box, sight, view.w, view.h, surfaceAlpha, patch, true, cut, reliefOn(S)); return; }
       const m = ctx.getTransform(), dev = Math.hypot(m.a, m.b) || 1; blurred(ctx, dev * Math.min(blur, 18), g => drawSurface(g, M, box, sight, view.w, view.h, 1, null, false, cut), 'source-over', surfaceAlpha); }, -.2);
     // What stands off the surface (hairs, lifting flakes, bacteria) blurs away with it, a little sooner.
     { const crisp = 1 - ease((blur - 1.5) / 6); if (crisp < 1) K = K.as(K.alpha * crisp); }
@@ -4098,5 +4102,7 @@ const redSizes = (() => {
   return { zoom, still, layout, short, first, pick, named, referenceAt, STOPS, explorerStops, SIZES, THINGS, centreAt, busy, skinTone: SKIN_TONE.slice(),
     // For the tests: how the skin's tiles stand (kept; lacking in the last frame drawn; asked for and not yet painted; painted so far;
     // the turns of painting, those over 8 ms and the longest; squares drawn with no tile).
-    skinTiles: () => ({ kept: TILES.size, lacking: lacking, waiting: WANT.filter(w => !TILES.has(tileKey(w[0], w[1], w[2]))).length, painting: !!JOB, ...TILE_STATS }) };
+    skinTiles: () => ({ kept: TILES.size, lacking, waiting: WANT.filter(w => !TILES.has(tileKey(w[0], w[1], w[2]))).length, painting: !!JOB, ...TILE_STATS }) };
 })();
+// (A classic script's `const` is not a property of the global object: scale/city.js looks for the skin's tone there.)
+if (typeof globalThis !== 'undefined' && !globalThis.redSizes) globalThis.redSizes = redSizes;

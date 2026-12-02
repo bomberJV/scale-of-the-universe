@@ -121,8 +121,9 @@ export function lightsBusy() {
 // street map; 3, no street maps (the satellite's glow alone, as from orbit); 4, the small canvas
 // painted on the processor. The step is kept for the rest of the visit (sessionStorage). A frame
 // is slow when it takes over 120 ms from its first lights call to the next animation frame and the
-// lights' own calls took at least a third of that (so a phone slow at drawing the buildings keeps
-// its lights), or over a second whatever took it (a stall where the time is not ours to see).
+// lights' own calls took a good part of that (50 ms, or a third), so a phone that is only slow at
+// drawing the buildings keeps its lights; or over a second whatever took it (a stall whose time
+// the page cannot see).
 const STEP_KEY = 'night-lights-step', SLOW_FRAME = 120, STUCK_FRAME = 1000;
 const goal = step => ({ scale: step >= 1 ? .6 : 1, fine: step >= 2 ? 0 : 1, streets: step >= 3 ? 0 : 1, cpu: step >= 4 ? 1 : 0 });
 const watch = { step: 0, slow: 0, since: 0, renders: 0, late: 0, hiddenAt: 0, eased: 0, last: null };
@@ -136,13 +137,15 @@ function stepDown() {
   wake();
 }
 // A frame's time, from its first lights call to the next animation frame, and the lights' share.
-function probe(t0, cost, uploaded) {
+// A map uploaded in the frame does not count against it (it is one a frame, and over soon).
+function probe(t0, cost, upload) {
   if (typeof requestAnimationFrame !== 'function') return;
   requestAnimationFrame(() => {
-    const t = clock(), dt = t - t0;
-    if (uploaded || (typeof document !== 'undefined' && document.hidden) || watch.hiddenAt > t0) return;
+    const t = clock(), dt = t - t0 - upload;
+    cost -= upload;
+    if ((typeof document !== 'undefined' && document.hidden) || watch.hiddenAt > t0) return;
     watch.last = [Math.round(dt), Math.round(cost)];
-    watch.slow = (dt > SLOW_FRAME && cost > dt / 3) || dt > STUCK_FRAME ? watch.slow + 1 : 0;
+    watch.slow = (dt > SLOW_FRAME && (cost > 50 || cost > dt / 3)) || dt > STUCK_FRAME ? watch.slow + 1 : 0;
     if (watch.slow >= 3 && watch.step < 4 && t - watch.since > 1000) stepDown();
   });
 }
@@ -151,7 +154,7 @@ function easing() {
   return watch.scale !== g.scale || watch.fine !== g.fine || watch.streets !== g.streets || watch.cpu !== g.cpu;
 }
 function settle(t) {
-  const dt = clamp((t - (watch.eased || t)) / 1000, 0, .1), g = goal(watch.step), to = (x, y, rate) => x < y ? Math.min(y, x + rate * dt) : Math.max(y, x - rate * dt);
+  const dt = clamp((t - (watch.eased || t)) / 1000, 0, .5), g = goal(watch.step), to = (x, y, rate) => x < y ? Math.min(y, x + rate * dt) : Math.max(y, x - rate * dt);
   watch.eased = t;
   watch.scale = to(watch.scale, g.scale, .4);
   watch.fine = to(watch.fine, g.fine, 1);
@@ -537,7 +540,7 @@ export function endLightsFrame(W = lastW) {
   lastFrame = t;
   settle(t);
   anticipate(W);
-  if (f && f.rendered) { lastRender = t; probe(f.t0, f.cost, f.uploaded); }
+  if (f && f.rendered) { lastRender = t; probe(f.t0, f.cost, f.upload); }
   else if (gl && !gl.lost) {
     upkeep(W);
     // Safari counts the canvas's memory until it is resized: give it back when no lights are drawn.
@@ -550,7 +553,7 @@ export function endLightsFrame(W = lastW) {
 let frame = null;
 function current() {
   if (!frame) {
-    const f = frame = { t0: clock(), cost: 0, ground: null, globe: null, rendered: false, regions: {}, uploaded: false };
+    const f = frame = { t0: clock(), cost: 0, ground: null, globe: null, rendered: false, regions: {}, upload: 0 };
     // A frame is one task: whatever is drawn after it is another frame (endLightsFrame ends it too).
     queueMicrotask(() => { if (frame === f) frame = null; });
   }
@@ -730,7 +733,8 @@ function render(f, ctx, dpr) {
   if (f.rendered) return;
   f.rendered = true;
   const g = gl.g;
-  f.uploaded = upkeep(lastW);
+  const u0 = clock();
+  if (upkeep(lastW)) f.upload = clock() - u0;
   let s = Math.min(RESOLUTION * scale(), dpr || 1);
   const bands = [], G = f.ground, B = f.globe;
   if (G) {

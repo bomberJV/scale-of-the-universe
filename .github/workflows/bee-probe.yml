@@ -17,7 +17,7 @@ jobs:
       - run: npx playwright install webkit
       - name: Serve previews
         run: |
-          git worktree add -q /tmp/new d8f5f68792fa48bb00e130c825f35433ba4e213d
+          git worktree add -q /tmp/new f877ba88a38bbcabd7b1a5ac4df221589c3b5eff
           git worktree add -q /tmp/old 4c7163c7e651c0fb60385785c35ad4b005ea6aaa
           git worktree add -q /tmp/older c9fc164fa23f09be370c81774d88bdc447ba0afc
           (cd /tmp/new && nohup python3 -m http.server 8001 >/dev/null 2>&1 &)

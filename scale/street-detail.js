@@ -354,6 +354,26 @@ function grainPattern(ctx) {
   PATTERNS.set(ctx, pat);
   return pat;
 }
+/** A breath: a small cloud from the mouth every 3.6 s (about 16 breaths a minute), carried
+ * forward a little and gone in under two seconds. g: { at, scr, NEAR, F, time, night, breath (how
+ * much shows, breathShows) }; the mouth in street coordinates and the way the face is turned. */
+export function breathCloud(ctx, g, [mu, mv, mz], [fu, fv], seed) {
+  const { at, scr, NEAR, F } = g, img = sprite(g.night > .5 ? '#d9dde2' : '#f2f4f5', Math.floor(seed) % 3);
+  if (!img || g.breath < .02) return;
+  const base = ctx.globalAlpha;
+  for (const back of [0, 1]) {
+    const a = frac((g.time + seed) / 3.6) * 3.6 + back * 3.6;
+    if (a > 2.2) continue;
+    const along = .05 + .3 * (1 - Math.exp(-a * 1.4)), r = .045 + .13 * (1 - Math.exp(-a * 1.2));
+    const q = at(mu + fu * along, mv + fv * along, mz - .02 + .03 * a);
+    if (q[2] <= NEAR * 2) continue;
+    const R = r * F / q[2]; if (R < 1) continue;
+    const [x, y] = scr(q);
+    ctx.globalAlpha = base * g.breath * .75 * ease(a / .25) * (1 - ease((a - .4) / 1.6));
+    ctx.drawImage(img, x - R, y - R, 2 * R, 2 * R);
+  }
+  ctx.globalAlpha = base;
+}
 // Lit by the screens at night (warm, magenta, cyan), white by day.
 const NIGHT_TINTS = ['#f2e8dc', '#f6d6ee', '#d6ecfa', '#fbeccf'];
 
@@ -1005,25 +1025,8 @@ export function streetDetail(g) {
     const [, fy] = S(P(0, 0, 0));
     g.mark(hx - .3 * k, hy - hv * 1.2, hx + .3 * k, fy, NAMES.pedestrian);
   }
-  // A breath: a small cloud from the mouth every 3.6 s (about 16 breaths a minute), carried
-  // forward a little and gone in under two seconds.
-  function breath(ctx, [mu, mv, mz], [fu, fv], seed) {
-    const img = sprite(night > .5 ? '#d9dde2' : '#f2f4f5', Math.floor(seed) % 3);
-    if (!img || g.breath < .02) return;
-    const base = ctx.globalAlpha;
-    for (const back of [0, 1]) {
-      const a = frac((g.time + seed) / 3.6) * 3.6 + back * 3.6;
-      if (a > 2.2) continue;
-      const along = .05 + .3 * (1 - Math.exp(-a * 1.4)), r = .045 + .13 * (1 - Math.exp(-a * 1.2));
-      const q = at(mu + fu * along, mv + fv * along, mz - .02 + .03 * a);
-      if (q[2] <= NEAR * 2) continue;
-      const R = r * F / q[2]; if (R < 1) continue;
-      const [x, y] = scr(q);
-      ctx.globalAlpha = base * g.breath * .75 * ease(a / .25) * (1 - ease((a - .4) / 1.6));
-      ctx.drawImage(img, x - R, y - R, 2 * R, 2 * R);
-    }
-    ctx.globalAlpha = base;
-  }
+  const air = { at, scr, NEAR, F, time: g.time, night, breath: g.breath };
+  const breath = (ctx, mouth, face, seed) => breathCloud(ctx, air, mouth, face, seed);
   D.breath = breath;
   // Timing, for tuning (tests and the coordinator's frame-time check): set globalThis.__sdTime = { ms: 0 }.
   const T = globalThis.__sdTime;

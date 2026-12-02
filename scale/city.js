@@ -739,7 +739,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         // rounding: the painter's lot is drawn over it). Give their depth buffer the precision of
         // a distant near plane even at street level.
         const frame={gridU,gridV,gridZ,origin:at(0,0,0),focal:F,near:Math.max(NEAR,meshDepth*.5),cut:meshCut*.97,eye:[cu,cv],horizon,glow:windowGlow*lightsOn,light:L.mesh,hazeShare:hazeShare(altitude)};
-        meshDrawn=drawBuildingField(ctx,w,h,frame,regions,alpha*localBuildings);
+        meshDrawn=drawBuildingField(ctx,w,h,frame,regions,alpha*localBuildings,meshCut);
         if(!meshDrawn) nearBlocks.push(...farBlocks);
       }
       for(const plan of nearBlocks){

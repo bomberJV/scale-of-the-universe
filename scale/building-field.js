@@ -281,7 +281,11 @@ const pa=new Float64Array(36), pb=new Float64Array(36);
 
 // Each section holds four by four blocks. A section is uploaded once; chunks
 // at a shoreline have the same reserved footprints as their near counterparts.
-export function drawBuildingField(ctx,w,h,frame,regions,alpha) {
+// painted: the depth out to which the painter draws each lot itself (city.js meshCut; the mesh's
+// own cut, frame.cut, is a little nearer, so both draw the lots between).
+// For tests: globalThis.SCALE_FIELD_CACHE = false renders on every frame, and
+// globalThis.SCALE_FIELD_LOG(why, pixels) is told each frame why it rendered, or 'kept'.
+export function drawBuildingField(ctx,w,h,frame,regions,alpha,painted) {
   if(failed || !regions.length || alpha<.001)return false;
   // The pass that draws only the walker and his dog (city.js, layer 'pair') inks nothing else:
   // its context has no canvas, and the picture in the WebGL canvas is left as it is.
@@ -289,20 +293,20 @@ export function drawBuildingField(ctx,w,h,frame,regions,alpha) {
   try {
     state ??= make();
     if(!state || state.gl.isContextLost()){failed=true;release();return false;}
-    drawRegions(ctx,w,h,frame,regions,alpha);
+    drawRegions(ctx,w,h,frame,regions,alpha,painted);
     return true;
   } catch {
     failed=true;release();
     return false;
   }
 }
-function drawRegions(ctx,w,h,frame,regions,alpha) {
+function drawRegions(ctx,w,h,frame,regions,alpha,painted) {
   // The mesh is drawn at the canvas's own resolution, up to 1.5 pixels a CSS pixel.
   const scale=ctx.canvas.width/w,need=Math.min(1.5,scale),rising=needWas>0&&need>needWas*1.0001;
   needWas=need;used=performance.now();
   if(!idle)idle=setTimeout(rest,3000);
   const note=globalThis.SCALE_FIELD_LOG;
-  const why=kept ? stale(kept,frame,w,h,need,regions) || slip(kept,frame,w,h,scale) : 'first';
+  const why=kept ? stale(kept,frame,w,h,need,regions,painted) || slip(kept,frame,w,h,scale) : 'first';
   if(!why && globalThis.SCALE_FIELD_CACHE!==false && !(pen.isContextLost && pen.isContextLost())){
     if(note)note('kept',kept.error);
     paint(ctx,w,h,kept,fit,alpha);
@@ -355,13 +359,13 @@ function survey(frame,regions) {
 }
 // Whether a lot the painter now leaves to the mesh is not in the kept picture: one that was
 // within the cut when the picture was rendered and has since moved out past the painter's own
-// cut. city.js gives the mesh a cut 3% nearer than the painter's, so both draw the lots between
-// (the painter's over the mesh's); a lot counts as the painter's here only out to 2% past the
-// mesh's cut, so nothing is left out by rounding. The other way round is no loss: a lot still in
-// the picture that has come within the cut is painted over, as the lots between always are.
-const PAINTED=1.02;
-function missing(k,frame,regions) {
-  const uz=frame.gridU[2],vz=frame.gridV[2],zz=frame.gridZ[2],oz=frame.origin[2],out=(frame.cut??0)*PAINTED,c=k.camera;
+// cut (`painted`, less a thousandth so rounding leaves nothing out; a caller that does not give
+// it is taken to paint 2% past the mesh's cut, where city.js paints 3%). The other way round is
+// no loss: a lot still in the picture that has come within the cut is painted over, as the lots
+// between the two cuts always are.
+function missing(k,frame,regions,painted) {
+  const cut=frame.cut??0,out=painted>cut ? Math.max(cut,painted*.999) : cut*1.02;
+  const uz=frame.gridU[2],vz=frame.gridV[2],zz=frame.gridZ[2],oz=frame.origin[2],c=k.camera;
   for(const region of regions){
     const a=planOf(region).lots;
     for(let i=0;i<a.length;i+=5)if(nearest(a,i,uz,vz,zz,oz)>out && nearest(a,i,c[2],c[5],c[8],c[11])<=k.cut)return true;
@@ -375,7 +379,7 @@ function missing(k,frame,regions) {
 // walker's hand is drawn into an ever smaller canvas (app.js), and the picture serves several
 // of its sizes. The far blocks fade toward the horizon round the eye: the eye and the horizon
 // may move by a fifteen-hundredth of it, under a step of the screen's 256 at the fade's steepest.
-function stale(k,frame,w,h,need,regions) {
+function stale(k,frame,w,h,need,regions,painted) {
   if(k.w!==w||k.h!==h||k.res<need*.999||k.res>need*1.6)return 'size';
   if(k.revision!==themeRevision)return 'palette';
   if(Math.abs((frame.glow??0)-k.glow)>TONE/2)return 'glow';
@@ -388,7 +392,7 @@ function stale(k,frame,w,h,need,regions) {
     if(!(near(L.nightK,0,TONE)&&near(L.haze,3,TONE)&&near(L.faces,6,TONE)&&near(L.shadeFaces,21,TONE)&&near(L.canyon,36,.05)))return 'light';
     k.seen=L;
   }
-  if(missing(k,frame,regions))return 'lots';
+  if(missing(k,frame,regions,painted))return 'lots';
   return '';
 }
 // Where the kept picture belongs in the camera now, left in `fit` as a scale and a shift: the

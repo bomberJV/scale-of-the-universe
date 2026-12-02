@@ -168,8 +168,8 @@ function onIsland(u, v) {
 // A parcel is surveyed once. The regional renderer and the detailed painter
 // both read this inventory, including every opening reserved for a landmark.
 function blockAt(i,j) {
-  const key = i*1000+j;
-  if (blockPlans.has(key)) return blockPlans.get(key);
+  const key = i*1000+j, known = blockPlans.get(key);
+  if (known !== undefined) return known;
   const u=i*AVENUE+WALK,v=j*STREET+CURB,bw=AVENUE-2*WALK,bh=STREET-2*CURB;
   let plan=null;
   if (!(u+bw > PARK[0]-1 && u < PARK[2]+1 && v+bh > PARK[1]-1 && v < PARK[3]+1) && onIsland(u+bw/2,v+bh/2)) {
@@ -655,6 +655,8 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   // draws only the lots whose nearest corner is within meshCut (a storey 5.5 px or more), and the
   // GPU every lot beyond it, each lot on its own (not a whole region at once), with its windows.
   let meshDrawn = false, meshCut = Infinity;
+  // How much of a vehicle shows past the buildings between the eye and it (set with the traffic).
+  let clearView = null;
   const pigeon = pigeonAt(time);
   // What stands, lies and walks round the walker at arm's length (street-detail.js): the island's
   // litter and wear, the roadway's manholes and steam, the plazas' furniture, people crossing.
@@ -775,15 +777,20 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       const reach = Math.min(1500, 260 * run), polys = [];
       const a0 = Math.floor((umin - Math.max(0, su) * reach) / AVENUE), a1 = Math.ceil((umax - Math.min(0, su) * reach) / AVENUE);
       const b0 = Math.floor((vmin - Math.max(0, sv) * reach) / STREET), b1 = Math.ceil((vmax - Math.min(0, sv) * reach) / STREET);
-      const lots = [];
-      if ((a1 - a0) * (b1 - b0) < 2400) for (let i = Math.max(-12, a0); i <= Math.min(12, a1); i++) for (let j = Math.max(-150, b0); j <= Math.min(150, b1); j++) { const plan = blockAt(i, j); if (plan) lots.push(...plan.plots); }
-      lots.push(...SKYLINE);
-      for (const q of lots) {
-        const len = q.top * run;
+      // Can the shadow of a box this tall fall in the frame?
+      const falls = (q, tall) => {
+        const len = tall * run;
         const su0 = q.u + Math.min(0, su * len), sv0 = q.v + Math.min(0, sv * len), su1 = q.u + q.bw + Math.max(0, su * len), sv1 = q.v + q.bh + Math.max(0, sv * len);
-        if (su1 < umin || su0 > umax || sv1 < vmin || sv0 > vmax || !visibleParcel(su0, sv0, su1 - su0, sv1 - sv0, 0)) continue;
-        for (const [hf, l, r, f, b] of profileFor(q)) { const z = q.top * hf * run; sweptBox(q.u + l * q.bw, q.v + f * q.bh, q.u + q.bw * (1 - r), q.v + q.bh * (1 - b), su * z, sv * z, polys); }
+        return !(su1 < umin || su0 > umax || sv1 < vmin || sv0 > vmax || !visibleParcel(su0, sv0, su1 - su0, sv1 - sv0, 0));
+      };
+      const cast = q => { if (falls(q, q.top)) for (const [hf, l, r, f, b] of profileFor(q)) { const z = q.top * hf * run; sweptBox(q.u + l * q.bw, q.v + f * q.bh, q.u + q.bw * (1 - r), q.v + q.bh * (1 - b), su * z, sv * z, polys); } };
+      // A block whose tallest lot could not throw one from anywhere in it is passed over whole.
+      if ((a1 - a0) * (b1 - b0) < 2400) for (let i = Math.max(-12, a0); i <= Math.min(12, a1); i++) for (let j = Math.max(-150, b0); j <= Math.min(150, b1); j++) {
+        const plan = blockAt(i, j); if (!plan) continue;
+        if (plan.tall === undefined) { plan.tall = 0; for (const q of plan.plots) if (q.top > plan.tall) plan.tall = q.top; }
+        if (falls(plan, plan.tall)) for (const q of plan.plots) cast(q);
       }
+      for (const q of SKYLINE) cast(q);
       const { alpha: dark, ink } = shadowFill();
       ctx.globalAlpha = alpha * shade * dark; ctx.fillStyle = ink; ctx.beginPath();
       // Left open: fill closes each outline, and closing thousands of them one by one is slow.
@@ -859,7 +866,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     // ground instead of appearing there (Brandon: "the lights of the cars peeks through the
     // buildings and their lights pop in out of nowhere").
     const groundFar = Math.max(2.4 * W, 2000), sortedDepth = 3.6 * F / 5.5 * .6;
-    const clearView = (u, v) => {
+    clearView = (u, v) => {
       const du = u - cu, dv = v - cv, dist = Math.hypot(du, dv);
       let seen = 1 - ease((dist - .78 * groundFar) / (.2 * groundFar));
       if (seen <= .002 || localBuildings < .002 || at(u, v, 1)[2] < sortedDepth) return seen;
@@ -883,13 +890,19 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         if (v > PARK[1] && u > PARK[0] && u < PARK[2]) return;
         // Street blocks (fixed keys) bound the island lookup cache while actors move.
         if (!onIsland(Math.round(u/40)*40, Math.round(v/40)*40)) return;
-        car.opacity *= (1 - hullCover(u,v)) * clearView(u, v);
-        if (car.opacity < .002) return;
+        const cover = 1 - hullCover(u,v);
+        if (car.opacity * cover < .002) return;
         const type = redVehicles.pick(car.model);
+        // Whether buildings stand between the eye and the car (clearView walks the line to it)
+        // is worked out now only for a car that may be in the frame or may be named; for one
+        // that can only be heard, when the sound asks (found.listen). The Sun on it, when drawn.
+        const [length, width, height] = VEHICLES[type].size, halfU = (car.along === 'u' ? length : width) / 2, halfV = (car.along === 'u' ? width : length) / 2;
+        const veiled = !(Math.abs(u) < 65 && Math.abs(v) < 60) && !visibleParcel(u - halfU, v - halfV, 2 * halfU, 2 * halfV, height);
+        if (!veiled) { car.opacity *= cover * clearView(u, v); if (car.opacity < .002) return; }
         const ink = CAR_INKS[Math.floor(car.paint * CAR_INKS.length)];
         const first = Math.abs(u) < 65 && Math.abs(v) < 60 && car.opacity > .6 && !named.has(type);
         if (first) named.add(type);
-        things.push({ ...car, kind:'car', type, ink, label:first ? VEHICLES[type].name : null, sunlit: L.sun > .002 && W < 1500 ? sunlitAt(u, v, 1.2, L, 1) : 1 });
+        things.push({ ...car, kind:'car', type, ink, label:first ? VEHICLES[type].name : null, veiled, cover });
       });
     }
     if (detail > .01) {
@@ -909,7 +922,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         if (cam[2] < 3) [pu, pv] = clearOfCamera(pu, pv, cu, cv);
         const visible = opacity * (1 - hullCover(pu, pv));
         const along = id >= 120 || across;
-        if (visible > .001) things.push({kind:'person',id,u:pu,v:pv,phase:hash(u,v)*TAU,walking,opacity:visible,sunlit:L.sun > .002 ? sunlitAt(pu, pv, 1.2, L, 1) : 1,
+        if (visible > .001) things.push({kind:'person',id,u:pu,v:pv,phase:hash(u,v)*TAU,walking,opacity:visible,
           fu: along ? way : 0, fv: along ? 0 : way, amp: walking ? 1 : 0, gait: TAU * (along ? pu : pv) * way / 1.5 + id, style: styleOf(id), coat: coatOf(id)});
       }
       // A few more crossing close behind the walker with the walk signal (street-detail.js).
@@ -919,7 +932,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         const p = passerAt(k, time);
         const [pu, pv] = cam[2] < 3 ? clearOfCamera(p.u, p.v, cu, cv) : [p.u, p.v];
         things.push({ kind: 'person', id: 1000 + k, u: pu, v: pv, z: p.z, fu: p.fu, fv: p.fv, amp: p.amp, gait: p.gait, walking: p.amp > .05, coat: PASSERS[k][4], style: PASSERS[k][5], opacity,
-          phase: k, sunlit: L.sun > .002 ? sunlitAt(pu, pv, 1.2, L, 1) : 1 });
+          phase: k });
       }
       const pair = dogWalk(time);
       // Their shadows lie on the pavement, so they stay with the street when the pair is drawn apart.
@@ -946,7 +959,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       }
       if (layer !== 'nopair') things.push(pair.walker, pair.dog);
     }
-    if (near > .01) for (const [what, u, v, k] of FURNITURE) things.push({ kind: 'furniture', what, u, v, k, sunlit: L.sun > .002 ? sunlitAt(u, v, 2, L, 1) : 1 });
+    if (near > .01) for (const [what, u, v, k] of FURNITURE) things.push({ kind: 'furniture', what, u, v, k });
     if (near > .01 && SD) SD.things(t => things.push(t));
   }
 
@@ -995,6 +1008,8 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       .sort((a, b) => a.depth - b.depth);
     for (const t of audibleActors) {
       if (t.kind === 'car' && vehicles.length < 32) {
+        if (t.veiled) { t.veiled = false; t.opacity *= t.cover * clearView(t.u, t.v); }
+        if (t.opacity < .002) continue;
         const p = at(t.u, t.v, .8);
         let radial = 0;
         if (t.speed) {
@@ -1052,7 +1067,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       }
       continue;
     }
-    if (t.kind === 'tower') tower(t); else if (t.kind === 'solid') { pick = mark(t.name); box(t.u, t.v, t.bw, t.bh, t.top, t.inks, t.shade, t.z0); pick = null; } else if (t.kind === 'statue') statue(t); else if (t.kind === 'car') { boxSun = t.sunlit; car(t); boxSun = 1; } else if (t.kind === 'dog') paintDog(ctx, t, actorScene); else if (t.kind === 'furniture') { boxSun = t.sunlit; furniture(t); boxSun = 1; } else if (t.kind === 'detail') { if (SD) SD.draw(ctx, t); } else person(t);
+    if (t.kind === 'tower') tower(t); else if (t.kind === 'solid') { pick = mark(t.name); box(t.u, t.v, t.bw, t.bh, t.top, t.inks, t.shade, t.z0); pick = null; } else if (t.kind === 'statue') statue(t); else if (t.kind === 'car') { boxSun = t.sunlit = L.sun > .002 && W < 1500 ? sunlitAt(t.u, t.v, 1.2, L, 1) : 1; car(t); boxSun = 1; } else if (t.kind === 'dog') paintDog(ctx, t, actorScene); else if (t.kind === 'furniture') { boxSun = t.sunlit = L.sun > .002 ? sunlitAt(t.u, t.v, 2, L, 1) : 1; furniture(t); boxSun = 1; } else if (t.kind === 'detail') { if (SD) SD.draw(ctx, t); } else { t.sunlit = L.sun > .002 ? sunlitAt(t.u, t.v, 1.2, L, 1) : 1; person(t); }
   }
 
   function box(u, v, bw, bh, top, inks, shade = 1, z0 = 0) {

@@ -352,6 +352,16 @@ function wallWindows(ctx, w, h, p, L, top, off, lift, layers, style) {
   const bays = Math.floor(L / 4) * 4 / L, floors = Math.floor(top / 3.6) * 3.6 / top;
   if (bays > 0 && floors > 3.6 / top && layers.some(l => l[1] >= .02)) patch(0, bays, 3.6 / top, floors, 0);
 }
+// One ink of a thing in the street for the light now (daylight.js thingInk), kept here by ink and
+// by eighths of the Sun reaching it for as long as the light holds: a frame asks about a thousand
+// times, and daylight.js builds a key for its own memory on every call.
+const litTones = new Map(); let litTonesFor = -1;
+function litInk(ink, sunlit = 1) {
+  const q = Math.round(clamp(sunlit) * 8);
+  let row = litTones.get(ink);
+  if (!row) { if (litTones.size > 2000) litTones.clear(); litTones.set(ink, row = new Array(9)); }
+  return row[q] || (row[q] = thingInk(ink, sunlit));
+}
 // Street furniture's faces: south, east, north, west (darker round the sides), then the top.
 const METAL = ['#2f3d37', '#35443d', '#2a3732', '#26322d', '#3a4a42'];
 const solids = new Map();
@@ -515,6 +525,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   // The light now (daylight.js): the Sun over Times Square, the sky, and how much the city's own
   // lights show; the same curves as the lights seen from orbit (night-lights.js).
   const L = daylight(sunNow()), lightsOn = L.lights;
+  if (litTonesFor !== L.version) { litTones.clear(); litTonesFor = L.version; }
   // By day every window is glass holding the sky, at night the unlit ones are dark: one gives way
   // to the other through the middle of civil twilight, so at most a short while draws both.
   const glassW = ease((L.day - .15) / .45), darkW = 1 - glassW;
@@ -668,7 +679,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     const key = L.sun > .002 ? L.dir : [-.35, -.6, .72];
     SD = streetDetail({ at, scr, path, segment, NEAR, F, w, h, W, time, L, cu, cv, camZ: cam[2], right, view: ahead, alpha, near, quiet, below,
       lightLeft: key[0] * right[0] + key[1] * right[1] < 0, breath: breathShows(ms), salt: saltSeason(ms), leaves: leafSeason(ms),
-      thingInk, groundInk, sunlitAt: (u, v, z) => L.sun > .002 ? sunlitAt(u, v, z, L, 1) : 1, box: (...a) => box(...a),
+      thingInk: litInk, groundInk, sunlitAt: (u, v, z) => L.sun > .002 ? sunlitAt(u, v, z, L, 1) : 1, box: (...a) => box(...a),
       label, mark: (x0, y0, x1, y1, name) => { if (x1 > 0 && y1 > 0 && x0 < w && y0 < h) objects.push([x0, y0, x1, y1, name]); } });
   }
   if (near > .001) {
@@ -727,10 +738,10 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     ctx.stroke();
     if (streets > .01) { ctx.globalAlpha = alpha * streets * (1 - paving * .85) * .6; ctx.beginPath(); for (let j = j0; j <= j1; j++) segment(at(umin, j * STREET), at(umax, j * STREET)); ctx.stroke(); }
     // Central Park.
-    ctx.globalAlpha = alpha * avenues; ctx.fillStyle = thingInk('#24492f'); ctx.beginPath(); path([at(PARK[0], PARK[1]), at(PARK[2], PARK[1]), at(PARK[2], PARK[3]), at(PARK[0], PARK[3])]); ctx.fill();
+    ctx.globalAlpha = alpha * avenues; ctx.fillStyle = litInk('#24492f'); ctx.beginPath(); path([at(PARK[0], PARK[1]), at(PARK[2], PARK[1]), at(PARK[2], PARK[3]), at(PARK[0], PARK[3])]); ctx.fill();
     if (blocks > .01) {
       // Trees in the park, as soft dots, once they would show.
-      ctx.globalAlpha = alpha * blocks * .55; ctx.fillStyle = thingInk('#2f6a3c'); ctx.beginPath();
+      ctx.globalAlpha = alpha * blocks * .55; ctx.fillStyle = litInk('#2f6a3c'); ctx.beginPath();
       for (let k = 0; k < 700; k++) { const p = at(PARK[0] + hash(k, 1) * (PARK[2] - PARK[0]), PARK[1] + hash(k, 2) * (PARK[3] - PARK[1])); if (p[2] < NEAR) continue; const [x, y] = scr(p), r = (5 + hash(k, 3) * 6) * F / p[2]; if (r < .6 || x < -r || x > w + r || y < -r || y > h + r) continue; ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, TAU); }
       ctx.fill();
     }
@@ -766,7 +777,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     if (near > .001) {
       if (SD) SD.road(ctx);
       ctx.globalAlpha = alpha * near;
-      drawRefuge(ctx, at, path, ink => thingInk(ink, sunlitAt(0, -7.5, .3, L)));
+      drawRefuge(ctx, at, path, ink => litInk(ink, sunlitAt(0, -7.5, .3, L)));
       if (SD) SD.island(ctx);
     }
     // The buildings' shadows on the street: every lot near enough to throw one into the frame,
@@ -899,6 +910,8 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         const [length, width, height] = VEHICLES[type].size, halfU = (car.along === 'u' ? length : width) / 2, halfV = (car.along === 'u' ? width : length) / 2;
         const veiled = !(Math.abs(u) < 65 && Math.abs(v) < 60) && !visibleParcel(u - halfU, v - halfV, 2 * halfU, 2 * halfV, height);
         if (!veiled) { car.opacity *= cover * clearView(u, v); if (car.opacity < .002) return; }
+        // Out of the frame and out of earshot (the sound takes vehicles within 420 m): nothing asks for it.
+        else if (Math.hypot(u - cu, v - cv, cam[2]) > 421) return;
         const ink = CAR_INKS[Math.floor(car.paint * CAR_INKS.length)];
         const first = Math.abs(u) < 65 && Math.abs(v) < 60 && car.opacity > .6 && !named.has(type);
         if (first) named.add(type);
@@ -1034,7 +1047,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     if (t.kind === 'perch') {
       ctx.globalAlpha = alpha * near;
       const lit = sunlitAt(PERCH.u, PERCH.v, PERCH.top, L);
-      drawPerch(ctx, at, scr, NEAR, F, w, h, ink => thingInk(ink, lit));
+      drawPerch(ctx, at, scr, NEAR, F, w, h, ink => litInk(ink, lit));
       continue;
     }
     if (t.kind === 'pigeon') {
@@ -1042,7 +1055,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       // like everything else in the street.
       ctx.globalAlpha = alpha * near;
       const lit = sunlitAt(t.u, t.v, t.z, L);
-      const box = drawPigeon(ctx, t, at, scr, NEAR, F, w, h, ink => thingInk(ink, lit));
+      const box = drawPigeon(ctx, t, at, scr, NEAR, F, w, h, ink => litInk(ink, lit));
       if (box) {
         objects.push([...box, 'Rock pigeon']);
         const [x0, y0, x1, y1] = box, span = x1 - x0;
@@ -1183,7 +1196,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         if(clarity>.035 || (meshDrawn && sharpness>.035)) upperWindows(t,tier,site,last,z);
         if(clarity>.025) {
           // Upper storeys continue around the setbacks; this band stays attached to its floor.
-          ctx.globalAlpha=alpha*clarity*.6;ctx.fillStyle=thingInk(material.frame);
+          ctx.globalAlpha=alpha*clarity*.6;ctx.fillStyle=litInk(material.frame);
           for(let k=0;k<4;k++) if(tier.faces[k]) {
             const j=(k+1)%4, a=tier.base[k], b=tier.base[j], qa=tier.roof[k], qb=tier.roof[j];
             const along=(p,q,f)=>p.map((n,o)=>n+(q[o]-n)*f);
@@ -1193,9 +1206,9 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       }
       last=z;
     }
-    const antenna=drawCrown(ctx,t,at,path,alpha*t.shade,ink=>thingInk(ink));
+    const antenna=drawCrown(ctx,t,at,path,alpha*t.shade,ink=>litInk(ink));
     if(t.tip>antenna) {
-      ctx.globalAlpha=alpha*t.shade;ctx.strokeStyle=thingInk('#c6d2cb');ctx.lineWidth=Math.max(.4,2.2*F/Math.max(NEAR,mid[2]));
+      ctx.globalAlpha=alpha*t.shade;ctx.strokeStyle=litInk('#c6d2cb');ctx.lineWidth=Math.max(.4,2.2*F/Math.max(NEAR,mid[2]));
       ctx.beginPath();segment(at(t.u+t.bw/2,t.v+t.bh/2,antenna),at(t.u+t.bw/2,t.v+t.bh/2,t.tip));ctx.stroke();
     }
     if(t.name)return;
@@ -1213,10 +1226,10 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         ctx.globalAlpha=alpha*clear;
         for(let i=0;i<8;i++) {const j=(i+1)%8, vx=Math.cos((i+.5)*TAU/8), vy=Math.sin((i+.5)*TAU/8);
           if(vx*(cu-x)+vy*(cv-y)<0)continue;
-          ctx.fillStyle=thingInk(i%3===0?'#78614a':'#695644');ctx.beginPath();if(path([low[i],low[j],high[j],high[i]]))ctx.fill();
-          ctx.fillStyle=thingInk('#444c48');ctx.beginPath();if(path([high[i],high[j],hat]))ctx.fill();
+          ctx.fillStyle=litInk(i%3===0?'#78614a':'#695644');ctx.beginPath();if(path([low[i],low[j],high[j],high[i]]))ctx.fill();
+          ctx.fillStyle=litInk('#444c48');ctx.beginPath();if(path([high[i],high[j],hat]))ctx.fill();
         }
-        ctx.strokeStyle=thingInk('#4f5550');ctx.lineWidth=Math.max(.45,.16*roofScale);ctx.beginPath();
+        ctx.strokeStyle=litInk('#4f5550');ctx.lineWidth=Math.max(.45,.16*roofScale);ctx.beginPath();
         for(const side of [-1,1])segment(at(x+side*r*.65,y,t.top),at(x+side*r*.65,y,t.top+1.4));ctx.stroke();
       }
     }
@@ -1225,7 +1238,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       const {u,v,w:width,h:depth,z}=unit, top=t.top+z;
       const r=box(u,v,width,depth,top,unit.tones,clear,t.top);
       if(!r || cam[2]<=top || unit.type!=='fan' || roofScale*.94<1.5)continue;
-      ctx.globalAlpha=alpha*clear*ease((roofScale*.94-1.5)/3);ctx.fillStyle=thingInk('#454e4e');
+      ctx.globalAlpha=alpha*clear*ease((roofScale*.94-1.5)/3);ctx.fillStyle=litInk('#454e4e');
       for(const offset of [.26,.72]){
         const cy=v+depth*offset, cx=u+width/2, vent=[];
         for(let n=0;n<8;n++)vent.push(at(cx+.84*Math.cos(n*TAU/8),cy+.84*Math.sin(n*TAU/8),top+.014));
@@ -1236,7 +1249,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       // A coping runs along the actual parapet and stays on the roof as it recedes.
       const outline=[[site.u+.26,site.v+.26],[site.u+site.w-.26,site.v+.26],
         [site.u+site.w-.26,site.v+site.h-.26],[site.u+.26,site.v+site.h-.26]];
-      ctx.globalAlpha=alpha*clear*ease((roofScale-1.3)/2)*.7;ctx.strokeStyle=thingInk(material.frame);
+      ctx.globalAlpha=alpha*clear*ease((roofScale-1.3)/2)*.7;ctx.strokeStyle=litInk(material.frame);
       ctx.lineWidth=Math.min(2.6,Math.max(.45,roofScale*.19));ctx.beginPath();
       outline.forEach(([u,v],i)=>{const n=outline[(i+1)%4];segment(at(u,v,t.top+.09),at(n[0],n[1],t.top+.09));});ctx.stroke();
     }
@@ -1438,7 +1451,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       if (q[2] <= NEAR) return;
       const [ex,ey] = scr(q);
       ctx.save(); ctx.globalAlpha = alpha * opacity * ease((pixelLength-.45)/1.15);
-      ctx.lineWidth = Math.max(.8, Wd*F/p[2]); ctx.lineCap='round'; ctx.strokeStyle=thingInk(T.ink || ink, t.sunlit);
+      ctx.lineWidth = Math.max(.8, Wd*F/p[2]); ctx.lineCap='round'; ctx.strokeStyle=litInk(T.ink || ink, t.sunlit);
       ctx.beginPath(); ctx.moveTo(2*x-ex,2*y-ey); ctx.lineTo(ex,ey); ctx.stroke();
       // Its lamps: the brake lights when it waits, the headlights after dark (dim running lights by day).
       ctx.fillStyle=t.stopped?'#ed6554':'#edcf91'; ctx.globalAlpha = alpha * opacity * ease((pixelLength-.45)/1.15) * (t.stopped ? 1 : .2 + .8 * lightsOn); ctx.fillRect(t.stopped?2*x-ex:ex,t.stopped?2*y-ey:ey,.9,.9);
@@ -1455,7 +1468,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     }
     if (T.bands && main?.front) for (const [x0, x1, z0, z1, k] of T.bands) {
       const [u, v, bw, bh] = span(x0, x1, -.004), c = [[u, v], [u + bw, v], [u + bw, v + bh], [u, v + bh]], faces = [cv < v, cu > u + bw, cv > v + bh, cu < u];
-      ctx.globalAlpha = alpha * opacity; ctx.fillStyle = thingInk(tone(k), t.sunlit);
+      ctx.globalAlpha = alpha * opacity; ctx.fillStyle = litInk(tone(k), t.sunlit);
       for (let f = 0; f < 4; f++) if (faces[f]) { const g = (f + 1) % 4, q = [at(...c[f], z0 * H), at(...c[g], z0 * H), at(...c[g], z1 * H), at(...c[f], z1 * H)]; if (q.some(p => p[2] < NEAR)) continue; ctx.beginPath(); q.map(scr).forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath(); ctx.fill(); }
     }
     pick = null;
@@ -1464,7 +1477,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     if (faces[back] && main?.front) {
       const A = corners[back], B = corners[(back + 1) % 4], r = Math.max(.8, .12 * F / Math.max(NEAR, main.base[back][2]));
       // Tail lights on after dark (by day the lens's own red), brake lights whenever it waits.
-      ctx.fillStyle = t.stopped ? '#ff3b30' : mixInk(thingInk('#7a2622', t.sunlit), '#a8302a', lightsOn);
+      ctx.fillStyle = t.stopped ? '#ff3b30' : mixInk(litInk('#7a2622', t.sunlit), '#a8302a', lightsOn);
       for (const s of [.12, .88]) { const p = at(A[0] + (B[0] - A[0]) * s, A[1] + (B[1] - A[1]) * s, H * .3); if (p[2] < NEAR) continue; const [x, y] = scr(p); ctx.globalAlpha = alpha * opacity; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill(); if (t.stopped) { ctx.globalAlpha = alpha * opacity * (.1 + .15 * lightsOn); ctx.beginPath(); ctx.arc(x, y, r * 4, 0, TAU); ctx.fill(); } }
     }
     // Out of the picture once the street behind the hand is blurred (below about 65 cm).
@@ -1475,13 +1488,13 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   function pole(u, v, z0, z1, r, ink, a = 1) {
     const p = at(u, v, z0), q = at(u, v, z1); if (p[2] < NEAR && q[2] < NEAR) return null;
     const k = F / Math.max(NEAR, Math.min(p[2], q[2]));
-    ctx.globalAlpha = alpha * near * a; ctx.strokeStyle = thingInk(ink, boxSun); ctx.lineWidth = Math.max(.6, 2 * r * k); ctx.lineCap = 'round'; ctx.beginPath(); segment(p, q); ctx.stroke();
+    ctx.globalAlpha = alpha * near * a; ctx.strokeStyle = litInk(ink, boxSun); ctx.lineWidth = Math.max(.6, 2 * r * k); ctx.lineCap = 'round'; ctx.beginPath(); segment(p, q); ctx.stroke();
     return p[2] > NEAR && q[2] > NEAR ? [scr(p), scr(q)] : null;
   }
   function ball(u, v, z, r, ink, a = 1, flat = 1) {
     const p = at(u, v, z); if (p[2] < NEAR) return null;
     const [x, y] = scr(p), R = r * F / p[2]; if (R < .5 || x < -R || x > w + R || y < -R || y > h + R) return null;
-    ink = thingInk(ink, boxSun);
+    ink = litInk(ink, boxSun);
     const g = ctx.createRadialGradient(x - R * .35, y - R * .35, R * .05, x, y, R); g.addColorStop(0, mixInk(ink, '#ffffff', .25)); g.addColorStop(.6, ink); g.addColorStop(1, mixInk(ink, '#000000', .45));
     ctx.globalAlpha = alpha * near * a; ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(x, y, R, R * flat, 0, 0, TAU); ctx.fill();
     return [x, y, R];
@@ -1500,7 +1513,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     const k = F / base[2]; if (k < 1.2) return;
     pick = mark(FURNITURE_NAMES[what]);
     const s = u > 0 ? 1 : -1;                                                     // the side of the avenue; toward the road is -s
-    if (what === 'lamp') { pole(u, v, 0, 8.6, .09, '#3a4842'); pole(u, v, 8.5, 8.5, .05, '#3a4842'); const p = at(u, v, 8.6), q = at(u - s * 1.6, v, 8.55); ctx.lineWidth = Math.max(.6, .1 * k); ctx.beginPath(); segment(p, q); ctx.stroke(); lit(u - s * 1.6, v, 8.4, .18, mixInk(thingInk('#b9b8ae', boxSun), '#ffd59a', lightsOn), .95, lightsOn); }
+    if (what === 'lamp') { pole(u, v, 0, 8.6, .09, '#3a4842'); pole(u, v, 8.5, 8.5, .05, '#3a4842'); const p = at(u, v, 8.6), q = at(u - s * 1.6, v, 8.55); ctx.lineWidth = Math.max(.6, .1 * k); ctx.beginPath(); segment(p, q); ctx.stroke(); lit(u - s * 1.6, v, 8.4, .18, mixInk(litInk('#b9b8ae', boxSun), '#ffd59a', lightsOn), .95, lightsOn); }
     else if (what === 'tree') { const h = 5 + t.k * .28, cr = 1.6 + t.k * .08; pole(u, v, 0, h * .45, .03 + t.k * .004, '#3b2e22'); for (const [du, dv, dz, f] of [[0, 0, .72, 1], [.6, .3, .62, .7], [-.5, .4, .66, .72], [.2, -.6, .82, .62]]) ball(u + du * cr * .6, v + dv * cr * .6, h * dz, cr * f, '#2f5f3a', .92); }
     else if (what === 'hydrant') { box(u - .11, v - .11, .22, .22, .62, solid('#b8362c'), near); ball(u, v, .66, .13, '#c94236'); pole(u - .2, v, .48, .48, .05, '#b8362c'); }
     else if (what === 'kiosk') { box(u - .15, v - .43, .3, .86, 2.9, solid('#1c2622'), near); const p = at(u - s * .16, v, 1.65); if (p[2] > NEAR) { const S1 = scr(at(u - s * .16, v - .36, .95)), S2 = scr(at(u - s * .16, v + .36, 2.35)); ctx.globalAlpha = alpha * near * .9; ctx.fillStyle = mixInk('#5aa6d0', '#7fd0ff', lightsOn); ctx.fillRect(Math.min(S1[0], S2[0]), Math.min(S1[1], S2[1]), Math.abs(S2[0] - S1[0]) + 1, Math.abs(S2[1] - S1[1])); } }
@@ -1529,7 +1542,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     if (fx < -20 || fx > w + 20 || ny > h + 20 || fy < -20) return;
     const step = t.walking ? Math.sin(time * 6 + t.phase) * .16 * k : 0;
     ctx.globalAlpha = alpha * detail * (t.opacity ?? 1); ctx.lineCap = 'round';
-    const tone = ink => thingInk(ink, t.sunlit ?? 1);
+    const tone = ink => litInk(ink, t.sunlit ?? 1);
     ctx.strokeStyle = tone('#1d1f24'); ctx.lineWidth = Math.max(.8, .14 * k); ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(fx - step, fy); ctx.moveTo(hx, hy); ctx.lineTo(fx + step, fy); ctx.stroke();
     ctx.strokeStyle = tone(t.coat); ctx.lineWidth = Math.max(1, .42 * k); ctx.beginPath(); ctx.moveTo(hx, hy - .05 * k); ctx.lineTo(sx, sy); ctx.stroke();
     ctx.fillStyle = tone('#c99c7a'); ctx.beginPath(); ctx.arc(nx, ny, Math.max(.6, .11 * k), 0, TAU); ctx.fill();

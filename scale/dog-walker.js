@@ -1203,7 +1203,10 @@ function dogParts(k) {
   parts.nose = tubeMesh(nose, cut(5, k, 3), cut(10, k, 6), () => DOG_NOSE);
   parts.eyes = [-1, 1].map(side => tubeMesh(tube([[.03, side * .029, .014], [.036, side * .03, .014]], [[.0085, .0085], [.0085, .0085]], [0, 0, 1], { samples: 8 }), cut(5, k, 3), cut(10, k, 6), () => DOG_EYE));
   const paw = tube([[-.008, 0, -.002], [.022, 0, -.006]], [[.019, .015], [.018, .011]], [0, 1, 0], { samples: 10, shape: .85 });
-  parts.paw = tubeMesh(paw, cut(6, k, 3), cut(10, k, 5), () => WHITE);
+  // One mesh for each paw: a mesh holds where it was last drawn, so one shared by the four legs
+  // drew all four paws on the last leg.
+  const pawMesh = tubeMesh(paw, cut(6, k, 3), cut(10, k, 5), () => WHITE);
+  parts.paws = [0, 1, 2, 3].map(() => ({ ...pawMesh }));
   dogCache.set(k, parts);
   return parts;
 }
@@ -1251,7 +1254,7 @@ function paintDog(pt, t) {
   // Legs, trotting, each one tube from inside the body to the paw: the front legs straight
   // down through the elbow and wrist; the hind legs with a full thigh, the knee forward and the
   // hock bent back. Paws big, as a puppy's are.
-  for (const [x0, side, ph, hind] of [[.07, -1, 0, false], [.07, 1, Math.PI, false], [-.085, -1, Math.PI, true], [-.085, 1, 0, true]]) {
+  for (const [x0, side, ph, hind, paw] of [[.07, -1, 0, false, 0], [.07, 1, Math.PI, false, 1], [-.085, -1, Math.PI, true, 2], [-.085, 1, 0, true, 3]]) {
     const g = t.gait + ph, fwd = Math.sin(g) * P.step, lift = Math.max(0, Math.cos(g)) * P.step * .55, y = side * .042;
     const pts = hind
       ? [[x0 + .005, y * .85, .21 + trot], [x0 + .036 + fwd * .3, y * 1.1, .128], [x0 - .034 + fwd * .7, y, .064 + lift * .5], [x0 - .022 + fwd, y, .017 + lift]]
@@ -1260,7 +1263,7 @@ function paintDog(pt, t) {
     const leg = tube(pts, radii, [0, 1, 0], { samples: 24, capEnd: true, fillet: 1.3 }), nS = cut(14, lk, 5), m = tubeMesh(leg, nS, cut(12, lk, 7), (s, tt) => coat(hind ? 'thigh' : 'leg', leg.fn(s, tt), s, tt));
     m.rowBias = Float64Array.from({ length: nS }, (_, i) => i < nS * .3 ? -.01 : 0);
     pt.mesh(fr, m, FUR, 0, .004);
-    pt.mesh(sub3(pts[3], [1, 0, 0], [0, 1, 0], [0, 0, 1]), parts.paw, FUR);
+    pt.mesh(sub3(pts[3], [1, 0, 0], [0, 1, 0], [0, 0, 1]), parts.paws[paw], FUR);
   }
   // Tail, carried up and wagging, its tip white.
   const tail = tube([[-.125, 0, .25 + trot], [-.165, P.wag * .4, .31 + trot], [-.182, P.wag * .8, .37 + trot], [-.175, P.wag, .415 + trot]], [[.021, .022], [.015, .015], [.011, .011], [.008, .008]], [0, 1, 0], { samples: 20, fillet: 2 });

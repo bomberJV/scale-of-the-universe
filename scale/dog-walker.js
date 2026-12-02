@@ -75,7 +75,7 @@ const SKY_INK = [.26, .27, .31], GROUND_INK = [.12, .1, .09];
 const light = { night: 1, sun: [0, 0, 1], sunInk: [0, 0, 0], sky: [0, 0, 0], ground: [0, 0, 0], even: null };
 /** The street's light for this frame: { night, sun (u, v, up), sunInk, sky, ground, even } (city.js).
  * even: how far the walker has settled to the skin's tone as the frame closes on his hand:
- * { gain, flat (each 0 to 1), tone (r, g, b, 0 to 1) }; see exposure() and paintHand(). */
+ * { gain, flat, plain (each 0 to 1), tone (r, g, b, 0 to 1) }; see exposure() and paintHand(). */
 export function setStreetLight(o) { Object.assign(light, o); }
 
 // Meshes are grids of points (rows along s, columns round t), sampled once for each level of
@@ -178,10 +178,11 @@ class Painter {
       this.light(back ? inner : ink, back ? 0 : 3 * k, sg * Nc[3 * k], sg * Nc[3 * k + 1], sg * Nc[3 * k + 2], C[3 * k], C[3 * k + 1], C[3 * k + 2], mat, spec && !back ? spec[k] : 1, L, 3 * k);
       if (!gain) return;
       L[3 * k] *= gain[0]; L[3 * k + 1] *= gain[1]; L[3 * k + 2] *= gain[2];
-      // The back of the lead hand evens out to the skin's tone, from the point the explorer goes in at.
+      // The lead hand evens out to the skin's tone, from the middle of the frame it will fill: by
+      // how far from the middle of that frame the point will be (in half-diagonals of it).
       if (flat && !back) {
-        const dx = P[3 * k] - flat.x, dy = P[3 * k + 1] - flat.y, dz = P[3 * k + 2] - flat.z;
-        let f = (flat.reach - Math.sqrt(dx * dx + dy * dy + dz * dz)) / flat.band;
+        const dx = C[3 * k] - flat.x, dy = C[3 * k + 1] - flat.y, deep = flat.d + C[3 * k + 2] - flat.z;
+        let f = (flat.reach - Math.sqrt(dx * dx + dy * dy) * flat.k / (deep > flat.d * .3 ? deep : flat.d * .3)) / flat.band;
         if (f > 0) { if (f > 1) f = 1; const to = flat.to; L[3 * k] += (to[0] - L[3 * k]) * f; L[3 * k + 1] += (to[1] - L[3 * k + 1]) * f; L[3 * k + 2] += (to[2] - L[3 * k + 2]) * f; }
       }
     };
@@ -682,7 +683,7 @@ function handParts(pt, fr, poseName, mirror) {
 
 // Lines on the hand from close up: creases over the knuckles, veins, fine hairs, nails, and the
 // crossing lines of the skin's surface, which the shared zoom continues below about 4 cm.
-function handDetail(pt, H, parts, px, mirror, veins = 1) {
+function handDetail(pt, H, parts, px, mirror, veins = 1, furrows = 1) {
   const fine = ease((px - 160) / 260);
   if (fine <= 0) return;
   const { dorsum, fingers, thumb } = parts, wid = (m, k) => z => m * pt.F / z * k;
@@ -732,14 +733,16 @@ function handDetail(pt, H, parts, px, mirror, veins = 1) {
   // The skin's surface: shallow furrows in three directions, about 0.45 mm apart, making the
   // small diamonds seen on the back of a hand (microrelief; Lagarde and others, Skin Res.
   // Technol. 2005), painted into the back of the hand's own quads as a texture.
-  dorsum.texAlpha = ease((px - 900) / 1400);
+  dorsum.texAlpha = ease((px - 900) / 1400) * furrows;
 }
 // lead: the hand the explorer goes into. Its skin evens out to the skin's tone as the frame closes
-// on it (light.even.flat): wholly within a reach of the point the explorer goes in at, not at all
-// 8 cm beyond that, the reach growing from nothing to the whole of a frame 6 cm across (and a
-// little more), so the knuckles and fingers keep most of their shading while they are in the
-// frame, and no point evens out in fewer than six steps of the zoom. Its veins, which the skin's
-// own drawing does not have, fade with it.
+// on it (light.even.flat), by where each point will be in the frame that is 6 cm on its shorter
+// side, the camera having come down its line of sight to the point it goes in at: wholly within a
+// reach of that frame's middle, not at all 1.6 of its half-diagonals beyond the reach, the reach
+// growing from nothing to 1.2 half-diagonals. So all of the hand that will be in that frame is
+// the tone by then, however the view is turned; what will be out of it (the knuckles, the
+// fingers) keeps most of its shading while it is in the frame; and no point evens out in fewer
+// than six steps of the zoom. Its veins, which the skin's own drawing does not have, fade with it.
 function paintHand(pt, H, poseName, mirror, sleeve, lead = false) {
   const fr = pt.frame(H.origin, H.a, H.b, H.n), c = pt.cam(fr, [-.03, 0, .01]), px = pt.px(c, .19);
   if (px < 1.2) return null;
@@ -748,8 +751,14 @@ function paintHand(pt, H, poseName, mirror, sleeve, lead = false) {
     return { fr, px };
   }
   const parts = handParts(pt, fr, poseName, mirror);
-  const even = lead && pt.gain && pt.even.flat > 0 ? pt.even.flat : 0, band = .08;
-  const skin = even ? { ...SKIN_MAT, flat: { x: DIVE[0], y: DIVE[1], z: DIVE[2], band, reach: (1.15 * .03 * Math.hypot(1, pt.h / pt.w) + band) * even, to: pt.even.tone } } : SKIN_MAT;
+  const even = lead && pt.gain && pt.even.flat > 0 ? pt.even.flat : 0, band = 1.6;
+  let skin = SKIN_MAT;
+  if (even) {
+    // The point the explorer goes in at, in the camera; the camera's distance from it in that last
+    // frame (city.js lensFor); and pixels there for a half-diagonal of the frame.
+    const D = pt.cam(fr, DIVE), wide = .06 * Math.max(1, pt.w / pt.h);
+    skin = { ...SKIN_MAT, flat: { x: D[0], y: D[1], z: D[2], d: wide * pt.F / pt.w, k: pt.F / (Math.hypot(pt.w, pt.h) / 2), band, reach: (1.2 + band) * even, to: pt.even.tone } };
+  }
   pt.mesh(fr, parts.dorsum, skin);
   // Where the fingers meet the back of the hand, the painter needs to know which lies in front:
   // seen from the back of the hand, the back of the hand; from anywhere else, the knuckles.
@@ -760,7 +769,7 @@ function paintHand(pt, H, poseName, mirror, sleeve, lead = false) {
   if (sleeve) pt.mesh(fr, parts.sleeve, JACKET);
   // Ribbing round the cuff.
   if (sleeve && px > 220) for (let q = 0; q < 40; q++) { const t = q / 40; drawOn(pt, parts.sleeve, [[.9, t], [1, t]], { ink: '#20323f', alpha: .35 * ease((px - 220) / 300), width: z => .002 * pt.F / z }); }
-  handDetail(pt, H, parts, px, mirror, 1 - even);
+  handDetail(pt, H, parts, px, mirror, 1 - even, lead && pt.gain ? 1 - pt.even.plain : 1);
   return { fr, px, parts };
 }
 

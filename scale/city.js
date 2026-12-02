@@ -388,12 +388,16 @@ function lensFor(w, h, W, V, lock, centre) {
 // across, where the lens begins to hold the hand, to 6 cm, evenly, so no step of the zoom changes
 // the hand's tone by much), and the shading across the back of the hand evens out from the middle
 // (`flat`, from 30 cm to 6 cm): at 6 cm the hand in the frame is the skin's tone, and the skin's
-// own drawing comes in over it without a change of brightness or hue. Returns the setter: how
-// much Sun reaches them.
+// own drawing comes in over it without a change of brightness or hue. The widths are the frame's
+// shorter side, as the shared zoom measures its own (a wide window is settled while still wider
+// than 6 cm). The hand's own painted furrows give way between 10 and 6 cm (`plain`), where the
+// shared zoom brings the skin's texture up, so from 6 cm down the hand is one plain tone under it.
+// The tone is read every frame: sizes.js may give it after this module has run. Returns the
+// setter: how much Sun reaches them.
 const closing = (W, to, from) => clamp(Math.log(from / W) / Math.log(from / to));
-function streetLightFor(L, W) {
-  const tone = (globalThis.redSizes && globalThis.redSizes.skinTone) || [172, 130, 105];
-  const even = { gain: closing(W, .06, .7), flat: closing(W, .06, .3), tone: [tone[0] / 255, tone[1] / 255, tone[2] / 255] };
+function streetLightFor(L, W, w, h) {
+  const tone = (globalThis.redSizes && globalThis.redSizes.skinTone) || [172, 130, 105], short = W * Math.min(1, h / w);
+  const even = { gain: closing(short, .06, .7), flat: closing(short, .06, .3), plain: closing(short, .06, .1), tone: [tone[0] / 255, tone[1] / 255, tone[2] / 255] };
   return sunlit => setStreetLight({ night: L.night, sun: L.dir, sunInk: L.direct.map(c => c * sunlit * .62), sky: L.skyLight.map(c => c * .5), ground: L.ground.map(c => c * .2), even });
 }
 // Names to write over the scene, kept until everything is drawn: [x, y, text, opacity].
@@ -465,7 +469,7 @@ function pairAlone(ctx, w, h, W, time, alpha, V, lock, bark, quiet, centre) {
   const { labels, label } = labelsFor(scr, NEAR, w, h);
   // His breath shows where the street's detail does (street-detail.js).
   const air = near > .001 && globalThis.SCALE_STREET_DETAIL !== false ? { at, scr, NEAR, F, time, night: L.night, breath: breathShows(sunNow()) } : null;
-  const S = { at, scr, NEAR, F, w, h, W, L, time, alpha, detail, quiet, bark, found, objects, label, streetLight: streetLightFor(L, W),
+  const S = { at, scr, NEAR, F, w, h, W, L, time, alpha, detail, quiet, bark, found, objects, label, streetLight: streetLightFor(L, W, w, h),
     breath: air && ((c, mouth, face, seed) => breathCloud(c, air, mouth, face, seed)) };
   // Each within its box on the ground (the walker 1.1 m square, the puppy and his lead 4 m), 2 m tall.
   const pair = dogWalk(time), seen = [];
@@ -534,7 +538,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   // (The haze counts only the low air a line of sight crosses: daylight.js hazeShare, by the eye's height.)
   const lightInks = (inks, distance = 0, sunlit = boxSun) => { const info = inkInfo.get(inks); return info ? buildingInks(inks, info.style, distance * hazeShare(altitude), info.windows) : thingInks(inks, sunlit); };
   // The walker, his dog and the basket in the same light.
-  const streetLight = streetLightFor(L, W);
+  const streetLight = streetLightFor(L, W, w, h);
   // Every drawn object, with its box on screen, so a press on it can name it.
   let pick = null;
   const objects = found.objects = [];

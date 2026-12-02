@@ -2799,9 +2799,12 @@ const redSizes = (() => {
     // The relief's contrast: none while a furrow's plateau is a few pixels across (the surface is its
     // plain mean tone then, as the walker's hand under it is), all of it once the plateau is a dozen.
     const relief = main ? 1 - ease((1 / (k * dev) - 50) / 44) : 1, under = main && (patch || alpha < .995 || relief < .995);
-    let L = clamp(Math.ceil(Math.log2(T0 * k * dev / TILE) - .45), 1, 16);
+    const fine = Math.log2(T0 * k * dev / TILE) - .45; let L = clamp(Math.ceil(fine), 1, 16);
     const span = L => { const T = T0 / 2 ** L; return [Math.floor(x0 / T), Math.floor(y0 / T), Math.floor(x1 / T), Math.floor(y1 / T)]; };
     while (L > 1) { const s = span(L); if ((s[2] - s[0] + 1) * (s[3] - s[1] + 1) <= 90) break; L--; }
+    // A level comes in over the one before it as the frame narrows by a fifth from where it is first
+    // wanted, not all at once there: the relief sharpens with the zoom, whichever way it moves.
+    const coming = L === Math.ceil(fine) ? smooth((fine - (L - 1)) / .32) : 1;
     ctx.save(); ctx.transform(M[0], M[1], M[2], M[3], M[4], M[5]); ctx.imageSmoothingEnabled = true;
     const T = T0 / 2 ** L, [a0, b0, a1, b1] = span(L), cx = sight.x, cy = sight.y;
     // What to draw in each square of this level: its own tile, and under it while that blends in,
@@ -2810,7 +2813,9 @@ const redSizes = (() => {
     if (relief > .004) for (let i = a0; i <= a1; i++) for (let j = b0; j <= b1; j++) {
       if (!squareShows(M, i * T, j * T, T, w / 2, h / 2, w / 2 + 8, h / 2 + 8)) continue;
       const t = TILES.get(tileKey(L, i, j)); let rank = 0, covered = false;
-      if (t) { t.used = tileFrame; if (t.seen !== tileFrame) { t.fade = Math.min(1, t.fade + FADE_STEP); t.seen = tileFrame; } OPS.push(t, 0, 0, TILE, i, j, t.fade, rank++); covered = t.fade >= 1; if (!covered) moving = true; }
+      if (t) { t.used = tileFrame; if (t.seen !== tileFrame) { t.fade = Math.min(1, t.fade + FADE_STEP); t.seen = tileFrame; } if (t.fade < 1) moving = true;
+        // (Over the level before it where that is painted; where it is not, there is nothing to come in over.)
+        const a = coming < 1 && L > 1 && TILES.has(tileKey(L - 1, i >> 1, j >> 1)) ? Math.min(t.fade, coming) : t.fade; OPS.push(t, 0, 0, TILE, i, j, a, rank++); covered = a >= 1; }
       else MISSING.push([L, i, j, Math.hypot((i + .5) * T - cx, (j + .5) * T - cy)]);
       for (let up = 1; !covered && L - up >= 1 && rank < 3; up++) {
         const A = TILES.get(tileKey(L - up, i >> up, j >> up)); if (!A) continue;

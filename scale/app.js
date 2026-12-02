@@ -279,14 +279,22 @@ function draw() {
       } else backHeld++;
       cityFound = soft <= 2 ? backFound : null;
       seenPuppy = cityFound && cityFound.puppy; listenToStreet = backFound.listen;
-      ctx.save(); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+      // Enlarged with plain (bilinear) smoothing, the same in every browser and cheap on a phone's
+      // graphics chip. The small picture's edges are hard, and enlarged alone they show as steps:
+      // so it is laid down several times half a small pixel apart, which turns each edge into a ramp.
+      ctx.save(); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "low";
       const up = Math.min(dpr * .6, q * 2.6);
+      const spread = (g, gw, gh, o) => {
+        g.globalAlpha = 1; g.drawImage(back, 0, 0, gw, gh);
+        [[-o, -o], [o, o], [o, -o], [-o, o]].forEach(([x, y], k) => { g.globalAlpha = 1 / (k + 2); g.drawImage(back, x, y, gw, gh); });
+        g.globalAlpha = 1;
+      };
       if (up > q * 1.4) {
         const mw = Math.max(1, Math.round(w * up)), mh = Math.max(1, Math.round(h * up));
         backMid ??= document.createElement("canvas"); if (backMid.width !== mw || backMid.height !== mh) { backMid.width = mw; backMid.height = mh; }
-        const m = backMid.getContext("2d"); m.imageSmoothingEnabled = true; m.imageSmoothingQuality = "high"; m.drawImage(back, 0, 0, mw, mh);
+        const m = backMid.getContext("2d"); m.imageSmoothingEnabled = true; m.imageSmoothingQuality = "low"; spread(m, mw, mh, .5 * mw / ow);
         ctx.drawImage(backMid, 0, 0, w, h);
-      } else ctx.drawImage(back, 0, 0, w, h);
+      } else spread(ctx, w, h, .5 * w / ow);
       ctx.restore();
       // A veil, so what is in focus stands out.
       ctx.save(); ctx.globalAlpha = clamp(soft / 14, 0, .45) * (1 - .5 * daylight().day); ctx.fillStyle = "#0a120f"; ctx.fillRect(0, 0, w, h); ctx.restore();
@@ -430,7 +438,13 @@ function bark() { lastBark = now(); sound.bark(); dirty = true; }
 let lastBark = -10;
 const barking = () => Math.max(0, 1 - (now() - lastBark) / .5);
 
-function set(l) { lw = clamp(l, range.min, range.max); dirty = true; }
+// While the camera is moving at the scale of a country or closer, the galaxies' pictures wait
+// (home/journey.js and home/galaxy.js build them in the gaps between frames, six milliseconds at
+// a time, for the first seconds of a visit): that building cost a zoom into the street its even
+// frames. They go on as soon as the camera rests, or once it is out past the Earth.
+let movedAt = -1e9;
+globalThis.studioHold = () => lw < 6 && performance.now() - movedAt < 500;
+function set(l) { const to = clamp(l, range.min, range.max); if (to !== lw) movedAt = performance.now(); lw = to; dirty = true; }
 function stopGesture() { gestureTarget = null; sliding = false; wheelZoom.clear(); }
 function travel(l) {
   if (!range) return;

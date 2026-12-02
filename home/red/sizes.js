@@ -731,6 +731,8 @@ const redSizes = (() => {
     if (!inView(view, o[0], o[1], 10 * k * o[3])) return;
     if (20 * k * o[3] > Math.min(view.w, view.h) && !reachShows(pl, view, BEE_REACH, .9 * k * o[3] + 6)) return;
     const N = pl.N, facing = n => apply(N, n)[2];
+    // Close in, most of it is off the frame: whether the part within r mm of c shows at all.
+    const shows = (c, r) => { const q = pl.s(c); return inView(view, q[0], q[1], r * k * q[3]); };
     // ── the abdomen: six tergites, amber in front, dark behind, each with a dark rear margin and
     // the front ones with a pale band of short hair. A mesh, lit, so the bands follow its curve.
     const TB = [0, .1, .26, .42, .58, .73, .87, 1.001];
@@ -739,7 +741,7 @@ const redSizes = (() => {
     const prof = u => .3 + 1.88 * Math.sin(Math.PI * Math.min(1, Math.pow(u, .72) * .97 + .015)) ** .8;
     const abdX = u => mix(-.45, -7.05, u), abdY = u => -.12 - .62 * u * u;
     const abdPx = 6.6 * k * o[3], qa = clamp(Math.round(abdPx / 4.5), 10, 34);
-    shell(H, (u, v) => { const r = prof(u), th = v * TAU; return [abdX(u), abdY(u) + r * .86 * Math.cos(th), r * Math.sin(th)]; }, qa, Math.min(40, Math.round(qa * 1.2)), (u) => abdInk(u), 0,
+    if (shows([-3.75, -.4, 0], 3.9)) shell(H, (u, v) => { const r = prof(u), th = v * TAU; return [abdX(u), abdY(u) + r * .86 * Math.cos(th), r * Math.sin(th)]; }, qa, Math.min(40, Math.round(qa * 1.2)), (u) => abdInk(u), 0,
       { centre: u => [abdX(u), abdY(u), 0], gloss: .35 });
     H.k([-6.95, -.66, 0], .12, [-7.32, -.74, 0], .025, '#1a120c');                         // the sting's tip
     H.k([-.05, -.05, 0], .33, [-.6, -.12, 0], .38, BEE.cuticle);                            // the waist (petiole)
@@ -781,11 +783,12 @@ const redSizes = (() => {
       }, bias);
       return { n: base.length / 2, Lpx };
     };
-    const coat = hairs(TC, TR, BEE_HAIRS, 1800, .42, BEE.hair, -.6, 2.3);
-    hairs(HC, [.82, 1.7, 1.92], HEAD_HAIRS, 320, .3, '#d6bd8c', .1, 1.2);
+    const coat = shows(TC, 3) ? hairs(TC, TR, BEE_HAIRS, 1800, .42, BEE.hair, -.6, 2.3) : null;
+    if (shows(HC, 2.5)) hairs(HC, [.82, 1.7, 1.92], HEAD_HAIRS, 320, .3, '#d6bd8c', .1, 1.2);
     // ── the compound eyes, with their facets: a pattern of hexagons laid on the eye, 25 µm across.
     for (const s of SIDES) {
-      const c = [4.88, .32, s * 1.5], r = [.6, 1.2, .52], q = rotX(s * -.12), E = ellipseOf(pl, c, r, q);
+      const c = [4.88, .32, s * 1.5], r = [.6, 1.2, .52]; if (!shows(c, 1.5)) continue;
+      const q = rotX(s * -.12), E = ellipseOf(pl, c, r, q);
       if (E.r1 < .4) continue;
       const outN = apply(q, [0, 0, s]), outer = add(c, times(outN, r[2] * .7)), toEye = facing(outN), facetPx = .025 * k * o[3];
       const s0 = pl.s(outer), su = pl.s(add(outer, apply(q, [.001, 0, 0]))), sv = pl.s(add(outer, apply(q, [0, .001, 0])));
@@ -836,6 +839,8 @@ const redSizes = (() => {
       [[1.0, -1.45, .7], [.25, -2.75, 2.3], [-2.4, -3.45, 3.15], [-3.55, -3.7, 3.4], [-4.35, -3.85, 3.5]]];
     for (const s of SIDES) for (const [g, [hip, knee, ankle, tar, end]] of legs.entries()) {
       const P = p => [p[0], p[1], s * p[2]], hind = g === 2;
+      // (A leg off the frame, with its claws, fur and pollen basket: all within this of its knee.)
+      if (!shows(P(knee), hind ? 6.2 : 3.6)) continue;
       H.k(P(hip), .3, P(knee), .2, '#2e2218', { bias: -.2 });
       H.k(P(knee), .19, P(ankle), hind ? .34 : .16, '#2e2218', { bias: -.15 });
       H.k(P(ankle), hind ? .3 : .12, P(tar), hind ? .26 : .1, BEE.leg, { bias: -.1 });
@@ -2708,12 +2713,13 @@ const redSizes = (() => {
   // Safari counts every canvas against a small memory budget and frees one only when it is
   // resized: no more tiles than this are kept, a few spare canvases are reused, the rest emptied at once.
   const tileCap = () => innerWidth < 700 ? 64 : 150;
-  // Room for one more: the tile longest undrawn goes, of those not planned for; a tile the frame
-  // lacks now (`urgent`) may also take the place of one only planned for, never of one being drawn.
+  // Room for one more: the tile longest undrawn goes, of those not planned for in the last second or
+  // so (so a zoom that wavers does not paint the same tiles over and over); a tile the frame lacks
+  // now (`urgent`) may also take the place of one only planned for, never of one being drawn.
   function makeRoom(urgent) {
     if (TILES.size < tileCap()) return true;
     let old = null, least = Infinity;
-    for (const t of TILES.values()) { if (t.pin || t.used >= tileFrame - 2) continue; const planned = t.planned >= tileFrame - 2; if (planned && !urgent) continue;
+    for (const t of TILES.values()) { if (t.pin || t.used >= tileFrame - 2) continue; const planned = t.planned >= tileFrame - 50; if (planned && !urgent) continue;
       const score = t.used + (planned ? 1e9 : 0); if (score < least) { least = score; old = t; } }
     if (!old) return false;
     TILES.delete(tileKey(old.L, old.i, old.j)); if (POOL.length < 6) POOL.push(old.c); else old.c.width = old.c.height = 0;
@@ -2773,16 +2779,17 @@ const redSizes = (() => {
   // what it shows now. Showing, the frame reaches (hx, hy) µm on the plane either side of (cx, cy)
   // and M maps the plane to it; still on its way, it is taken to come to the plane's origin
   // facing it, turned any way, reaching `half` µm to its corners.
-  let wasS = 0, widening = 0;
+  let wasS = 0, widening = 0, outward = false;
   function planTiles(S, kd, cx, cy, hx, hy, half, cover, M, w, h, showing) {
     WANT.length = 0;
     for (const w of MISSING) WANT.push(w);
     lacking = WANT.length;
     // (Which way: the last few frames' change of width, so a pause does not turn the plan round.)
-    if (wasS) widening = clamp(widening * .9 + Math.log(S / wasS) * 8, -1, 1); wasS = S;
+    if (wasS) widening = clamp(widening * .9 + Math.log(S / wasS) * 4, -1, 1); wasS = S;
+    outward = widening > (outward ? 0 : .12);
     const x = Math.log2(T0 * kd / TILE), now = clamp(Math.ceil(x - .45), 1, 16), last = Math.max(now, Math.ceil(x + Math.log2(Math.max(1, S / 2.7e-4)) - .45));
     askFor(1, -1, -1, 1, 1, 0, 0);
-    const out = showing && widening > .15 && now > 1;
+    const out = showing && outward && now > 1;
     for (let L = now; L <= Math.min(16, last, now + (out ? 0 : showing ? 2 : 1)); L++) {
       // Level L serves frames from 2^(x − L + .55) times this one's width down to half that; the
       // patch the surface arrives in (patchAt) is smaller than the frame at first.

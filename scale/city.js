@@ -370,13 +370,21 @@ function lensFor(w, h, W, V, lock, centre) {
   const NEAR = Math.max(Math.min(.05, d * .2), Math.min(d * .03, .25 + Math.max(0, altitude - 550) * .1));
   return { cx, cy, F, d, Te, Tn, Tz, altitude, NEAR };
 }
-// The walker, his dog and the basket in the street's light. As the frame closes on the back of his
-// hand (12 to 3 cm across) the exposure settles to the even light the skin's close-ups are drawn
-// in (home/red/sizes.js), as a camera's would on a subject filling its frame, so the dive into
-// the skin carries on without a jump at any hour. Returns the setter: how much Sun reaches them.
+// The walker, his dog and the basket in the street's light, and how far the walker has settled
+// to the skin's own tone. The explorer goes on into the back of his hand, where the shared zoom
+// (home/red/sizes.js) draws the skin in an even light of one tone at every hour (redSizes.skinTone;
+// about 172, 130, 105 where it is not given). So as the frame closes on the hand its exposure
+// settles on that tone, as a camera's does on a subject filling its frame (`gain`: from 70 cm
+// across, where the lens begins to hold the hand, to 6 cm, evenly, so no step of the zoom changes
+// the hand's tone by much), and the shading across the back of the hand evens out from the middle
+// (`flat`, from 30 cm to 6 cm): at 6 cm the hand in the frame is the skin's tone, and the skin's
+// own drawing comes in over it without a change of brightness or hue. Returns the setter: how
+// much Sun reaches them.
+const closing = (W, to, from) => clamp(Math.log(from / W) / Math.log(from / to));
 function streetLightFor(L, W) {
-  const settle = below(W, .03, .12), keep = 1 - settle;
-  return sunlit => setStreetLight({ night: L.night + (1 - L.night) * settle, sun: L.dir, sunInk: L.direct.map(c => c * sunlit * .62 * keep), sky: L.skyLight.map(c => c * .5 * keep), ground: L.ground.map(c => c * .2 * keep) });
+  const tone = (globalThis.redSizes && globalThis.redSizes.skinTone) || [172, 130, 105];
+  const even = { gain: closing(W, .06, .7), flat: closing(W, .06, .3), tone: [tone[0] / 255, tone[1] / 255, tone[2] / 255] };
+  return sunlit => setStreetLight({ night: L.night, sun: L.dir, sunInk: L.direct.map(c => c * sunlit * .62), sky: L.skyLight.map(c => c * .5), ground: L.ground.map(c => c * .2), even });
 }
 // Names to write over the scene, kept until everything is drawn: [x, y, text, opacity].
 function labelsFor(scr, NEAR, w, h) {

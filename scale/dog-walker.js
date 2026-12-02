@@ -10,7 +10,9 @@ export function dogWalk(time) {
   const dog = {kind:'dog', u:1.20 + .12 * Math.sin(angle), v:PERCH.v + .74 + .20 * Math.cos(angle), z:REFUGE.height,
     way:dx / length, side:dy / length, gait:angle * 6, speed:length * .52 * (1 - .78 * Math.cos(t)),
     sniff:(1 + Math.cos(t)) / 2, hand, time};
-  return { walker: {kind:'walker', u, v, z:REFUGE.height, sway, hand, dog, time}, dog };
+  const walker = {kind:'walker', u, v, z:REFUGE.height, sway, hand, dog, time};
+  dog.walker = walker;
+  return { walker, dog };
 }
 
 // ── vectors ─────────────────────────────────────────────────────────────────────────────────
@@ -70,8 +72,10 @@ const SKY_INK = [.26, .27, .31], GROUND_INK = [.12, .1, .09];
 // By day (city.js sets it each frame from daylight.js): the Sun from where it really is over
 // Times Square, its color, the sky's light and the light off the pavement; night is the share the
 // street's lamps and screens keep. Unset, the street is lit as at night.
-const light = { night: 1, sun: [0, 0, 1], sunInk: [0, 0, 0], sky: [0, 0, 0], ground: [0, 0, 0] };
-/** The street's light for this frame: { night, sun (u, v, up), sunInk, sky, ground } (city.js). */
+const light = { night: 1, sun: [0, 0, 1], sunInk: [0, 0, 0], sky: [0, 0, 0], ground: [0, 0, 0], even: null };
+/** The street's light for this frame: { night, sun (u, v, up), sunInk, sky, ground, even } (city.js).
+ * even: how far the walker has settled to the skin's tone as the frame closes on his hand:
+ * { gain, flat (each 0 to 1), tone (r, g, b, 0 to 1) }; see exposure() and paintHand(). */
 export function setStreetLight(o) { Object.assign(light, o); }
 
 // Meshes are grids of points (rows along s, columns round t), sampled once for each level of
@@ -83,6 +87,8 @@ class Painter {
     this.key = dir(KEY); this.fill = dir(FILL); this.up = dir([0, 0, 1]); this.at = at;
     this.sun = dir(light.sun); this.night = light.night; this.sunInk = light.sunInk; this.skyInk = light.sky; this.groundInk = light.ground;
     this.day = this.sunInk[0] + this.sunInk[1] + this.sunInk[2] + this.skyInk[0] > .002;
+    // The exposure (r, g, b) every lit point is multiplied by, once set (exposure()).
+    this.even = light.even; this.gain = null;
     this.box = [Infinity, Infinity, -Infinity, -Infinity];
     // The frame's left and right edges, and its top and bottom, as planes through the eye (two
     // pixels outside the frame, as the quads' own test has it): unit normals' parts.
@@ -165,10 +171,18 @@ class Painter {
     };
     const near = this.near, w = this.w, h = this.h, box = this.box, ink = m.ink, spec = m.spec, items = this.items, first = items.length;
     const inner = mat.inner, innerRows = m.innerRows, rowBias = m.rowBias, texMask = m.texMask && m.texAlpha > 0 ? m.texMask : null, texAlpha = m.texAlpha;
+    const gain = this.gain, flat = mat.flat || null;
     const lit = (k, back) => {
       const want = back ? 2 : 1; if (lf[k] === want) return; lf[k] = want;
       const sg = back ? -1 : 1;
       this.light(back ? inner : ink, back ? 0 : 3 * k, sg * Nc[3 * k], sg * Nc[3 * k + 1], sg * Nc[3 * k + 2], C[3 * k], C[3 * k + 1], C[3 * k + 2], mat, spec && !back ? spec[k] : 1, L, 3 * k);
+      if (!gain) return;
+      L[3 * k] *= gain[0]; L[3 * k + 1] *= gain[1]; L[3 * k + 2] *= gain[2];
+      // The back of the lead hand evens out to the skin's tone, from the point the explorer goes in at.
+      if (flat && !back) {
+        let f = (flat.reach - Math.hypot(P[3 * k] - flat.x, P[3 * k + 1] - flat.y, P[3 * k + 2] - flat.z)) / flat.band;
+        if (f > 0) { if (f > 1) f = 1; const to = flat.to; L[3 * k] += (to[0] - L[3 * k]) * f; L[3 * k + 1] += (to[1] - L[3 * k + 1]) * f; L[3 * k + 2] += (to[2] - L[3 * k + 2]) * f; }
+      }
     };
     for (let i = 0; i < nS; i++) for (let j = 0, row = (i >> 3) * nbT; j < nT; j++) {
       // A block out of the picture: on to the next one along the row.
@@ -626,6 +640,32 @@ function dorsumMesh(mirror, k, poseName) {
     return dorsum;
   });
 }
+// Where the explorer goes into the back of the hand, in the hand's frame (handPoint).
+const DIVE = [-.036, 0, DORSUM_TOP(-.036, 0)];
+// The exposure that brings the back of the lead hand to the skin's tone (light.even): the skin's
+// lit color round the point the explorer goes in at is worked out (five points, 1.5 cm apart),
+// and each of red, green and blue gets the gain that would take it to the tone, by the share the
+// frame has closed on the hand. Every lit point of the walker, his lead and his dog is
+// multiplied by it, as one exposure, so the hand never stands apart from his sleeve.
+const lit3 = [0, 0, 0];
+// Those five points on the skin and the way it faces at each: [x, y, z, normal], in the hand's frame.
+const DIVE_ROUND = [[0, 0], [.015, 0], [-.015, 0], [0, .015], [0, -.015]].map(([dx, dy]) => {
+  const x = DIVE[0] + dx, y = dy, e = .002;
+  return [x, y, DORSUM_TOP(x, y), ...unit3([-(DORSUM_TOP(x + e, y) - DORSUM_TOP(x - e, y)) / (2 * e), -(DORSUM_TOP(x, y + e) - DORSUM_TOP(x, y - e)) / (2 * e), 1])];
+});
+function exposure(pt, actor) {
+  const E = pt.even;
+  if (!E || !(E.gain > 0)) return null;
+  const H = handFrame(actor), fr = pt.frame(actor.hand, H.a, H.b, H.n), { X, Y, Z } = fr;
+  let r = 0, g = 0, b = 0;
+  for (const [x, y, z, nx, ny, nz] of DIVE_ROUND) {
+    const c = pt.cam(fr, [x, y, z]);
+    pt.light(SKIN, 0, X[0] * nx + Y[0] * ny + Z[0] * nz, X[1] * nx + Y[1] * ny + Z[1] * nz, X[2] * nx + Y[2] * ny + Z[2] * nz, c[0], c[1], c[2], SKIN_MAT, 1, lit3, 0);
+    r += lit3[0] / 5; g += lit3[1] / 5; b += lit3[2] / 5;
+  }
+  const k = E.gain, to = E.tone, gain = (now, want) => 1 + (clamp(want / Math.max(.02, now), .3, 4) - 1) * k;
+  return [gain(r, to[0]), gain(g, to[1]), gain(b, to[2])];
+}
 function handParts(pt, fr, poseName, mirror) {
   const tb = handTubes(poseName, mirror), lvl = (c, L, n) => partLevel(pt, fr, c, L, n);
   const dorsum = dorsumMesh(mirror, lvl([-.05, 0, .01], .15, 40), poseName);
@@ -639,7 +679,7 @@ function handParts(pt, fr, poseName, mirror) {
 
 // Lines on the hand from close up: creases over the knuckles, veins, fine hairs, nails, and the
 // crossing lines of the skin's surface, which the shared zoom continues below about 4 cm.
-function handDetail(pt, H, parts, px, mirror) {
+function handDetail(pt, H, parts, px, mirror, veins = 1) {
   const fine = ease((px - 160) / 260);
   if (fine <= 0) return;
   const { dorsum, fingers, thumb } = parts, wid = (m, k) => z => m * pt.F / z * k;
@@ -672,8 +712,9 @@ function handDetail(pt, H, parts, px, mirror) {
     const path = [];
     for (let q = 1; q < path0.length; q++) for (let r = 0; r < 5; r++) { const g = r / 5, a = path0[q - 1], b = path0[q]; path.push(dorsumST(lerp(a[0], b[0], g), lerp(a[1], b[1], g) + .0008 * Math.sin(q * 2 + r))); }
     path.push(dorsumST(...path0[path0.length - 1]));
-    drawOn(pt, dorsum, path, { ink: '#8393ac', alpha: .12 * fine, width: wid(.0026, 1) });
-    drawOn(pt, dorsum, path.map(([s, t]) => [s, t - .006]), { ink: '#f3cdb0', alpha: .035 * fine, width: wid(.001, 1) });
+    if (veins <= 0) continue;
+    drawOn(pt, dorsum, path, { ink: '#8393ac', alpha: .12 * fine * veins, width: wid(.0026, 1) });
+    drawOn(pt, dorsum, path.map(([s, t]) => [s, t - .006]), { ink: '#f3cdb0', alpha: .035 * fine * veins, width: wid(.001, 1) });
   }
   // Fine hairs on the back of the hand, lying distally and toward the little finger's side,
   // denser toward the wrist (terminal hairs about 0.05 mm thick, 5 to 9 mm long).
@@ -690,7 +731,13 @@ function handDetail(pt, H, parts, px, mirror) {
   // Technol. 2005), painted into the back of the hand's own quads as a texture.
   dorsum.texAlpha = ease((px - 900) / 1400);
 }
-function paintHand(pt, H, poseName, mirror, sleeve) {
+// lead: the hand the explorer goes into. Its skin evens out to the skin's tone as the frame closes
+// on it (light.even.flat): wholly within a reach of the point the explorer goes in at, not at all
+// 8 cm beyond that, the reach growing from nothing to the whole of a frame 6 cm across (and a
+// little more), so the knuckles and fingers keep most of their shading while they are in the
+// frame, and no point evens out in fewer than six steps of the zoom. Its veins, which the skin's
+// own drawing does not have, fade with it.
+function paintHand(pt, H, poseName, mirror, sleeve, lead = false) {
   const fr = pt.frame(H.origin, H.a, H.b, H.n), c = pt.cam(fr, [-.03, 0, .01]), px = pt.px(c, .19);
   if (px < 1.2) return null;
   if (px < 10) { // a few pixels: a single shaded blob
@@ -698,17 +745,19 @@ function paintHand(pt, H, poseName, mirror, sleeve) {
     return { fr, px };
   }
   const parts = handParts(pt, fr, poseName, mirror);
-  pt.mesh(fr, parts.dorsum, SKIN_MAT);
+  const even = lead && pt.gain && pt.even.flat > 0 ? pt.even.flat : 0, band = .08;
+  const skin = even ? { ...SKIN_MAT, flat: { x: DIVE[0], y: DIVE[1], z: DIVE[2], band, reach: (1.15 * .03 * Math.hypot(1, pt.h / pt.w) + band) * even, to: pt.even.tone } } : SKIN_MAT;
+  pt.mesh(fr, parts.dorsum, skin);
   // Where the fingers meet the back of the hand, the painter needs to know which lies in front:
   // seen from the back of the hand, the back of the hand; from anywhere else, the knuckles.
   const ol = Math.hypot(...fr.o) || 1, zl = Math.hypot(...fr.Z) || 1, facing = -dot(fr.o, fr.Z) / ol / zl;
   const fingerBias = lerp(.008, -.006, ease((facing - .2) / .2));
-  for (const f of parts.fingers) pt.mesh(fr, f.m, SKIN_MAT, 0, fingerBias);
-  pt.mesh(fr, parts.thumb.m, SKIN_MAT, 0, fingerBias + .002);
+  for (const f of parts.fingers) pt.mesh(fr, f.m, skin, 0, fingerBias);
+  pt.mesh(fr, parts.thumb.m, skin, 0, fingerBias + .002);
   if (sleeve) pt.mesh(fr, parts.sleeve, JACKET);
   // Ribbing round the cuff.
   if (sleeve && px > 220) for (let q = 0; q < 40; q++) { const t = q / 40; drawOn(pt, parts.sleeve, [[.9, t], [1, t]], { ink: '#20323f', alpha: .35 * ease((px - 220) / 300), width: z => .002 * pt.F / z }); }
-  handDetail(pt, H, parts, px, mirror);
+  handDetail(pt, H, parts, px, mirror, 1 - even);
   return { fr, px, parts };
 }
 
@@ -1148,6 +1197,7 @@ export function drawWalker(ctx, actor, at, scr, near, focal, w, h, alpha) {
   const mid = pt.cam(body, [0, 0, 1]), tall = pt.px(mid, 1.78);
   // Far away a few strokes are enough, and cheap.
   if (tall < 24 && mid[2] > near * 4) return drawTiny(ctx, actor, at, scr, near, focal, w, h, alpha);
+  pt.gain = exposure(pt, actor);
   const B = bodyParts(detailFor(tall));
   for (const p of B.parts) pt.mesh(body, p.m, p.mat, sway, p.bias || 0);
   // The sleeves, cut each frame, as finely as their nearest part needs.
@@ -1177,7 +1227,7 @@ export function drawWalker(ctx, actor, at, scr, near, focal, w, h, alpha) {
   // The hand round his coffee cup, and the one round the lead.
   paintHand(pt, RH, 'cup', -1, false);
   if (globalThis.SCALE_STREET_DETAIL !== false) paintCup(pt, RH);
-  paintHand(pt, H, 'fist', 1, false);
+  paintHand(pt, H, 'fist', 1, false, true);
   paintClothes(pt, B, arms, tall);
   if (actor.dog) paintLead(pt, H, collarPoint(actor.dog, actor.dog.time ?? actor.time ?? 0));
   if (!pt.items.length) return null;
@@ -1348,7 +1398,10 @@ function paintDog(pt, t) {
 }
 // The puppy. Returns his box on screen and where his nose is, or null when he is out of view.
 export function drawDog(ctx, t, at, near, focal, w, h, alpha) {
-  const pt = new Painter(at, w, h, focal, near), d = paintDog(pt, t);
+  const pt = new Painter(at, w, h, focal, near);
+  // In his master's exposure (the walker rides along with the dog: dogWalk).
+  if (t.walker) pt.gain = exposure(pt, t.walker);
+  const d = paintDog(pt, t);
   if (!d || !pt.items.length) return null;
   pt.flush(ctx, alpha);
   return { box: pt.box, k: focal / Math.max(near, d.head[2]), nose: d.nose[2] > near ? pt.scr(d.nose) : null };

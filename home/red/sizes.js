@@ -2490,7 +2490,7 @@ const redSizes = (() => {
   // over 16 mm of skin, against the same skin without relief.
   const SKIN_TONE = [208, 159, 128], TONE_INK = rgb(SKIN_TONE);
   // Coarse tiles blur the furrows wider than they are, which darkened and reddened them; by level.
-  const TONE_GAIN = [null, [1, 1, 1], [1, 1, 1], [1, 1, 1]], NO_GAIN = [1, 1, 1];
+  const TONE_GAIN = [null, [1.0225, 1.0388, 1.0372], [1.0395, 1.0643, 1.0598], [1.012, 1.0208, 1.0196]], NO_GAIN = [1, 1, 1];
   // A tile is painted a little at a time, so that no frame waits for it (tileWork): `spent` says
   // when this frame's time for painting is up, and the painter stops where it is until the next.
   let DEADLINE = Infinity;
@@ -2500,6 +2500,9 @@ const redSizes = (() => {
   // at their edges), worked out on a coarse grid, lit, and laid under crisp lines where the grid
   // is too coarse for them.
   let SCRATCH = null, SCRATCH_IMAGE = null;
+  // e^−x for x from 0 to 8, by table (4096 steps, blended): the troughs' profile is asked for a hundred thousand times a tile.
+  const EXPN = (() => { const t = new Float64Array(4098); for (let n = 0; n < 4098; n++) t[n] = Math.exp(-n / 512); return t; })();
+  const expn = x => { const u = x * 512, n = u | 0; return n >= 4096 ? Math.exp(-x) : EXPN[n] + (EXPN[n + 1] - EXPN[n]) * (u - n); };
   const CREASE = [.17, .25, .23], SHEEN = [255, 245, 235];
   function* paintRelief(g, x0, y0, size, texel, level = 9) {
     const N = 96, step = size / N, x1 = x0 + size, y1 = y0 + size, L = light2(), L3 = lit3(), H = unit([L3[0], L3[1], L3[2] + 1]);
@@ -2572,8 +2575,8 @@ const redSizes = (() => {
             const ax = sa[o], ay = sa[o + 1], ex = sa[o + 2], ey = sa[o + 3], l2 = sa[o + 4], w2 = sa[o + 6], st = sa[o + 7];
             let t = l2 > 0 ? ((x - ax) * ex + (y - ay) * ey) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
             const dx = x - ax - ex * t, dy = y - ay - ey * t, d2 = dx * dx + dy * dy;
-            if (d2 < w2 * 6.8) h -= sa[o + 5] * Math.exp(-d2 / w2);
-            if (domeOn && st > .1) { const lam = 40 + 40 * st, d = Math.sqrt(d2), v = d / (3.5 * lam); if (v < 1) near += Math.exp(-d / lam) * (.3 + st) * (1 - v * v * (3 - 2 * v)); }
+            if (d2 < w2 * 6.8) h -= sa[o + 5] * expn(d2 / w2);
+            if (domeOn && st > .1) { const lam = 40 + 40 * st, reach = 3.5 * lam; if (d2 < reach * reach) { const d = Math.sqrt(d2), v = d / reach; near += expn(d / lam) * (.3 + st) * (1 - v * v * (3 - 2 * v)); } }
           }
           h = -80 * (1 - Math.exp(h / 80));
           crease[b * M + a] = h;
@@ -2714,7 +2717,7 @@ const redSizes = (() => {
       if (spent()) break;
     }
     DEADLINE = Infinity;
-    const took = performance.now() - t0; TILE_STATS.slices++; if (took > TILE_STATS.worst) TILE_STATS.worst = took;
+    lastTurn = performance.now(); const took = lastTurn - t0; TILE_STATS.slices++; if (took > TILE_STATS.worst) TILE_STATS.worst = took;
     return stalled;
   }
   // Whether a square of the plane mapped by M (from (x, y), T wide) shows at all in the part of the
@@ -2727,44 +2730,57 @@ const redSizes = (() => {
   }
   // The tiles of level L over a box of the plane that will show in the part of the screen `seen`
   // [x, y, half width, half height], nearest (cx, cy) first: those painted are kept, the others asked for.
-  function askFor(L, x0, y0, x1, y1, cx, cy, M, seen) {
+  function askFor(L, x0, y0, x1, y1, cx, cy, M, seen, R) {
     const T = T0 / 2 ** L, a0 = Math.floor(x0 / T), a1 = Math.floor(x1 / T), b0 = Math.floor(y0 / T), b1 = Math.floor(y1 / T), ask = [];
     if (!((a1 - a0 + 1) * (b1 - b0 + 1) <= 144)) return;
     for (let i = a0; i <= a1; i++) for (let j = b0; j <= b1; j++) {
-      if (seen && !squareShows(M, i * T, j * T, T, seen[0], seen[1], seen[2], seen[3])) continue;
-      const t = TILES.get(tileKey(L, i, j)); if (t) t.used = tileFrame; else ask.push([L, i, j, Math.hypot((i + .5) * T - cx, (j + .5) * T - cy)]);
+      const d = Math.hypot((i + .5) * T - cx, (j + .5) * T - cy);
+      if (seen ? !squareShows(M, i * T, j * T, T, seen[0], seen[1], seen[2], seen[3]) : d > R + T * .71) continue;
+      const t = TILES.get(tileKey(L, i, j)); if (t) t.used = tileFrame; else ask.push([L, i, j, d]);
     }
     ask.sort((a, b) => a[3] - b[3]); for (const a of ask) WANT.push(a);
   }
-  // What to paint next, for a frame S meters across showing `kd` device pixels to the micrometer,
-  // reaching (hx, hy) µm on the plane either side of (cx, cy): what the last frame drawn lacked, the
-  // four coarsest tiles round the middle, then this level and the two finer over what the frame
-  // will show of them when it wants them (none finer than the last the surface is sharp at).
-  function planTiles(S, kd, cx, cy, hx, hy, cover, M, w, h, showing) {
+  // What to paint next, for a frame S meters across showing `kd` device pixels to the micrometer:
+  // what the last frame drawn lacked, the four coarsest tiles round the middle, then this level
+  // and the finer ones over what the frame will show of them when it wants them (none finer than
+  // the last the surface is sharp at). Showing, the frame reaches (hx, hy) µm on the plane either
+  // side of (cx, cy) and M maps the plane to it; still on its way, it is taken to come to the
+  // plane's origin facing it, turned any way, reaching `half` µm to its corners.
+  function planTiles(S, kd, cx, cy, hx, hy, half, cover, M, w, h, showing) {
     WANT.length = 0;
     for (const w of MISSING) WANT.push(w);
     const x = Math.log2(T0 * kd / TILE), now = clamp(Math.ceil(x - .45), 1, 16), last = Math.max(now, Math.ceil(x + Math.log2(Math.max(1, S / 2.7e-4)) - .45));
     askFor(1, -1, -1, 1, 1, 0, 0);
-    // (Still far off, the frame will be round the plane's origin, and turned a little from now: some room is left.)
-    const mx = showing ? w / 2 : M[4], my = showing ? h / 2 : M[5], room = showing ? 1 : 1.35;
-    for (let L = now; L <= Math.min(16, last, now + 2); L++) {
+    for (let L = now; L <= Math.min(16, last, now + (showing ? 2 : 1)); L++) {
       // Level L serves frames from 2^(x − L + .55) times this one's width down to half that; the
       // patch the surface arrives in (patchAt) is smaller than the frame at first.
-      const widest = Math.min(1, 2 ** (x - L + .55)); let nx = 0, ny = 0;
-      for (let n = 0; n <= 4; n++) { const f = widest * 2 ** (-n / 4), p = patchAt(S * f, cover), r = p ? p.r2 : Infinity; nx = Math.max(nx, Math.min(hx * f, r)); ny = Math.max(ny, Math.min(hy * f, r)); }
-      askFor(L, cx - nx, cy - ny, cx + nx, cy + ny, cx, cy, M, [mx, my, (w / 2 + 8) * widest * room, (h / 2 + 8) * widest * room]);
+      const widest = Math.min(1, 2 ** (x - L + .55)); let nx = 0, ny = 0, nr = 0;
+      for (let n = 0; n <= 4; n++) { const f = widest * 2 ** (-n / 4), p = patchAt(S * f, cover), r = p ? p.r2 : Infinity; nx = Math.max(nx, Math.min(hx * f, r)); ny = Math.max(ny, Math.min(hy * f, r)); nr = Math.max(nr, Math.min(half * f, r)); }
+      if (showing) askFor(L, cx - nx, cy - ny, cx + nx, cy + ny, cx, cy, M, [w / 2, h / 2, (w / 2 + 8) * widest, (h / 2 + 8) * widest]);
+      else askFor(L, -nr, -nr, nr, nr, 0, 0, null, null, nr);
     }
   }
   // Once a frame, before the surface is drawn or while the frame is still on its way to it. kd: device
   // pixels to the micrometer as the surface is drawn (fewer when it is drawn small, out of focus).
-  function tilesFrame(S, kd, sight, box, cover, showing, M, w, h) {
+  function tilesFrame(S, kd, sight, box, cover, showing, M, w, h, k) {
     const t = performance.now(), dt = clamp(t - tileClock, 4, 100); tileClock = t; tileFrame++;
     FADE_STEP = Math.min(.25, dt / 220);
-    planTiles(S, kd, showing ? sight.x : 0, showing ? sight.y : 0, (box[2] - box[0]) / 2, (box[3] - box[1]) / 2, cover, M, w, h, showing);
+    planTiles(S, kd, sight.x, sight.y, (box[2] - box[0]) / 2, (box[3] - box[1]) / 2, .53 * Math.hypot(w, h) / k, cover, M, w, h, showing);
     MISSING.length = 0;
     // About a seventh of the frame's time, and less while the skin is still far off.
-    const stalled = tileWork(clamp(dt * .15, 1.2, 2.5) * (showing || S < .5 ? 1 : .6));
+    PACE = showing || S < .5 ? 1 : .6;
+    const stalled = tileWork(clamp(dt * .15, 1.2, 2.5) * PACE);
     FADING = !!JOB || (!stalled && WANT.some(w => !TILES.has(tileKey(w[0], w[1], w[2]))));
+    if (FADING && !pump) pump = setTimeout(pumpTiles, 16);
+  }
+  // Where frames are slow (an old phone, a busy street), a turn each frame would paint next to
+  // nothing: between frames too, then, the same couple of milliseconds, never within 12 ms of the last.
+  let pump = 0, PACE = 1, lastTurn = 0;
+  function pumpTiles() {
+    pump = 0; const t = performance.now();
+    if (t - tileClock > 400) return;                                    // the zoom has left: nothing more is wanted
+    const stalled = t - lastTurn >= 12 ? tileWork(2.5 * PACE) : false;
+    if (!stalled && (JOB || WANT.some(w => !TILES.has(tileKey(w[0], w[1], w[2]))))) pump = setTimeout(pumpTiles, 16);
   }
   const smooth = u => { u = u < 0 ? 0 : u > 1 ? 1 : u; return u * u * (3 - 2 * u); };
   // Lay the tiles that cover `box` on the plane mapped by M onto ctx, at `alpha`. patch: the round
@@ -2949,7 +2965,7 @@ const redSizes = (() => {
     // Above the plane in focus it is out of focus: drawn small and spread out (a true blur, and cheaper).
     const blur = surfaceBlur(focal, k);
     // Its tiles are painted ahead from the street down, a little every frame (see tilesFrame), until the focus has left the surface.
-    if (PAINT && S < 30 && (on >= .01 || S > DIVE[0])) tilesFrame(S, blur < 2 ? k * DEVPX : k / Math.min(blur, 18), sight, box, cover, on >= .01, M, view.w, view.h);
+    if (PAINT && S < 30 && (on >= .01 || S > DIVE[0])) tilesFrame(S, on < .01 || blur < 2 ? k * DEVPX : k / Math.min(blur, 18), sight, box, cover, on >= .01, M, view.w, view.h, k);
     if (on < .01) return;
     let K = B.as(B.alpha * on);
     const surfaceAlpha = K.alpha;

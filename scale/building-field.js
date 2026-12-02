@@ -275,9 +275,19 @@ export function drawBuildingField(ctx,w,h,frame,regions,alpha) {
 function drawRegions(ctx,w,h,frame,regions,alpha) {
   const {canvas,gl,uniforms,attributes,texture,chunks}=state;
   const dpr=Math.min(1.5,ctx.canvas.width/w),width=Math.max(1,Math.round(w*dpr)),height=Math.max(1,Math.round(h*dpr));
-  if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height;}
+  // Render and copy only the part of the frame the mesh's lots cover. Copying a whole frame of
+  // WebGL into the 2D canvas every frame was half the street's frame time, and a browser reads
+  // back the whole WebGL canvas however little of it is drawn, so the canvas itself is cut to
+  // that part (sizes rounded up to 64 pixels, so it is rarely reallocated) and the full frame's
+  // viewport is shifted onto it.
+  const box=coverage(frame,regions,w,h);
+  if(!box)return;
+  const sx=Math.max(0,Math.floor(box[0]*dpr)),sy=Math.max(0,Math.floor(box[1]*dpr)),ex=Math.min(width,Math.ceil(box[2]*dpr)),ey=Math.min(height,Math.ceil(box[3]*dpr));
+  if(ex<=sx||ey<=sy)return;
+  const up=n=>Math.min(Math.ceil(n/64)*64,4096),cw=up(ex-sx),ch=up(ey-sy);
+  if(canvas.width<cw||canvas.height<ch||canvas.width*canvas.height>2.2*cw*ch){canvas.width=cw;canvas.height=ch;}
   if(state.revision!==themeRevision){ uploadPalette(gl,texture);state.revision=themeRevision; }
-  gl.viewport(0,0,width,height);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  gl.viewport(-sx,canvas.height-(height-sy),width,height);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   gl.uniform3fv(uniforms.U,frame.gridU); gl.uniform3fv(uniforms.V,frame.gridV); gl.uniform3fv(uniforms.Z,frame.gridZ); gl.uniform3fv(uniforms.origin,frame.origin);
   gl.uniform2f(uniforms.lens,2*frame.focal/w,2*frame.focal/h); gl.uniform1f(uniforms.near,frame.near);
   gl.uniform1f(uniforms.cut,frame.cut??0);gl.uniform1f(uniforms.dpr,dpr);
@@ -295,6 +305,30 @@ function drawRegions(ctx,w,h,frame,regions,alpha) {
     gl.drawElements(gl.TRIANGLES,mesh.count,gl.UNSIGNED_SHORT,0);
   }
   ctx.save();
-  try {ctx.globalAlpha=alpha;ctx.drawImage(canvas,0,0,w,h);}
+  try {ctx.globalAlpha=alpha;ctx.drawImage(canvas,0,0,ex-sx,ey-sy,sx/dpr,sy/dpr,(ex-sx)/dpr,(ey-sy)/dpr);}
   finally {ctx.restore();}
+}
+// The screen rectangle (CSS pixels, with a margin) that the lots beyond the cut project into, the
+// same test the vertex shader makes; null when nothing is in front. A lot reaching the near plane
+// widens the box to the whole frame.
+function coverage(frame,regions,w,h) {
+  const {gridU:U,gridV:V,gridZ:Z,origin:O,focal:F,near}=frame,cut=frame.cut??0;
+  let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity,full=false;
+  const corner=(u,v,z)=>{
+    const px=O[0]+U[0]*u+V[0]*v+Z[0]*z,py=O[1]+U[1]*u+V[1]*v+Z[1]*z,pz=O[2]+U[2]*u+V[2]*v+Z[2]*z;
+    if(pz<=near){full=true;return;}
+    const x=w/2+px*F/pz,y=h/2+py*F/pz;
+    if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;
+  };
+  for(const region of regions){
+    for(const block of region.blocks)for(const q of block.plots){
+      const top=Math.ceil(q.tip||q.top||0),bw=q.bw??0,bh=q.bh??0;
+      const closest=O[2]+U[2]*q.u+V[2]*q.v+Math.min(0,U[2]*bw)+Math.min(0,V[2]*bh)+Math.min(0,Z[2]*top);
+      if(closest<=cut)continue;
+      for(let k=0;k<8;k++)corner(q.u+(k&1?bw:0),q.v+(k&2?bh:0),k&4?top:0);
+      if(full)return [0,0,w,h];
+    }
+  }
+  if(x1<x0)return null;
+  const m=3;return [Math.max(0,x0-m),Math.max(0,y0-m),Math.min(w,x1+m),Math.min(h,y1+m)];
 }

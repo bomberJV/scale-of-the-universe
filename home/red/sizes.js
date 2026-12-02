@@ -2344,11 +2344,27 @@ const redSizes = (() => {
     const c = B.pl.local(view.C), e = B.eye(), k = Math.abs(e[2]) < .05 ? 0 : (c[2] - z0) / e[2];
     return { x: c[0] - e[0] * k, y: c[1] - e[1] * k, R: .62 * Math.hypot(view.W, view.W * view.h / view.w) / B.pl.k / Math.max(.45, Math.abs(e[2])) };
   }
-  // How opaque the surface is: fading in over the walker's drawn hand, out as the focus goes under it.
+  // How the surface arrives over the walker's drawn hand (scale/app.js draws him under it until the
+  // frame is 2.2 cm wide, and nothing behind the skin from there): not all at once and not all
+  // over. From a frame 10 cm across a small round patch of it comes in where the zoom is headed,
+  // soft at its edge and inside the hand's outline (which is 1.6 cm from that point at its
+  // nearest); it is whole at 6.2 cm, widens slowly until the outline has left the frame (3.3 cm)
+  // and then quickly, so that it covers the frame at 2.4 cm. What it shows meanwhile is the skin's
+  // plain mean tone, into which the relief comes up as its furrows resolve (drawSurface).
+  const ARRIVE = [.10, .062, .033, .024];
+  // How opaque the surface is at its middle: coming in over the hand, and out as the focus goes under it.
   // It thins out over the whole of the stratum corneum, so the cells under it come through gradually.
   // It goes out of focus as the plane in focus sinks under it (see skinSurface), so it does not
   // change look at any one step: over the whole stratum corneum and into the granular layer.
-  const surfaceOn = (S, focal) => narrowing(S, 4.2e-2, 2.4e-2) * (1 - ease((focal - 1) / 21));
+  const surfaceOn = (S, focal) => ease(Math.log(ARRIVE[0] / S) / Math.log(ARRIVE[0] / ARRIVE[1])) * (1 - ease((focal - 1) / 21));
+  // The patch for a frame S meters across: whole within r1 µm of the plane's origin, nothing past
+  // r2; null once it covers everything. cover: how far from the origin the frame reaches at 2.4 cm.
+  function patchAt(S, cover) {
+    if (!(S > ARRIVE[3])) return null;
+    const u = clamp(Math.log(ARRIVE[0] / S) / Math.log(ARRIVE[0] / ARRIVE[2])), t = clamp(Math.log(ARRIVE[2] / S) / Math.log(ARRIVE[2] / ARRIVE[3]));
+    const a1 = 3000 * 3 ** u, a2 = 14000 * (16 / 14) ** u;
+    return { r1: a1 * (Math.max(cover, a1) / a1) ** t, r2: a2 * (Math.max(cover * 1.6, a2) / a2) ** t };
+  }
   // How blurred the surface is, in pixels, with the plane in focus `focal` µm under it.
   const surfaceBlur = (focal, k) => focal * k * .3;
 
@@ -2392,6 +2408,30 @@ const redSizes = (() => {
       }
       return out;
     }
+    // The same furrows as numbers, seven each (from, middle, to, depth), with no array made for any:
+    // rows i0..i1 of the lattice added to `out` from index n (the new count is returned). `within`
+    // [x0, y0, x1, y1]: cells whose corner is outside it are left out.
+    const nodeInto = (i, j, o, k) => { o[k] = i * a1[0] + j * a2[0] + (hash(i, j, 61) - .5) * .26 * s - O[0]; o[k + 1] = i * a1[1] + j * a2[1] + (hash(j, i, 62) - .5) * .26 * s - O[1]; };
+    const put = (out, n, ax, ay, bx, by, key, depth) => { const l = Math.hypot(bx - ax, by - ay) || 1, k = (hash(key, 77) - .5) * .08 * l;
+      out[n] = ax; out[n + 1] = ay; out[n + 2] = (ax + bx) / 2 + (ay - by) / l * k; out[n + 3] = (ay + by) / 2 + (bx - ax) / l * k; out[n + 4] = bx; out[n + 5] = by; out[n + 6] = depth; return n + 7; };
+    function rows(i0, i1, j0, j1, out, n, within) {
+      const W = j1 - j0 + 2; let A = new Float64Array(2 * W), Bn = new Float64Array(2 * W);
+      for (let j = 0; j < W; j++) nodeInto(i0, j0 + j, A, 2 * j);
+      for (let i = i0; i <= i1; i++) {
+        for (let j = 0; j < W; j++) nodeInto(i + 1, j0 + j, Bn, 2 * j);
+        for (let j = j0; j <= j1; j++) {
+          const q = 2 * (j - j0), ax = A[q], ay = A[q + 1]; if (within && (ax < within[0] || ay < within[1] || ax > within[2] || ay > within[3])) continue;
+          const bx = Bn[q], by = Bn[q + 1], cx = A[q + 2], cy = A[q + 3], dg = diag(i, j);
+          n = put(out, n, ax, ay, bx, by, i * 7.3 + j * 13.1, row(i, j)); n = put(out, n, ax, ay, cx, cy, i * 11.7 + j * 5.3, col(i, j));
+          if (dg === 1) n = put(out, n, ax, ay, Bn[q + 2], Bn[q + 3], i * 3.1 + j * 17.9, cross(i, j));
+          if (dg === 2) n = put(out, n, bx, by, cx, cy, i * 19.3 + j * 3.7, cross(i, j));
+          if (hash(i, j, 76) < .4) { const u = .3 + .4 * hash(i, j, 78), ex = bx + (cx - bx) * u, ey = by + (cy - by) * u, v = .3 + .35 * hash(j, i, 79), fx = ex + (ax - ex) * v, fy = ey + (ay - ey) * v;
+            out[n] = ex; out[n + 1] = ey; out[n + 2] = (ex + fx) / 2; out[n + 3] = (ey + fy) / 2; out[n + 4] = fx; out[n + 5] = fy; out[n + 6] = .04 + .07 * hash(i, j, 80); n += 7; }
+        }
+        const swap = A; A = Bn; Bn = swap;
+      }
+      return n;
+    }
     const HERO = (() => { let best = null; for (let i = -6; i <= 6; i++) for (let j = -6; j <= 6; j++) { const p = node(i, j), d = Math.hypot(p[0] + 820, p[1] - 420); if (!best || d < best[2]) best = [i, j, d]; } return best; })();
     const hairAt = (i, j) => (i === HERO[0] && j === HERO[1]) || (hash(i, j, 91) < .3 && Math.hypot(...node(i, j)) > 650);
     const poreAt = (i, j) => hash(i, j, 81) < .4 ? (() => { const u = .25 + .5 * hash(i, j, 82), v = .25 + .5 * hash(i, j, 83), a = node(i, j), b = node(i + 1, j), c = node(i, j + 1), d = node(i + 1, j + 1);
@@ -2400,7 +2440,7 @@ const redSizes = (() => {
     const near = (f, at) => { let best = null; for (let i = -5; i <= 5; i++) for (let j = -5; j <= 5; j++) { const p = f(i, j); if (!p) continue; const d = Math.hypot(p[0] - at[0], p[1] - at[1]); if (!best || d < best[1]) best = [p, d]; } return best[0]; };
     const PORE = near(poreAt, [420, -300]);
     const FURROW = near((i, j) => row(i, j) > .55 ? bent(node(i, j), node(i + 1, j), i * 7.3 + j * 13.1) : null, [-300, -500]);
-    return { s, node, toLat, furrows, hairAt, poreAt, HERO, PORE, FURROW };
+    return { s, node, toLat, furrows, rows, hairAt, poreAt, HERO, PORE, FURROW };
   })();
   // The skin's color: a little lighter and darker, warmer and cooler, over millimeters, and a few faint freckles.
   function skinColor(x, y) {
@@ -2442,53 +2482,112 @@ const redSizes = (() => {
   // Grain on the flakes' faces, close in.
   let GRAIN = null;
   const grainOf = g => { if (!GRAIN) { const N = 128, c = canvasOf(N, N), x = c.getContext('2d'), im = x.createImageData(N, N), r = seeded(77); for (let k = 0; k < N * N; k++) { const v = 128 + (r() + r() - 1) * 70; im.data[k * 4] = im.data[k * 4 + 1] = im.data[k * 4 + 2] = v; im.data[k * 4 + 3] = 255; } x.putImageData(im, 0, 0); GRAIN = c; } return g.createPattern(GRAIN, 'repeat'); };
+  // The skin's mean tone as it is drawn, from the frame's first sight of it down: every level of
+  // tiles is brought to it (TONE_GAIN), so the picture neither darkens nor reddens as coarser tiles
+  // give way to finer ones, and the surface arrives over the walker's hand as this plain tone
+  // before its relief resolves (scale/dog-walker.js brings the hand's own tone to it by 6 cm:
+  // redSizes.skinTone). Measured: the mean of the levels whose furrows are resolved (4 and finer)
+  // over 16 mm of skin, against the same skin without relief.
+  const SKIN_TONE = [208, 159, 128], TONE_INK = rgb(SKIN_TONE);
+  // Coarse tiles blur the furrows wider than they are, which darkened and reddened them; by level.
+  const TONE_GAIN = [null, [1, 1, 1], [1, 1, 1], [1, 1, 1]], NO_GAIN = [1, 1, 1];
+  // A tile is painted a little at a time, so that no frame waits for it (tileWork): `spent` says
+  // when this frame's time for painting is up, and the painter stops where it is until the next.
+  let DEADLINE = Infinity;
+  const spent = () => performance.now() >= DEADLINE;
   // A tile of the surface, `size` µm square from (x0, y0), `texel` µm a pixel. The relief is a
   // height field (furrows as troughs of their depth, pores and follicles as pits, plateaus domed
   // at their edges), worked out on a coarse grid, lit, and laid under crisp lines where the grid
   // is too coarse for them.
-  let SCRATCH = null;
+  let SCRATCH = null, SCRATCH_IMAGE = null;
   const CREASE = [.17, .25, .23], SHEEN = [255, 245, 235];
-  function paintRelief(g, x0, y0, size, texel) {
+  function* paintRelief(g, x0, y0, size, texel, level = 9) {
     const N = 96, step = size / N, x1 = x0 + size, y1 = y0 + size, L = light2(), L3 = lit3(), H = unit([L3[0], L3[1], L3[2] + 1]);
-    const blur = step * 1.35, domeOn = step < 140, reach = 3 * Math.hypot(45, blur) + 40;
+    // On the coarsest level a furrow is a small part of a pixel: its troughs are laid down as lines
+    // and spread out all at once (below), which costs a twentieth of going to each in turn.
+    const far = step >= 140, blur = step * (far ? 1 : 1.35), domeOn = !far, reach = 3 * Math.hypot(45, blur) + 40;
     const q = [[x0 - reach, y0 - reach], [x1 + reach, y0 - reach], [x0 - reach, y1 + reach], [x1 + reach, y1 + reach]].map(p => RELIEF.toLat(...p));
     const i0 = Math.floor(Math.min(...q.map(p => p[0]))) - 1, i1 = Math.ceil(Math.max(...q.map(p => p[0]))), j0 = Math.floor(Math.min(...q.map(p => p[1]))) - 1, j1 = Math.ceil(Math.max(...q.map(p => p[1])));
-    // Troughs as segments (ax, ay, bx, by, depth, width, strength), widened to the grid's spacing.
-    const segs = [];
-    for (const [a, m, b, st] of RELIEF.furrows(i0, i1, j0, j1)) { const w = 9 + 36 * st, we = Math.hypot(w, blur), D = (6 + 52 * st) * Math.sqrt(w / we); segs.push(a[0], a[1], m[0], m[1], D, we, st, m[0], m[1], b[0], b[1], D, we, st); }
-    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
-      const p = RELIEF.poreAt(i, j); if (p) { const we = Math.hypot(9, blur); segs.push(p[0], p[1], p[0], p[1], 14 * 9 / we, we, -1); }
-      if (RELIEF.hairAt(i, j)) { const n = RELIEF.node(i, j), we = Math.hypot(20, blur); segs.push(n[0], n[1], n[0], n[1], 30 * 20 / we, we, -1); }
-    }
-    const S7 = Float64Array.from(segs), NS = S7.length / 7;
-    // Buckets, so each point of the grid looks only at the troughs near it.
-    const NB = clamp(Math.round(size / 250), 8, 48), bw = (size + 2 * step) / NB, buckets = Array.from({ length: NB * NB }, () => []);
-    for (let n = 0; n < NS; n++) {
-      const o = n * 7, r = Math.max(S7[o + 5] * 2.7, domeOn && S7[o + 6] > .1 ? 3.5 * (40 + 40 * S7[o + 6]) : 0);
-      const bx0 = Math.max(0, Math.floor((Math.min(S7[o], S7[o + 2]) - r - x0 + step) / bw)), bx1 = Math.min(NB - 1, Math.floor((Math.max(S7[o], S7[o + 2]) + r - x0 + step) / bw));
-      const by0 = Math.max(0, Math.floor((Math.min(S7[o + 1], S7[o + 3]) - r - y0 + step) / bw)), by1 = Math.min(NB - 1, Math.floor((Math.max(S7[o + 1], S7[o + 3]) + r - y0 + step) / bw));
-      for (let bx = bx0; bx <= bx1; bx++) for (let by = by0; by <= by1; by++) buckets[by * NB + bx].push(o);
+    // The furrows [from, middle, to, depth 0 to 1], a few rows of the lattice at a time; then the
+    // pores and follicles [x, y, width of the pit].
+    const F = new Float64Array((i1 - i0 + 1) * (j1 - j0 + 1) * 28), rim = reach + 2.6 * RELIEF.s, within = [x0 - rim, y0 - rim, x1 + rim, y1 + rim]; let nf = 0;
+    for (let i = i0; i <= i1; i += 4) { nf = RELIEF.rows(i, Math.min(i1, i + 3), j0, j1, F, nf, within); if (spent()) yield; }
+    const pits = [];
+    for (let i = i0; i <= i1; i++) {
+      for (let j = j0; j <= j1; j++) { const p = RELIEF.poreAt(i, j); if (p) pits.push(p[0], p[1], 9); if (RELIEF.hairAt(i, j)) { const n = RELIEF.node(i, j); pits.push(n[0], n[1], 20); } }
+      if (spent()) yield;
     }
     const M = N + 3, hgt = new Float32Array(M * M), crease = new Float32Array(M * M);
-    for (let b = 0; b < M; b++) for (let a = 0; a < M; a++) {
-      const x = x0 + (a - 1) * step, y = y0 + (b - 1) * step, list = buckets[clamp(Math.floor((y - y0 + step) / bw), 0, NB - 1) * NB + clamp(Math.floor((x - x0 + step) / bw), 0, NB - 1)];
-      let h = 0, near = 0;
-      for (let n = 0; n < list.length; n++) {
-        const o = list[n], ax = S7[o], ay = S7[o + 1], ex = S7[o + 2] - ax, ey = S7[o + 3] - ay, w = S7[o + 5], st = S7[o + 6], l2 = ex * ex + ey * ey;
-        let t = l2 > 0 ? ((x - ax) * ex + (y - ay) * ey) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
-        const dx = x - ax - ex * t, dy = y - ay - ey * t, d2 = dx * dx + dy * dy;
-        if (d2 < w * w * 6.8) h -= S7[o + 4] * Math.exp(-d2 / (w * w));
-        if (domeOn && st > .1) { const lam = 40 + 40 * st, d = Math.sqrt(d2), v = d / (3.5 * lam); if (v < 1) near += Math.exp(-d / lam) * (.3 + st) * (1 - v * v * (3 - 2 * v)); }
+    if (far) {
+      // Each trough's volume goes into the grid where it lies, and the grid is then blurred to the
+      // troughs' width: the same field as summing every trough at every point, but for where two meet.
+      const pad = 4, GW = M + 2 * pad, dens = new Float32Array(GW * GW), gx = x0 - (1 + pad) * step, gy = y0 - (1 + pad) * step, cell = 1 / (step * step);
+      const drop = (x, y, v) => { const u = (x - gx) / step, w = (y - gy) / step, a = Math.floor(u), b = Math.floor(w); if (a < 0 || b < 0 || a >= GW - 1 || b >= GW - 1) return;
+        const fu = u - a, fw = w - b, o = b * GW + a; dens[o] += v * (1 - fu) * (1 - fw); dens[o + 1] += v * fu * (1 - fw); dens[o + GW] += v * (1 - fu) * fw; dens[o + GW + 1] += v * fu * fw; };
+      for (let n = 0; n < nf; n += 7) {
+        const st = F[n + 6], w = 9 + 36 * st, we = Math.hypot(w, blur), lam = (6 + 52 * st) * Math.sqrt(w * we) * 1.7725 * cell;
+        for (let half = 0; half < 2; half++) {
+          const ax = F[n + 2 * half], ay = F[n + 2 * half + 1], ex = F[n + 2 * half + 2] - ax, ey = F[n + 2 * half + 3] - ay, len = Math.hypot(ex, ey), ns = Math.max(1, Math.ceil(len / (step * .5)));
+          for (let s = 0; s < ns; s++) drop(ax + ex * (s + .5) / ns, ay + ey * (s + .5) / ns, lam * len / ns);
+        }
+        if (n % 7000 === 0 && spent()) yield;
       }
-      h = -80 * (1 - Math.exp(h / 80));
-      crease[b * M + a] = h;
-      hgt[b * M + a] = h - 10 * (1 - Math.exp(-near * 1.6));
+      for (let n = 0; n < pits.length; n += 3) { const w = pits[n + 2], we = Math.hypot(w, blur); drop(pits[n], pits[n + 1], (w === 9 ? 14 * 9 : 30 * 20) / we * Math.PI * we * we * cell); }
+      const we = Math.hypot(27, blur), K = Math.ceil(2.3 * we / step), wt = []; let sum = 0;
+      for (let n = -K; n <= K; n++) { const v = Math.exp(-((n * step / we) ** 2)); wt.push(v); sum += v; }
+      const tmp = new Float32Array(GW * GW);
+      for (let b = 0; b < GW; b++) for (let a = K; a < GW - K; a++) { let v = 0; for (let n = -K; n <= K; n++) v += dens[b * GW + a + n] * wt[n + K]; tmp[b * GW + a] = v / sum; }
+      if (spent()) yield;
+      for (let b = 0; b < M; b++) for (let a = 0; a < M; a++) { let v = 0; for (let n = -K; n <= K; n++) v += tmp[(b + pad + n) * GW + a + pad] * wt[n + K]; const h = -80 * (1 - Math.exp(-v / sum / 80)); crease[b * M + a] = hgt[b * M + a] = h; }
+      if (spent()) yield;
+    } else {
+      // Troughs as segments, widened to the grid's spacing: [ax, ay, ex, ey, length², depth, width², strength]
+      // and the box each reaches.
+      const NS = 2 * nf / 7 + pits.length / 3, sa = new Float64Array(NS * 12); let ns = 0;
+      const seg = (ax, ay, bx, by, D, we, st) => { const o = ns++ * 12, ex = bx - ax, ey = by - ay, r = Math.max(we * 2.7, domeOn && st > .1 ? 3.5 * (40 + 40 * st) : 0);
+        sa[o] = ax; sa[o + 1] = ay; sa[o + 2] = ex; sa[o + 3] = ey; sa[o + 4] = ex * ex + ey * ey; sa[o + 5] = D; sa[o + 6] = we * we; sa[o + 7] = st;
+        sa[o + 8] = Math.min(ax, bx) - r; sa[o + 9] = Math.max(ax, bx) + r; sa[o + 10] = Math.min(ay, by) - r; sa[o + 11] = Math.max(ay, by) + r; };
+      for (let n = 0; n < nf; n += 7) { const st = F[n + 6], w = 9 + 36 * st, we = Math.hypot(w, blur), D = (6 + 52 * st) * Math.sqrt(w / we); seg(F[n], F[n + 1], F[n + 2], F[n + 3], D, we, st); seg(F[n + 2], F[n + 3], F[n + 4], F[n + 5], D, we, st); }
+      for (let n = 0; n < pits.length; n += 3) { const w = pits[n + 2], we = Math.hypot(w, blur); seg(pits[n], pits[n + 1], pits[n], pits[n + 1], (w === 9 ? 14 * 9 : 30 * 20) / we, we, -1); }
+      if (spent()) yield;
+      // Buckets, so each point of the grid looks only at the troughs near it (counted, then filled, in the troughs' order).
+      const NB = clamp(Math.round(size / 250), 8, 48), bw = (size + 2 * step) / NB, start = new Int32Array(NB * NB + 1), span = new Int16Array(NS * 4);
+      for (let n = 0; n < NS; n++) {
+        const o = n * 12, bx0 = Math.max(0, Math.floor((sa[o + 8] - x0 + step) / bw)), bx1 = Math.min(NB - 1, Math.floor((sa[o + 9] - x0 + step) / bw)), by0 = Math.max(0, Math.floor((sa[o + 10] - y0 + step) / bw)), by1 = Math.min(NB - 1, Math.floor((sa[o + 11] - y0 + step) / bw));
+        span[n * 4] = bx0; span[n * 4 + 1] = bx1; span[n * 4 + 2] = by0; span[n * 4 + 3] = by1;
+        for (let by = by0; by <= by1; by++) for (let bx = bx0; bx <= bx1; bx++) start[by * NB + bx + 1]++;
+      }
+      for (let n = 0; n < NB * NB; n++) start[n + 1] += start[n];
+      const items = new Int32Array(start[NB * NB]), fill = start.slice(0, NB * NB);
+      for (let n = 0; n < NS; n++) for (let by = span[n * 4 + 2]; by <= span[n * 4 + 3]; by++) for (let bx = span[n * 4]; bx <= span[n * 4 + 1]; bx++) items[fill[by * NB + bx]++] = n;
+      if (spent()) yield;
+      for (let b = 0; b < M; b++) {
+        const y = y0 + (b - 1) * step, row = clamp(Math.floor((y - y0 + step) / bw), 0, NB - 1) * NB;
+        for (let a = 0; a < M; a++) {
+          const x = x0 + (a - 1) * step, bk = row + clamp(Math.floor((x - x0 + step) / bw), 0, NB - 1);
+          let h = 0, near = 0;
+          for (let n = start[bk], end = start[bk + 1]; n < end; n++) {
+            const o = items[n] * 12;
+            if (x < sa[o + 8] || x > sa[o + 9] || y < sa[o + 10] || y > sa[o + 11]) continue;      // out of its reach: nothing to add
+            const ax = sa[o], ay = sa[o + 1], ex = sa[o + 2], ey = sa[o + 3], l2 = sa[o + 4], w2 = sa[o + 6], st = sa[o + 7];
+            let t = l2 > 0 ? ((x - ax) * ex + (y - ay) * ey) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+            const dx = x - ax - ex * t, dy = y - ay - ey * t, d2 = dx * dx + dy * dy;
+            if (d2 < w2 * 6.8) h -= sa[o + 5] * Math.exp(-d2 / w2);
+            if (domeOn && st > .1) { const lam = 40 + 40 * st, d = Math.sqrt(d2), v = d / (3.5 * lam); if (v < 1) near += Math.exp(-d / lam) * (.3 + st) * (1 - v * v * (3 - 2 * v)); }
+          }
+          h = -80 * (1 - Math.exp(h / 80));
+          crease[b * M + a] = h;
+          hgt[b * M + a] = h - 10 * (1 - Math.exp(-near * 1.6));
+        }
+        if (spent()) yield;
+      }
     }
     // The color changes slowly: worked out on a coarse grid and blended between.
-    const CG = 8, col = new Float32Array((CG + 1) * (CG + 1) * 3);
+    const CG = far ? 16 : 8, col = new Float32Array((CG + 1) * (CG + 1) * 3);
     for (let b = 0; b <= CG; b++) for (let a = 0; a <= CG; a++) { const c = skinColor(x0 + a * size / CG, y0 + b * size / CG), o = (b * (CG + 1) + a) * 3; col[o] = c[0]; col[o + 1] = c[1]; col[o + 2] = c[2]; }
+    if (spent()) yield;
     SCRATCH ??= canvasOf(N + 1, N + 1);
-    const sc = SCRATCH.getContext('2d'), im = sc.createImageData(N + 1, N + 1), dd = im.data, i2s = 1 / (2 * step), amb = .55, dif = .45, norm = 1 / (amb + dif * L3[2]);
+    const sc = SCRATCH.getContext('2d'), im = SCRATCH_IMAGE ??= sc.createImageData(N + 1, N + 1), dd = im.data, i2s = 1 / (2 * step), amb = .55, dif = .45, norm = 1 / (amb + dif * L3[2]), gain = TONE_GAIN[level] || NO_GAIN;
     for (let b = 0; b <= N; b++) {
       const fy = b / N * CG, cy = Math.min(CG - 1, Math.floor(fy)), ty = fy - cy;
       for (let a = 0; a <= N; a++) {
@@ -2498,23 +2597,28 @@ const redSizes = (() => {
         const fx = a / N * CG, cx = Math.min(CG - 1, Math.floor(fx)), tx = fx - cx, o0 = (cy * (CG + 1) + cx) * 3, o1 = o0 + (CG + 1) * 3, o = (b * (N + 1) + a) * 4;
         for (let ch = 0; ch < 3; ch++) {
           const c = (col[o0 + ch] * (1 - tx) + col[o0 + 3 + ch] * tx) * (1 - ty) + (col[o1 + ch] * (1 - tx) + col[o1 + 3 + ch] * tx) * ty;
-          dd[o + ch] = c * sh * (1 - CREASE[ch] * f) + SHEEN[ch] * sp;
+          dd[o + ch] = (c * sh * (1 - CREASE[ch] * f) + SHEEN[ch] * sp) * gain[ch];
         }
         dd[o + 3] = 255;
       }
+      if (b % 16 === 15 && spent()) yield;
     }
     sc.putImageData(im, 0, 0); g.imageSmoothingEnabled = true; g.drawImage(SCRATCH, .5, .5, N, N, x0, y0, size, size);
     g.lineCap = 'round'; g.lineJoin = 'round';
+    if (spent()) yield;
     // Corneocytes, once they are a few pixels across.
     const fp = FLAKE / texel;
     if (fp > 7) {
-      const fl = flakesIn(x0, y0, x1, y1), edgeA = ease((fp - 7) / 14), full = ease((fp - 18) / 14);
+      const fl = [], fj0 = Math.floor((y0 - FLAKE) / FLAKE_ROW), fj1 = Math.ceil((y1 + FLAKE) / FLAKE_ROW), edgeA = ease((fp - 7) / 14), full = ease((fp - 18) / 14);
+      for (let j = fj0; j <= fj1; j++) { for (let i = Math.floor((x0 - FLAKE) / FLAKE) - 1, i1 = Math.ceil((x1 + FLAKE) / FLAKE); i <= i1; i++) fl.push(flakeAt(i, j)); if (spent()) yield; }
+      fl.sort((a, b) => a.order - b.order);
       if (full < 1) {
         // Their outlines: each flake owns three of its six sides.
-        const p = new Path2D(); for (const f of fl) { p.moveTo(...f.cell[5]); for (let k = 0; k < 3; k++) p.lineTo(...f.cell[k]); }
+        const p = new Path2D(); for (const f of fl) { p.moveTo(f.cell[5][0], f.cell[5][1]); for (let k = 0; k < 3; k++) p.lineTo(f.cell[k][0], f.cell[k][1]); }
         g.lineWidth = Math.max(.5, texel * .7);
         g.strokeStyle = `rgba(105,58,40,${(.1 * edgeA * (1 - full)).toFixed(3)})`; g.stroke(p);
         g.save(); g.translate(L[0] * texel * .8, L[1] * texel * .8); g.strokeStyle = `rgba(255,238,224,${(.07 * edgeA * (1 - full)).toFixed(3)})`; g.stroke(p); g.restore();
+        if (spent()) yield;
       }
       if (full > 0) {
         const lit = new Path2D(), dark = new Path2D(), cast = new Path2D();
@@ -2523,120 +2627,205 @@ const redSizes = (() => {
           const n = f.pts.length;
           for (let k = 0; k < n; k++) {
             const a = f.pts[k], b = f.pts[(k + 1) % n], nx = b[1] - a[1], ny = a[0] - b[0], l = Math.hypot(nx, ny) || 1, out = nx * ((a[0] + b[0]) / 2 - f.x) + ny * ((a[1] + b[1]) / 2 - f.y) > 0 ? 1 : -1;
-            if ((nx * L[0] + ny * L[1]) * out > 0) { lit.moveTo(...a); lit.lineTo(...b); }
-            else { dark.moveTo(...a); dark.lineTo(...b); const ox = nx / l * out * 1.1, oy = ny / l * out * 1.1; cast.moveTo(a[0] + ox, a[1] + oy); cast.lineTo(b[0] + ox, b[1] + oy); }
+            if ((nx * L[0] + ny * L[1]) * out > 0) { lit.moveTo(a[0], a[1]); lit.lineTo(b[0], b[1]); }
+            else { dark.moveTo(a[0], a[1]); dark.lineTo(b[0], b[1]); const ox = nx / l * out * 1.1, oy = ny / l * out * 1.1; cast.moveTo(a[0] + ox, a[1] + oy); cast.lineTo(b[0] + ox, b[1] + oy); }
           }
         }
+        if (spent()) yield;
         g.lineWidth = 3.6; g.strokeStyle = `rgba(70,30,18,${(.05 * full).toFixed(3)})`; g.stroke(cast);
         g.lineWidth = 1.5; g.strokeStyle = `rgba(70,30,18,${(.08 * full).toFixed(3)})`; g.stroke(cast);
         // Each flake tilted and cupped a little its own way: lighter toward the light at its raised
         // rim, darker away from it, over whatever lies under it.
-        g.globalCompositeOperation = 'soft-light';
+        let done = 0; g.globalCompositeOperation = 'soft-light';
         for (const f of fl) {
           if (f.lifted && fp > 16) continue;
           const v = 128 + f.tilt * 36, r = FLAKE * .55, gr = g.createLinearGradient(f.x + L[0] * r, f.y + L[1] * r, f.x - L[0] * r, f.y - L[1] * r);
           gr.addColorStop(0, `rgb(${Math.round(v + 22)},${Math.round(v + 22)},${Math.round(v + 22)})`); gr.addColorStop(.35, `rgb(${Math.round(v)},${Math.round(v)},${Math.round(v)})`); gr.addColorStop(1, `rgb(${Math.round(v - 20)},${Math.round(v - 20)},${Math.round(v - 20)})`);
-          g.globalAlpha = full * .7; g.fillStyle = gr; g.beginPath(); f.pts.forEach((p, k) => k ? g.lineTo(...p) : g.moveTo(...p)); g.closePath(); g.fill();
+          g.globalAlpha = full * .7; g.fillStyle = gr; g.beginPath(); for (let k = 0; k < f.pts.length; k++) k ? g.lineTo(f.pts[k][0], f.pts[k][1]) : g.moveTo(f.pts[k][0], f.pts[k][1]); g.closePath(); g.fill();
+          if (++done % 12 === 0 && spent()) yield;
         }
         if (fp > 50) { const pat = grainOf(g); pat.setTransform?.(new DOMMatrix().scale(.35)); g.globalAlpha = .55 * ease((fp - 50) / 60); g.fillStyle = pat; g.fillRect(x0, y0, size, size); }
         g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
         g.lineWidth = Math.max(.3, texel * .8); g.strokeStyle = `rgba(100,52,34,${(.26 * full).toFixed(3)})`; g.stroke(dark);
         g.lineWidth = Math.max(.38, texel * .9); g.strokeStyle = `rgba(255,243,232,${(.22 * full).toFixed(3)})`; g.stroke(lit);
+        if (spent()) yield;
       }
     }
     // Where the grid is too coarse for a furrow, its floor is drawn as a line.
     const bands = Array.from({ length: 6 }, () => new Path2D()), used = new Set();
-    for (let o = 0; o < S7.length; o += 7) {
-      const st = S7[o + 6]; if (st < 0) continue; const w = 9 + 36 * st; if (w > step * .9) continue;
-      const k = Math.min(5, Math.floor(st * 6)); bands[k].moveTo(S7[o], S7[o + 1]); bands[k].lineTo(S7[o + 2], S7[o + 3]); used.add(k);
+    for (let n = 0; n < nf; n += 7) {
+      const st = F[n + 6], w = 9 + 36 * st; if (w > step * .9) continue;
+      const k = Math.min(5, Math.floor(st * 6)); bands[k].moveTo(F[n], F[n + 1]); bands[k].lineTo(F[n + 2], F[n + 3]); bands[k].moveTo(F[n + 2], F[n + 3]); bands[k].lineTo(F[n + 4], F[n + 5]); used.add(k);
     }
     for (const k of used) { const st = (k + .5) / 6, w = 9 + 36 * st; g.lineWidth = Math.max(texel * .8, w * .55); g.strokeStyle = `rgba(96,48,32,${((.04 + .16 * st) * Math.min(1, w * .55 / texel) * (1 - ease((w / step - .3) / .6))).toFixed(3)})`; g.stroke(bands[k]); }
     // The openings of pores and follicles, when they are big enough to see into.
-    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
-      const p = RELIEF.poreAt(i, j), h = RELIEF.hairAt(i, j) ? RELIEF.node(i, j) : null;
-      for (const [c, r] of [[p, 4.5], [h, 11]]) if (c && r > texel * .6 && c[0] > x0 - 30 && c[0] < x1 + 30 && c[1] > y0 - 30 && c[1] < y1 + 30) {
-        const gr = g.createRadialGradient(c[0] + L[0] * r * .3, c[1] + L[1] * r * .3, 0, c[0], c[1], r * 1.6);
+    for (let n = 0; n < pits.length; n += 3) {
+      const cx = pits[n], cy = pits[n + 1], r = pits[n + 2] === 9 ? 4.5 : 11;
+      if (r > texel * .6 && cx > x0 - 30 && cx < x1 + 30 && cy > y0 - 30 && cy < y1 + 30) {
+        const gr = g.createRadialGradient(cx + L[0] * r * .3, cy + L[1] * r * .3, 0, cx, cy, r * 1.6);
         gr.addColorStop(0, 'rgba(48,18,12,.75)'); gr.addColorStop(.55, 'rgba(70,30,20,.4)'); gr.addColorStop(1, 'rgba(90,45,30,0)');
-        g.fillStyle = gr; g.beginPath(); g.arc(c[0], c[1], r * 1.6, 0, TAU); g.fill();
+        g.fillStyle = gr; g.beginPath(); g.arc(cx, cy, r * 1.6, 0, TAU); g.fill();
       }
     }
   }
-  // The tiles: level L is 2^L tiles across 32.8 mm, each 256 pixels with a gutter.
+  // ── the tiles ──
+  // Level L is 2^L tiles across 32.8 mm, each 256 pixels with a gutter; level 1 is the coarsest.
+  // They are painted ahead of need, a couple of milliseconds a frame (tileWork), nearest the middle
+  // first: the four coarsest round the point the zoom goes to as soon as the frame is in the
+  // street, then each level before the frame is narrow enough to want it. A tile not painted in
+  // time never pops in: a coarser one stands in for it, and it is blended in over a few frames.
   const TILE = 256, GUT = 3, T0 = 32768, TILES = new Map(), POOL = [];
-  let tileFrame = 0, pending = [], LAYER = null, warm = null, layerUsed = false;
+  let tileFrame = 0, JOB = null, WANT = [], MISSING = [], FADING = false, FADE_STEP = .1, tileClock = 0;
+  // Device pixels to a CSS pixel on the frame's canvas: the page's cap until the first frame drawn says.
+  let DEVPX = Math.min(1.65, (typeof devicePixelRatio === 'number' && devicePixelRatio) || 1);
+  const TILE_STATS = { painted: 0, slices: 0, worst: 0, bare: 0 };
   const tileKey = (L, i, j) => L * 1e8 + (i + 5000) * 1e4 + (j + 5000);
-  function makeTile(L, i, j) {
+  // Safari counts every canvas against a small memory budget and frees one only when it is
+  // resized: no more tiles than this are kept, a few spare canvases are reused, the rest emptied at once.
+  const tileCap = () => innerWidth < 700 ? 64 : 150;
+  function makeRoom() {
+    if (TILES.size < tileCap()) return true;
+    let old = null; for (const t of TILES.values()) if (!t.pin && t.used < tileFrame - 2 && (!old || t.used < old.used)) old = t;
+    if (!old) return false;
+    TILES.delete(tileKey(old.L, old.i, old.j)); if (POOL.length < 6) POOL.push(old.c); else old.c.width = old.c.height = 0;
+    return true;
+  }
+  function startTile(L, i, j) {
     const T = T0 / 2 ** L, sc = TILE / T, c = POOL.pop() || canvasOf(TILE + 2 * GUT, TILE + 2 * GUT), g = c.getContext('2d');
-    g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.fillStyle = '#d1a080'; g.fillRect(0, 0, c.width, c.height);
+    g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.fillStyle = TONE_INK; g.fillRect(0, 0, c.width, c.height);
     g.setTransform(sc, 0, 0, sc, GUT - i * T * sc, GUT - j * T * sc);
-    paintRelief(g, i * T - GUT / sc, j * T - GUT / sc, T + 2 * GUT / sc, 1 / sc);
-    const t = { c, L, i, j, T, born: performance.now(), used: tileFrame };
-    TILES.set(tileKey(L, i, j), t);
-    // Safari counts every canvas against a small memory budget and frees one only when it is
-    // resized, so tiles evicted and not pooled are emptied at once.
-    if (TILES.size > (innerWidth < 700 ? 64 : 150)) {
-      const old = [...TILES.values()].filter(x => x.used < tileFrame - 1).sort((a, b) => a.used - b.used);
-      for (const x of old.slice(0, TILES.size - (innerWidth < 700 ? 56 : 135))) { TILES.delete(tileKey(x.L, x.i, x.j)); if (POOL.length < 12) POOL.push(x.c); else x.c.width = x.c.height = 0; }
-    }
-    return t;
+    return { L, i, j, T, c, gen: paintRelief(g, i * T - GUT / sc, j * T - GUT / sc, T + 2 * GUT / sc, 1 / sc, L) };
   }
-  // Paint waiting tiles for up to `ms` (at least one).
-  function paintSome(ms) {
-    const until = performance.now() + ms;
-    while (pending.length) { const [L, i, j] = pending.shift(); if (!TILES.has(tileKey(L, i, j))) makeTile(L, i, j); if (performance.now() > until) break; }
-  }
-  // Before the zoom reaches the skin, the coarse tiles round the middle are painted a few at a time.
-  function warmUp() {
-    if (!PAINT) return;
-    warm ??= [2, 3, 4, 5].flatMap(L => { const T = T0 / 2 ** L, r = [26e3, 11e3, 5e3, 2.4e3][L - 2], n = Math.ceil(r / T), out = []; for (let i = -n - 1; i <= n; i++) for (let j = -n - 1; j <= n; j++) { const d = Math.hypot((i + .5) * T, (j + .5) * T); if (d < r + T) out.push([L, i, j, d]); } return out.sort((a, b) => a[3] - b[3]); });
-    const until = performance.now() + 3;
-    while (warm.length && performance.now() < until) { const [L, i, j] = warm.shift(); if (!TILES.has(tileKey(L, i, j))) makeTile(L, i, j); }
-  }
-  // Lay the tiles that cover `box` on the plane mapped by M, at `alpha`, onto ctx.
-  function drawSurface(ctx, M, box, sight, cap, alpha) {
-    if (!PAINT) return;
-    tileFrame++;
-    const m = ctx.getTransform(), dev = Math.hypot(m.a, m.b) || 1, k = Math.max(Math.hypot(M[0], M[1]), Math.hypot(M[2], M[3]));
-    let L = clamp(Math.ceil(Math.log2(T0 * k * dev / TILE) - .45), 1, 16);
-    const span = L => { const T = T0 / 2 ** L; return [Math.floor(box[0] / T), Math.floor(box[1] / T), Math.floor(box[2] / T), Math.floor(box[3] / T)]; };
-    while (L > 1) { const s = span(L); if ((s[2] - s[0] + 1) * (s[3] - s[1] + 1) <= 90) break; L--; }
-    let g = ctx;
-    if (alpha < .995) {
-      layerUsed = true;
-      LAYER ??= canvasOf(1, 1);
-      if (LAYER.width !== ctx.canvas.width || LAYER.height !== ctx.canvas.height) { LAYER.width = ctx.canvas.width; LAYER.height = ctx.canvas.height; }
-      g = LAYER.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, LAYER.width, LAYER.height); g.setTransform(m);
-    }
-    g.save(); g.transform(...M);
-    g.beginPath(); g.arc(sight.x, sight.y, cap, 0, TAU); g.clip();
-    g.globalAlpha = 1; g.fillStyle = '#d1a080'; g.fillRect(box[0], box[1], box[2] - box[0], box[3] - box[1]);
-    g.imageSmoothingEnabled = true;
-    const now = performance.now(), T = T0 / 2 ** L, [a0, b0, a1, b1] = span(L), want = [], cx = (box[0] + box[2]) / 2, cy = (box[1] + box[3]) / 2;
-    const blit = (t, sx, sy, sw, x, y, w) => { const e = sw / TILE * .8; g.drawImage(t.c, GUT + sx - e, GUT + sy - e, sw + 2 * e, sw + 2 * e, x - w * e / sw, y - w * e / sw, w + 2 * w * e / sw, w + 2 * w * e / sw); };
-    for (let i = a0; i <= a1; i++) for (let j = b0; j <= b1; j++) {
-      const t = TILES.get(tileKey(L, i, j)), fade = t ? clamp((now - t.born) / 220) : 0;
-      if (fade < 1) {
-        // A coarser tile stands in until this one is painted.
-        for (let up = 1; up <= 6 && L - up >= 0; up++) {
-          const A = TILES.get(tileKey(L - up, i >> up, j >> up)); if (!A) continue;
-          const n = 2 ** up, sw = TILE / n; A.used = tileFrame; g.globalAlpha = 1;
-          blit(A, (i - (i >> up) * n) * sw, (j - (j >> up) * n) * sw, sw, i * T, j * T, T); break;
-        }
-        if (!t) { const d = Math.hypot((i + .5) * T - cx, (j + .5) * T - cy); want.push([d, L, i, j]); if (L > 2) want.push([d + 1e9, Math.max(2, L - 3), i >> Math.min(3, L - 2), j >> Math.min(3, L - 2)]); }
+  // Paint for up to `ms`: the tile under way, then the most wanted of those not yet painted.
+  function tileWork(ms) {
+    const t0 = performance.now(); DEADLINE = t0 + ms; let stalled = false;
+    for (let turn = 0; turn < 500; turn++) {
+      if (!JOB) {
+        let next = null; for (const w of WANT) if (!TILES.has(tileKey(w[0], w[1], w[2]))) { next = w; break; }
+        if (!next) break;
+        if (!makeRoom()) { stalled = true; break; }
+        JOB = startTile(next[0], next[1], next[2]);
       }
-      if (t) { t.used = tileFrame; g.globalAlpha = fade; blit(t, 0, 0, TILE, i * T, j * T, T); }
+      if (JOB.gen.next().done) {
+        const { L, i, j, T, c } = JOB; JOB = null; TILE_STATS.painted++;
+        // The four coarsest round the middle are kept: they stand in wherever nothing finer is ready.
+        TILES.set(tileKey(L, i, j), { c, L, i, j, T, fade: 0, used: tileFrame, seen: 0, pin: L === 1 && i >= -1 && i <= 0 && j >= -1 && j <= 0 });
+      }
+      if (spent()) break;
     }
-    g.restore();
-    if (g !== ctx) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = alpha; ctx.drawImage(LAYER, 0, 0); ctx.restore(); }
-    // Tiles still to paint: the coarse stand-ins first where nothing stands in, then the nearest.
-    const seen = new Set(); pending = want.sort((a, b) => a[0] - b[0]).map(w => w.slice(1)).filter(w => { const k = tileKey(...w); if (seen.has(k) || TILES.has(k)) return false; seen.add(k); return true; });
-    pending.sort((a, b) => (TILES.has(tileKey(a[0] - 3, a[1] >> 3, a[2] >> 3)) ? 1 : 0) - (TILES.has(tileKey(b[0] - 3, b[1] >> 3, b[2] >> 3)) ? 1 : 0));
-    paintSome(innerWidth < 700 ? 6 : 9);
-    // Fading tiles keep the frame drawing.
-    FADING = pending.length > 0 || [...TILES.values()].some(t => t.used === tileFrame && now - t.born < 240);
+    DEADLINE = Infinity;
+    const took = performance.now() - t0; TILE_STATS.slices++; if (took > TILE_STATS.worst) TILE_STATS.worst = took;
+    return stalled;
   }
-  let FADING = false;
-  const busy = () => FADING;
+  // Whether a square of the plane mapped by M (from (x, y), T wide) shows at all in the part of the
+  // screen within (hw, hh) of (sx, sy): the plane is turned in the frame, so many squares of the box
+  // that holds the frame's corners lie outside the frame.
+  function squareShows(M, x, y, T, sx, sy, hw, hh) {
+    let l = 0, r = 0, u = 0, d = 0;
+    for (let c = 0; c < 4; c++) { const px = c & 1 ? x + T : x, py = c & 2 ? y + T : y, qx = M[0] * px + M[2] * py + M[4] - sx, qy = M[1] * px + M[3] * py + M[5] - sy; if (qx < -hw) l++; if (qx > hw) r++; if (qy < -hh) u++; if (qy > hh) d++; }
+    return l < 4 && r < 4 && u < 4 && d < 4;
+  }
+  // The tiles of level L over a box of the plane that will show in the part of the screen `seen`
+  // [x, y, half width, half height], nearest (cx, cy) first: those painted are kept, the others asked for.
+  function askFor(L, x0, y0, x1, y1, cx, cy, M, seen) {
+    const T = T0 / 2 ** L, a0 = Math.floor(x0 / T), a1 = Math.floor(x1 / T), b0 = Math.floor(y0 / T), b1 = Math.floor(y1 / T), ask = [];
+    if (!((a1 - a0 + 1) * (b1 - b0 + 1) <= 144)) return;
+    for (let i = a0; i <= a1; i++) for (let j = b0; j <= b1; j++) {
+      if (seen && !squareShows(M, i * T, j * T, T, seen[0], seen[1], seen[2], seen[3])) continue;
+      const t = TILES.get(tileKey(L, i, j)); if (t) t.used = tileFrame; else ask.push([L, i, j, Math.hypot((i + .5) * T - cx, (j + .5) * T - cy)]);
+    }
+    ask.sort((a, b) => a[3] - b[3]); for (const a of ask) WANT.push(a);
+  }
+  // What to paint next, for a frame S meters across showing `kd` device pixels to the micrometer,
+  // reaching (hx, hy) µm on the plane either side of (cx, cy): what the last frame drawn lacked, the
+  // four coarsest tiles round the middle, then this level and the two finer over what the frame
+  // will show of them when it wants them (none finer than the last the surface is sharp at).
+  function planTiles(S, kd, cx, cy, hx, hy, cover, M, w, h, showing) {
+    WANT.length = 0;
+    for (const w of MISSING) WANT.push(w);
+    const x = Math.log2(T0 * kd / TILE), now = clamp(Math.ceil(x - .45), 1, 16), last = Math.max(now, Math.ceil(x + Math.log2(Math.max(1, S / 2.7e-4)) - .45));
+    askFor(1, -1, -1, 1, 1, 0, 0);
+    // (Still far off, the frame will be round the plane's origin, and turned a little from now: some room is left.)
+    const mx = showing ? w / 2 : M[4], my = showing ? h / 2 : M[5], room = showing ? 1 : 1.35;
+    for (let L = now; L <= Math.min(16, last, now + 2); L++) {
+      // Level L serves frames from 2^(x − L + .55) times this one's width down to half that; the
+      // patch the surface arrives in (patchAt) is smaller than the frame at first.
+      const widest = Math.min(1, 2 ** (x - L + .55)); let nx = 0, ny = 0;
+      for (let n = 0; n <= 4; n++) { const f = widest * 2 ** (-n / 4), p = patchAt(S * f, cover), r = p ? p.r2 : Infinity; nx = Math.max(nx, Math.min(hx * f, r)); ny = Math.max(ny, Math.min(hy * f, r)); }
+      askFor(L, cx - nx, cy - ny, cx + nx, cy + ny, cx, cy, M, [mx, my, (w / 2 + 8) * widest * room, (h / 2 + 8) * widest * room]);
+    }
+  }
+  // Once a frame, before the surface is drawn or while the frame is still on its way to it. kd: device
+  // pixels to the micrometer as the surface is drawn (fewer when it is drawn small, out of focus).
+  function tilesFrame(S, kd, sight, box, cover, showing, M, w, h) {
+    const t = performance.now(), dt = clamp(t - tileClock, 4, 100); tileClock = t; tileFrame++;
+    FADE_STEP = Math.min(.25, dt / 220);
+    planTiles(S, kd, showing ? sight.x : 0, showing ? sight.y : 0, (box[2] - box[0]) / 2, (box[3] - box[1]) / 2, cover, M, w, h, showing);
+    MISSING.length = 0;
+    // About a seventh of the frame's time, and less while the skin is still far off.
+    const stalled = tileWork(clamp(dt * .15, 1.2, 2.5) * (showing || S < .5 ? 1 : .6));
+    FADING = !!JOB || (!stalled && WANT.some(w => !TILES.has(tileKey(w[0], w[1], w[2]))));
+  }
+  const smooth = u => { u = u < 0 ? 0 : u > 1 ? 1 : u; return u * u * (3 - 2 * u); };
+  // Lay the tiles that cover `box` on the plane mapped by M onto ctx, at `alpha`. patch: the round
+  // part of the plane it has reached ({ r1, r2 } µm from the plane's origin: whole within r1,
+  // nothing past r2), or null for all of it. On the frame's own canvas (`main`) the skin is put
+  // under a hole cut in what is drawn already, so that no layer the size of the frame is needed
+  // for it to come in softly.
+  const OPS = [];
+  function drawSurface(ctx, M, box, sight, w, h, alpha, patch = null, main = false) {
+    if (!PAINT) return;
+    const m = ctx.getTransform(), dev = Math.hypot(m.a, m.b) || 1, k = Math.max(Math.hypot(M[0], M[1]), Math.hypot(M[2], M[3]));
+    if (main) DEVPX = dev;
+    let [x0, y0, x1, y1] = box;
+    if (patch) { x0 = Math.max(x0, -patch.r2); y0 = Math.max(y0, -patch.r2); x1 = Math.min(x1, patch.r2); y1 = Math.min(y1, patch.r2); }
+    if (x0 >= x1 || y0 >= y1) return;
+    // The relief's contrast: none while a furrow's plateau is a few pixels across (the surface is its
+    // plain mean tone then, as the walker's hand under it is), all of it once the plateau is a dozen.
+    const relief = main ? 1 - ease((1 / (k * dev) - 50) / 44) : 1, under = main && (patch || alpha < .995 || relief < .995);
+    let L = clamp(Math.ceil(Math.log2(T0 * k * dev / TILE) - .45), 1, 16);
+    const span = L => { const T = T0 / 2 ** L; return [Math.floor(x0 / T), Math.floor(y0 / T), Math.floor(x1 / T), Math.floor(y1 / T)]; };
+    while (L > 1) { const s = span(L); if ((s[2] - s[0] + 1) * (s[3] - s[1] + 1) <= 90) break; L--; }
+    ctx.save(); ctx.transform(M[0], M[1], M[2], M[3], M[4], M[5]); ctx.imageSmoothingEnabled = true;
+    const T = T0 / 2 ** L, [a0, b0, a1, b1] = span(L), cx = sight.x, cy = sight.y;
+    // What to draw in each square of this level: its own tile, and under it while that blends in,
+    // or in its place, the nearest coarser one painted.
+    OPS.length = 0; let bare = relief <= .004, moving = false;
+    if (relief > .004) for (let i = a0; i <= a1; i++) for (let j = b0; j <= b1; j++) {
+      if (!squareShows(M, i * T, j * T, T, w / 2, h / 2, w / 2 + 8, h / 2 + 8)) continue;
+      const t = TILES.get(tileKey(L, i, j)); let rank = 0, covered = false;
+      if (t) { t.used = tileFrame; if (t.seen !== tileFrame) { t.fade = Math.min(1, t.fade + FADE_STEP); t.seen = tileFrame; } OPS.push(t, 0, 0, TILE, i, j, t.fade, rank++); covered = t.fade >= 1; if (!covered) moving = true; }
+      else MISSING.push([L, i, j, Math.hypot((i + .5) * T - cx, (j + .5) * T - cy)]);
+      for (let up = 1; !covered && L - up >= 1 && rank < 3; up++) {
+        const A = TILES.get(tileKey(L - up, i >> up, j >> up)); if (!A) continue;
+        const n = 2 ** up, sw = TILE / n; A.used = tileFrame; if (A.seen !== tileFrame) { A.fade = Math.min(1, A.fade + FADE_STEP); A.seen = tileFrame; }
+        OPS.push(A, (i - (i >> up) * n) * sw, (j - (j >> up) * n) * sw, sw, i, j, A.fade, rank++); covered = A.fade >= 1; if (!covered) moving = true;
+      }
+      if (!covered) { bare = true; TILE_STATS.bare++; }
+    }
+    if (MISSING.length > 1) MISSING.sort((a, b) => a[3] - b[3]);
+    const blit = (o, a) => { const t = OPS[o], sx = OPS[o + 1], sy = OPS[o + 2], sw = OPS[o + 3], x = OPS[o + 4] * T, y = OPS[o + 5] * T, e = sw / TILE * .8, w = T;
+      ctx.globalAlpha = a; ctx.drawImage(t.c, GUT + sx - e, GUT + sy - e, sw + 2 * e, sw + 2 * e, x - w * e / sw, y - w * e / sw, w + 2 * w * e / sw, w + 2 * w * e / sw); };
+    if (under) {
+      // The hole, soft at the patch's edge; then, each under what is there: the plain tone for the
+      // contrast the relief does not have yet, the tiles (finest first), the plain tone where none is painted.
+      ctx.globalCompositeOperation = 'destination-out';
+      if (patch) { const gr = ctx.createRadialGradient(0, 0, patch.r1, 0, 0, patch.r2); for (let n = 0; n <= 8; n++) gr.addColorStop(n / 8, `rgba(0,0,0,${(alpha * (1 - smooth(n / 8))).toFixed(4)})`); ctx.fillStyle = gr; ctx.globalAlpha = 1; }
+      else { ctx.fillStyle = '#000'; ctx.globalAlpha = alpha; }
+      ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+      ctx.globalCompositeOperation = 'destination-over'; ctx.fillStyle = TONE_INK;
+      if (relief < .995) { ctx.globalAlpha = 1 - relief; ctx.fillRect(x0, y0, x1 - x0, y1 - y0); }
+      for (let rank = 0; rank < 3; rank++) for (let o = 0; o < OPS.length; o += 8) if (OPS[o + 7] === rank) blit(o, OPS[o + 6]);
+      ctx.globalAlpha = 1; ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+    } else {
+      if (bare) { ctx.globalAlpha = 1; ctx.fillStyle = TONE_INK; ctx.fillRect(x0, y0, x1 - x0, y1 - y0); }
+      for (let rank = 2; rank >= 0; rank--) for (let o = 0; o < OPS.length; o += 8) if (OPS[o + 7] === rank) blit(o, OPS[o + 6]);
+    }
+    ctx.restore();
+    if (moving) FADING = true;
+  }
+  // Tiles being painted or blended in keep the frame drawing (while the zoom is anywhere near them).
+  const busy = () => FADING && performance.now() - tileClock < 500;
 
   // Fine (vellus) hairs, from the follicles at the crossings of the primary lines. They rise at a
   // low angle and arch over; each casts a soft shadow.
@@ -2647,38 +2836,80 @@ const redSizes = (() => {
       pts.push([p[0] + Math.cos(a) * along - Math.sin(a) * side, p[1] + Math.sin(a) * along + Math.cos(a) * side, z]); }
     return { pts, w, hero };
   }
-  function drawHairs(B, K, box, S, fade) {
-    const k = B.px, wpx = 22 * k; if (wpx < .12 || fade < .01) return;
-    const q = [[box[0] - 2600, box[1] - 2600], [box[2] + 2600, box[1] - 2600], [box[0] - 2600, box[3] + 2600], [box[2] + 2600, box[3] + 2600]].map(p => RELIEF.toLat(...p));
+  // Each hair's shape is worked out once and kept, by blocks of the lattice: ten points [x, y, z]
+  // and its width, 31 numbers a hair.
+  const HAIR_REC = 31, HAIR_BLOCK = 8, HAIR_BLOCKS = new Map();
+  function hairBlock(bi, bj) {
+    const key = (bi + 2048) * 4096 + bj + 2048; let blk = HAIR_BLOCKS.get(key); if (blk) return blk;
+    const list = [];
+    for (let i = bi * HAIR_BLOCK; i < (bi + 1) * HAIR_BLOCK; i++) for (let j = bj * HAIR_BLOCK; j < (bj + 1) * HAIR_BLOCK; j++) if (RELIEF.hairAt(i, j)) { const h = hairOf(i, j); for (const p of h.pts) list.push(p[0], p[1], p[2]); list.push(h.w); }
+    if (HAIR_BLOCKS.size > 1500) HAIR_BLOCKS.clear();
+    HAIR_BLOCKS.set(key, blk = Float64Array.from(list)); return blk;
+  }
+  // Where this frame's hairs are on the screen: for each, its ten points and its shadow's ten
+  // [x, y], kept from frame to frame (no arrays are made while the zoom moves).
+  let HAIR_AT = new Float32Array(40 * 256), HAIR_SHADE = new Float32Array(256), HAIR_SRC = [];
+  // How much of the surface is there r µm from the plane's origin while it arrives (see patchAt).
+  const patchShows = (patch, r) => !patch ? 1 : r <= patch.r1 ? 1 : r >= patch.r2 ? 0 : 1 - smooth((r - patch.r1) / (patch.r2 - patch.r1));
+  function drawHairs(B, K, box, S, fade, patch) {
+    const k = B.px, wpx = 22 * k, a = fade * ease((wpx - .12) / .6);
+    // (Under a thirtieth of their strength they change no pixel by a whole level: not drawn.)
+    if (K.alpha * a < .03) return;
+    const m = 2600, q = [[box[0] - m, box[1] - m], [box[2] + m, box[1] - m], [box[0] - m, box[3] + m], [box[2] + m, box[3] + m]].map(p => RELIEF.toLat(...p));
     const i0 = Math.floor(Math.min(...q.map(p => p[0]))), i1 = Math.ceil(Math.max(...q.map(p => p[0]))), j0 = Math.floor(Math.min(...q.map(p => p[1]))), j1 = Math.ceil(Math.max(...q.map(p => p[1])));
     if ((i1 - i0) * (j1 - j0) > 40000) return;
-    const hairs = []; for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) if (RELIEF.hairAt(i, j)) hairs.push(hairOf(i, j));
-    const L = light2(), sh = [-L[0] * .8, -L[1] * .8], a = fade * ease((wpx - .12) / .6);
-    if (wpx < 1.4) {
-      // Thin hairs, all in one stroke each for their shadows and for themselves.
-      const sp = hairs.map(h => h.pts.map(p => K.pl.s([p[0] + p[2] * sh[0], p[1] + p[2] * sh[1], .5]))), hp = hairs.map(h => h.pts.map(K.pl.s));
-      const line = (ctx, list, upto) => { ctx.beginPath(); for (const pts of list) for (let n = 0; n <= upto; n++) n ? ctx.lineTo(pts[n][0], pts[n][1]) : ctx.moveTo(pts[n][0], pts[n][1]); };
-      K.f([box[0], box[1], .5], ctx => { ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.globalAlpha = K.alpha * a * .2; ctx.strokeStyle = '#4a2416'; ctx.lineWidth = Math.max(.5, wpx * 1.4); line(ctx, sp, 1); ctx.stroke(); });
-      K.f([box[0], box[1], 60], ctx => { ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.globalAlpha = K.alpha * a * .75; ctx.strokeStyle = '#cdb38f'; ctx.lineWidth = Math.max(.35, wpx); line(ctx, hp, 7); ctx.stroke();
-        ctx.lineWidth = Math.max(.3, wpx * .6); line(ctx, hp.map(p => p.slice(6)), 3); ctx.stroke(); });
+    const L = light2(), sx = -L[0] * .8, sy = -L[1] * .8, P = projector(K.pl), o4 = [0, 0, 0, 0], thin = wpx < 1.4, view = K.pl.view, pad = 26 * k * 2 + 4;
+    const reach = patch ? patch.r2 + m : Infinity; let n = 0; HAIR_SRC.length = 0;
+    for (let bi = Math.floor(i0 / HAIR_BLOCK); bi <= Math.floor(i1 / HAIR_BLOCK); bi++) for (let bj = Math.floor(j0 / HAIR_BLOCK); bj <= Math.floor(j1 / HAIR_BLOCK); bj++) {
+      const blk = hairBlock(bi, bj);
+      for (let h = 0; h < blk.length; h += HAIR_REC) {
+        const x = blk[h], y = blk[h + 1];
+        if (x < box[0] - m || x > box[2] + m || y < box[1] - m || y > box[3] + m) continue;
+        const shows = patch ? patchShows(patch, Math.hypot(x, y)) : 1; if (shows < .02) continue;
+        if (n * 40 + 40 > HAIR_AT.length) { const more = new Float32Array(HAIR_AT.length * 2); more.set(HAIR_AT); HAIR_AT = more; const sh = new Float32Array(HAIR_SHADE.length * 2); sh.set(HAIR_SHADE); HAIR_SHADE = sh; }
+        const o = n * 40; let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+        for (let p = 0; p < 10; p++) {
+          const px = blk[h + p * 3], py = blk[h + p * 3 + 1], pz = blk[h + p * 3 + 2];
+          P(px, py, pz, o4); HAIR_AT[o + p * 2] = o4[0]; HAIR_AT[o + p * 2 + 1] = o4[1];
+          if (o4[0] < x0) x0 = o4[0]; if (o4[0] > x1) x1 = o4[0]; if (o4[1] < y0) y0 = o4[1]; if (o4[1] > y1) y1 = o4[1];
+          if (thin && p > 1) continue;                      // a thin hair's shadow is drawn only where it leaves the skin
+          P(px + pz * sx, py + pz * sy, .5, o4); HAIR_AT[o + 20 + p * 2] = o4[0]; HAIR_AT[o + 21 + p * 2] = o4[1];
+          if (o4[0] < x0) x0 = o4[0]; if (o4[0] > x1) x1 = o4[0]; if (o4[1] < y0) y0 = o4[1]; if (o4[1] > y1) y1 = o4[1];
+        }
+        // Off the frame, hair and shadow: nothing of it to draw.
+        if (x1 < -pad || x0 > view.w + pad || y1 < -pad || y0 > view.h + pad) continue;
+        HAIR_SHADE[n] = shows; HAIR_SRC.push(blk, h); n++;
+      }
+    }
+    if (!n) return;
+    if (thin) {
+      // Thin hairs, all in one stroke each for their shadows and for themselves (in a few strokes
+      // while the surface is still arriving: fainter toward the edge of what is there).
+      const steps = patch ? [.25, .5, .75, .97, 2] : [2], at = HAIR_AT, sh = HAIR_SHADE;
+      const each = (ctx, alpha, trace) => { let lo = 0; for (const hi of steps) { let any = false; ctx.beginPath(); for (let h = 0; h < n; h++) if (sh[h] >= lo && sh[h] < hi) { trace(ctx, h * 40); any = true; } if (any) { ctx.globalAlpha = alpha * (hi > 1 ? 1 : (lo + hi) / 2); ctx.stroke(); } lo = hi; } };
+      const line = (from, to) => (ctx, o) => { ctx.moveTo(at[o + from * 2], at[o + from * 2 + 1]); for (let p = from + 1; p <= to; p++) ctx.lineTo(at[o + p * 2], at[o + p * 2 + 1]); };
+      const shade = line(10, 11), shaft = line(0, 7), tip = line(6, 9);
+      K.f([box[0], box[1], .5], ctx => { ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#4a2416'; ctx.lineWidth = Math.max(.5, wpx * 1.4); each(ctx, K.alpha * a * .2, shade); });
+      K.f([box[0], box[1], 60], ctx => { ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#cdb38f'; ctx.lineWidth = Math.max(.35, wpx); each(ctx, K.alpha * a * .75, shaft);
+        ctx.lineWidth = Math.max(.3, wpx * .6); each(ctx, K.alpha * a * .75, tip); });
       return;
     }
-    for (const h of hairs) {
-      const sp = h.pts.map(p => K.pl.s([p[0] + p[2] * sh[0], p[1] + p[2] * sh[1], .5])), hp = h.pts.map(K.pl.s), W = h.w * k;
+    for (let h = 0; h < n; h++) {
+      const blk = HAIR_SRC[h * 2], src = HAIR_SRC[h * 2 + 1], o = h * 40, hw = blk[src + 30], W = hw * k, at = HAIR_AT, al = K.alpha * a * HAIR_SHADE[h];
       // The shadow lies on the skin; the hair is drawn above it, at its own height.
       // Under skylight the shadow is sharp only where the hair is close to the skin: it widens and fades as the hair rises.
-      K.f([h.pts[0][0], h.pts[0][1], .5], ctx => { ctx.strokeStyle = '#4a2416'; ctx.lineCap = 'round';
-        for (let n = 1; n < sp.length; n++) { const z = Math.max(0, (h.pts[n][2] + h.pts[n - 1][2]) / 2), al = .22 * Math.exp(-z / h.w); if (al < .015) break;
-          ctx.globalAlpha = K.alpha * a * al; ctx.lineWidth = Math.max(.6, W * (1.2 + z / h.w * .3)); ctx.beginPath(); ctx.moveTo(sp[n - 1][0], sp[n - 1][1]); ctx.lineTo(sp[n][0], sp[n][1]); ctx.stroke(); } });
-      K.f(h.pts[5], ctx => {
+      K.f([blk[src], blk[src + 1], .5], ctx => { ctx.strokeStyle = '#4a2416'; ctx.lineCap = 'round';
+        for (let p = 1; p < 10; p++) { const z = Math.max(0, (blk[src + p * 3 + 2] + blk[src + p * 3 - 1]) / 2), sa = .22 * Math.exp(-z / hw); if (sa < .015) break;
+          ctx.globalAlpha = al * sa; ctx.lineWidth = Math.max(.6, W * (1.2 + z / hw * .3)); ctx.beginPath(); ctx.moveTo(at[o + 18 + p * 2], at[o + 19 + p * 2]); ctx.lineTo(at[o + 20 + p * 2], at[o + 21 + p * 2]); ctx.stroke(); } });
+      K.f([blk[src + 15], blk[src + 16], blk[src + 17]], ctx => {
         ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-        const seg = (from, to, wk, ink, al) => { ctx.globalAlpha = K.alpha * a * al; ctx.strokeStyle = ink; ctx.lineWidth = Math.max(.35, W * wk); ctx.beginPath(); for (let n = from; n <= to; n++) n === from ? ctx.moveTo(hp[n][0], hp[n][1]) : ctx.lineTo(hp[n][0], hp[n][1]); ctx.stroke(); };
+        const seg = (from, to, wk, ink, sa) => { ctx.globalAlpha = al * sa; ctx.strokeStyle = ink; ctx.lineWidth = Math.max(.35, W * wk); ctx.beginPath(); ctx.moveTo(at[o + from * 2], at[o + from * 2 + 1]); for (let p = from + 1; p <= to; p++) ctx.lineTo(at[o + p * 2], at[o + p * 2 + 1]); ctx.stroke(); };
         // Dark edges, the shaft, and a highlight along the side toward the light; thinner to the tip.
-        for (const [from, to, taper] of [[0, 6, 1], [6, 8, .72], [8, 9, .4]]) { seg(from, to, taper, '#8a6a4c', .55); seg(from, to, taper * .72, '#d8c09c', .8); }
+        seg(0, 6, 1, '#8a6a4c', .55); seg(0, 6, .72, '#d8c09c', .8); seg(6, 8, .72, '#8a6a4c', .55); seg(6, 8, .72 * .72, '#d8c09c', .8); seg(8, 9, .4, '#8a6a4c', .55); seg(8, 9, .4 * .72, '#d8c09c', .8);
         if (W > 2.5) { ctx.save(); ctx.translate(L[0] * W * .18, L[1] * W * .18); seg(0, 7, .2, '#fff4e2', .5 * ease((W - 2.5) / 4)); ctx.restore(); }
         // Close in, the overlapping scales of the cuticle, about 6 µm apart.
         if (W > 14) { ctx.save(); ctx.setLineDash([.8 * k, 5.6 * k]); seg(0, 8, .8, '#6d5038', .22 * ease((W - 14) / 14)); ctx.restore(); }
-      }, h.w * 2);
+      }, hw * 2);
     }
   }
   // Staphylococcus epidermidis: cocci 0.5 to 1.5 µm (Microbe Online) in grape-like heaps on the
@@ -2703,20 +2934,33 @@ const redSizes = (() => {
     return f.pts.map(p => { const t = Math.abs((p[0] - A[0]) * nx + (p[1] - A[1]) * ny) / far, pull = .1 * t * t; return [p[0] + (f.x - p[0]) * pull, p[1] + (f.y - p[1]) * pull, .3 + h * t ** 1.7]; });
   }
 
+  // The few flakes near the middle that lift, each with its lifted outline: worked out once.
+  let LIFTED = null;
+  const liftedFlakes = () => LIFTED ??= flakesIn(-LIFT_R, -LIFT_R, LIFT_R, LIFT_R).filter(f => f.lifted).map(f => { const v = liftedFlake(f);
+    return { f, v, hi: v.reduce((m, p, n) => p[2] > v[m][2] ? n : m, 0), lo: v.reduce((m, p, n) => p[2] < v[m][2] ? n : m, 0) }; });
+
   function skinSurface(B, t, view) {
-    const S = view.S, focal = depthOf(view.C), on = surfaceOn(S, focal), M = planeMap(B, 0);
-    if (on < .01) { if (S < 2 && S > 4e-2) warmUp(); return; }
-    const sight = sightAt(B, view, 0), cap = sight.R * 2.4, box = planeBox(M, view, sight, cap), k = B.px; let K = B.as(B.alpha * on);
+    const S = view.S, focal = depthOf(view.C), on = surfaceOn(S, focal), M = planeMap(B, 0), k = B.px;
+    FADING = false;
+    const sight = sightAt(B, view, 0), cap = sight.R * 2.4, box = planeBox(M, view, sight, cap);
+    // While it arrives over the walker's hand it is a round patch that grows (patchAt); `cover` is
+    // how far the frame will reach over the plane when the patch has to cover it.
+    const cover = sight.R * ARRIVE[3] / S, patch = patchAt(S, cover);
     // Above the plane in focus it is out of focus: drawn small and spread out (a true blur, and cheaper).
-    const blur = surfaceBlur(focal, k), surfaceAlpha = K.alpha;
-    B.f([sight.x, sight.y, 0], ctx => { if (blur < 2) { drawSurface(ctx, M, box, sight, cap, surfaceAlpha); return; }
-      const m = ctx.getTransform(), dev = Math.hypot(m.a, m.b) || 1; blurred(ctx, dev * Math.min(blur, 18), g => drawSurface(g, M, box, sight, cap, 1), 'source-over', surfaceAlpha); }, -.2);
+    const blur = surfaceBlur(focal, k);
+    // Its tiles are painted ahead from the street down, a little every frame (see tilesFrame), until the focus has left the surface.
+    if (PAINT && S < 30 && (on >= .01 || S > DIVE[0])) tilesFrame(S, blur < 2 ? k * DEVPX : k / Math.min(blur, 18), sight, box, cover, on >= .01, M, view.w, view.h);
+    if (on < .01) return;
+    let K = B.as(B.alpha * on);
+    const surfaceAlpha = K.alpha;
+    B.f([sight.x, sight.y, 0], ctx => { if (blur < 2) { drawSurface(ctx, M, box, sight, view.w, view.h, surfaceAlpha, patch, true); return; }
+      const m = ctx.getTransform(), dev = Math.hypot(m.a, m.b) || 1; blurred(ctx, dev * Math.min(blur, 18), g => drawSurface(g, M, box, sight, view.w, view.h, 1), 'source-over', surfaceAlpha); }, -.2);
     // What stands off the surface (hairs, lifting flakes, bacteria) blurs away with it, a little sooner.
     { const crisp = 1 - ease((blur - 1.5) / 6); if (crisp < 1) K = K.as(K.alpha * crisp); }
     // How strongly something `size` µm across shows: from `lo` pixels up, until it is `hi` pixels.
     const lens = (size, lo, hi = 1e5) => ease((size * k - lo) / lo) * (1 - ease((size * k - hi) / hi));
-    drawHairs(B, K, box, S, 1);
-    const hero = hairOf(...RELIEF.HERO);
+    drawHairs(B, K, box, S, 1, patch);
+    const hero = HERO_HAIR ??= hairOf(...RELIEF.HERO);
     K.name(hero.pts[6], 'Vellus hair · fine body hair', { focus: lens(26, 1.2, 400) * focusAt(4e-3, S), leader: true, size: 2e-3 });
     K.name([...RELIEF.FURROW, -10], 'Skin furrow · 20 to 100 µm deep', { focus: lens(60, 2, 800) * focusAt(3e-3, S), leader: true, size: 1.5e-3 });
     K.name([...RELIEF.PORE, 0], 'Sweat pore', { focus: lens(40, 2.5, 600) * focusAt(2e-3, S), leader: true, size: 1e-3 });
@@ -2724,10 +2968,8 @@ const redSizes = (() => {
     const fp = FLAKE * k, lift = ease((fp - 6) / 10);
     if (lift > .01 && PAINT) {
       const L = light2();
-      for (const f of flakesIn(-LIFT_R, -LIFT_R, LIFT_R, LIFT_R)) {
-        if (!f.lifted) continue;
-        const v = liftedFlake(f), sv = v.map(p => K.pl.s([p[0] - L[0] * p[2] * .9, p[1] - L[1] * p[2] * .9, .05])), pv = v.map(K.pl.s);
-        const hi = v.reduce((m, p, n) => p[2] > v[m][2] ? n : m, 0), lo = v.reduce((m, p, n) => p[2] < v[m][2] ? n : m, 0);
+      for (const { f, v, hi, lo } of liftedFlakes()) {
+        const sv = v.map(p => K.pl.s([p[0] - L[0] * p[2] * .9, p[1] - L[1] * p[2] * .9, .05])), pv = v.map(K.pl.s);
         K.f([f.x, f.y, .1], ctx => { ctx.globalAlpha = K.alpha * lift * .3; ctx.fillStyle = '#5a2c1c'; ctx.beginPath(); sv.forEach((p, n) => n ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.fill(); });
         K.f([f.x, f.y, 2], ctx => {
           const c = skinColor(f.x, f.y), gr = ctx.createLinearGradient(pv[lo][0], pv[lo][1], pv[hi][0], pv[hi][1]);
@@ -2753,6 +2995,7 @@ const redSizes = (() => {
       if (!n) K.name(add(cl[0], [0, 0, 1.4]), 'Staphylococcus epidermidis · about 1 µm', { focus: bugs * focusAt(8e-5, S), leader: true, size: 1.2e-5, priority: true });
     }
   }
+  let HERO_HAIR = null;
 
   // Dermal papillae: the main one beside the dividing cell, with others about 60 to 90 µm off.
   const PAPILLA = [-23, 2], PAPILLAE = [[-23, 2, 20], [-52, -44, 18], [-38, 52, 21], [74, 42, 19]];
@@ -3756,9 +3999,6 @@ const redSizes = (() => {
     if (PRESS) { ctx.save(); for (const p of picks) if (p.marker>.04 && !written.has(p.text)) { ctx.globalAlpha = .75*p.marker; ctx.fillStyle = redInk.PLATE; ctx.beginPath(); ctx.arc(p.x, p.y, 4.5, 0, TAU); ctx.fill(); redInk.dot(ctx, p.x, p.y, .9*p.marker); } ctx.restore(); }
     // The grid's square, in the corner.
     if (grid && grid.show > .05 && !o.only) redInk.note(ctx, 'Grid ' + lengthName(grid.step), w - redInk.margin(w), redInk.room.top + 10, grid.show * .8, 'right', redInk.DIM);
-    // The skin's fade layer is a full-size canvas: give it back to the browser when this frame did not need it.
-    if (LAYER && !layerUsed && LAYER.width > 1) LAYER.width = LAYER.height = 1;
-    layerUsed = false;
     if (HAZE && !hazeUsed && HAZE.width > 1) HAZE.width = HAZE.height = 1;
     hazeUsed = false;
     return view.bee;
@@ -3778,5 +4018,7 @@ const redSizes = (() => {
     zoom(ctx, w, h, W, 2.2, null, { centre: P.centre, only: ['pair', 'nucleosome'], measured: ['pair'] });
   }
 
-  return { zoom, still, layout, short, first, pick, named, referenceAt, STOPS, explorerStops, SIZES, THINGS, centreAt, busy };
+  return { zoom, still, layout, short, first, pick, named, referenceAt, STOPS, explorerStops, SIZES, THINGS, centreAt, busy, skinTone: SKIN_TONE.slice(),
+    // For the tests: how the skin's tiles stand (kept, waiting, painted so far, the longest a frame spent painting, squares drawn with no tile).
+    skinTiles: () => ({ kept: TILES.size, waiting: WANT.filter(w => !TILES.has(tileKey(w[0], w[1], w[2]))).length, painting: !!JOB, ...TILE_STATS }) };
 })();

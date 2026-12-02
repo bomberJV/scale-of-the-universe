@@ -2527,6 +2527,10 @@ const redSizes = (() => {
   // at their edges), worked out on a coarse grid, lit, and laid under crisp lines where the grid
   // is too coarse for them.
   let SCRATCH = null, SCRATCH_IMAGE = null;
+  // Chrome only records what is drawn on a canvas and rasterizes it when the canvas is first used, so
+  // tiles painted ahead would all be rasterized in the one frame that first lays them: drawing one
+  // pixel of the tile onto itself makes it do that work now, in the painter's own time.
+  const rasterNow = g => { g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.drawImage(g.canvas, 0, 0, 1, 1, 0, 0, 1, 1); g.restore(); };
   // e^−x for x from 0 to 8, by table (4096 steps, blended): the troughs' profile is asked for a hundred thousand times a tile.
   const EXPN = (() => { const t = new Float64Array(4098); for (let n = 0; n < 4098; n++) t[n] = Math.exp(-n / 512); return t; })();
   const expn = x => { const u = x * 512, n = u | 0; return n >= 4096 ? Math.exp(-x) : EXPN[n] + (EXPN[n + 1] - EXPN[n]) * (u - n); };
@@ -2634,20 +2638,20 @@ const redSizes = (() => {
       if (b % 16 === 15 && spent()) yield;
     }
     sc.putImageData(im, 0, 0); g.imageSmoothingEnabled = true; g.drawImage(SCRATCH, .5, .5, N, N, x0, y0, size, size);
-    g.lineCap = 'round'; g.lineJoin = 'round';
+    g.lineCap = 'round'; g.lineJoin = 'round'; rasterNow(g);
     if (spent()) yield;
     // Corneocytes, once they are a few pixels across.
     const fp = FLAKE / texel;
     if (fp > 7) {
       const fl = [], fj0 = Math.floor((y0 - FLAKE) / FLAKE_ROW), fj1 = Math.ceil((y1 + FLAKE) / FLAKE_ROW), edgeA = ease((fp - 7) / 14), full = ease((fp - 18) / 14);
-      for (let j = fj0; j <= fj1; j++) { for (let i = Math.floor((x0 - FLAKE) / FLAKE) - 1, i1 = Math.ceil((x1 + FLAKE) / FLAKE); i <= i1; i++) fl.push(flakeAt(i, j)); if (spent()) yield; }
+      for (let j = fj0; j <= fj1; j++) for (let i = Math.floor((x0 - FLAKE) / FLAKE) - 1, i1 = Math.ceil((x1 + FLAKE) / FLAKE); i <= i1; i++) { fl.push(flakeAt(i, j)); if (fl.length % 8 === 0 && spent()) yield; }
       fl.sort((a, b) => a.order - b.order);
       if (full < 1) {
         // Their outlines: each flake owns three of its six sides.
         const p = new Path2D(); for (const f of fl) { p.moveTo(f.cell[5][0], f.cell[5][1]); for (let k = 0; k < 3; k++) p.lineTo(f.cell[k][0], f.cell[k][1]); }
         g.lineWidth = Math.max(.5, texel * .7);
         g.strokeStyle = `rgba(105,58,40,${(.1 * edgeA * (1 - full)).toFixed(3)})`; g.stroke(p);
-        g.save(); g.translate(L[0] * texel * .8, L[1] * texel * .8); g.strokeStyle = `rgba(255,238,224,${(.07 * edgeA * (1 - full)).toFixed(3)})`; g.stroke(p); g.restore();
+        g.save(); g.translate(L[0] * texel * .8, L[1] * texel * .8); g.strokeStyle = `rgba(255,238,224,${(.07 * edgeA * (1 - full)).toFixed(3)})`; g.stroke(p); g.restore(); rasterNow(g);
         if (spent()) yield;
       }
       if (full > 0) {
@@ -2663,21 +2667,23 @@ const redSizes = (() => {
         }
         if (spent()) yield;
         g.lineWidth = 3.6; g.strokeStyle = `rgba(70,30,18,${(.05 * full).toFixed(3)})`; g.stroke(cast);
-        g.lineWidth = 1.5; g.strokeStyle = `rgba(70,30,18,${(.08 * full).toFixed(3)})`; g.stroke(cast);
+        g.lineWidth = 1.5; g.strokeStyle = `rgba(70,30,18,${(.08 * full).toFixed(3)})`; g.stroke(cast); rasterNow(g);
+        if (spent()) yield;
         // Each flake tilted and cupped a little its own way: lighter toward the light at its raised
         // rim, darker away from it, over whatever lies under it.
-        let done = 0; g.globalCompositeOperation = 'soft-light';
+        // (A few at a time, fewer the larger they are on the tile.)
+        let done = 0; const few = Math.max(1, Math.round(6000 / (fp * fp))); g.globalCompositeOperation = 'soft-light';
         for (const f of fl) {
           if (f.lifted && fp > 16) continue;
           const v = 128 + f.tilt * 36, r = FLAKE * .55, gr = g.createLinearGradient(f.x + L[0] * r, f.y + L[1] * r, f.x - L[0] * r, f.y - L[1] * r);
           gr.addColorStop(0, `rgb(${Math.round(v + 22)},${Math.round(v + 22)},${Math.round(v + 22)})`); gr.addColorStop(.35, `rgb(${Math.round(v)},${Math.round(v)},${Math.round(v)})`); gr.addColorStop(1, `rgb(${Math.round(v - 20)},${Math.round(v - 20)},${Math.round(v - 20)})`);
           g.globalAlpha = full * .7; g.fillStyle = gr; g.beginPath(); for (let k = 0; k < f.pts.length; k++) k ? g.lineTo(f.pts[k][0], f.pts[k][1]) : g.moveTo(f.pts[k][0], f.pts[k][1]); g.closePath(); g.fill();
-          if (++done % 12 === 0 && spent()) yield;
+          if (++done % few === 0) { rasterNow(g); g.globalCompositeOperation = 'soft-light'; if (spent()) yield; }
         }
         if (fp > 50) { const pat = grainOf(g); pat.setTransform?.(new DOMMatrix().scale(.35)); g.globalAlpha = .55 * ease((fp - 50) / 60); g.fillStyle = pat; g.fillRect(x0, y0, size, size); }
         g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
         g.lineWidth = Math.max(.3, texel * .8); g.strokeStyle = `rgba(100,52,34,${(.26 * full).toFixed(3)})`; g.stroke(dark);
-        g.lineWidth = Math.max(.38, texel * .9); g.strokeStyle = `rgba(255,243,232,${(.22 * full).toFixed(3)})`; g.stroke(lit);
+        g.lineWidth = Math.max(.38, texel * .9); g.strokeStyle = `rgba(255,243,232,${(.22 * full).toFixed(3)})`; g.stroke(lit); rasterNow(g);
         if (spent()) yield;
       }
     }
@@ -2687,7 +2693,7 @@ const redSizes = (() => {
       const st = F[n + 6], w = 9 + 36 * st; if (w > step * .9) continue;
       const k = Math.min(5, Math.floor(st * 6)); bands[k].moveTo(F[n], F[n + 1]); bands[k].lineTo(F[n + 2], F[n + 3]); bands[k].moveTo(F[n + 2], F[n + 3]); bands[k].lineTo(F[n + 4], F[n + 5]); used.add(k);
     }
-    for (const k of used) { const st = (k + .5) / 6, w = 9 + 36 * st; g.lineWidth = Math.max(texel * .8, w * .55); g.strokeStyle = `rgba(96,48,32,${((.04 + .16 * st) * Math.min(1, w * .55 / texel) * (1 - ease((w / step - .3) / .6))).toFixed(3)})`; g.stroke(bands[k]); }
+    for (const k of used) { const st = (k + .5) / 6, w = 9 + 36 * st; g.lineWidth = Math.max(texel * .8, w * .55); g.strokeStyle = `rgba(96,48,32,${((.04 + .16 * st) * Math.min(1, w * .55 / texel) * (1 - ease((w / step - .3) / .6))).toFixed(3)})`; g.stroke(bands[k]); rasterNow(g); if (spent()) yield; }
     // The openings of pores and follicles, when they are big enough to see into.
     for (let n = 0; n < pits.length; n += 3) {
       const cx = pits[n], cy = pits[n + 1], r = pits[n + 2] === 9 ? 4.5 : 11;
@@ -2697,6 +2703,7 @@ const redSizes = (() => {
         g.fillStyle = gr; g.beginPath(); g.arc(cx, cy, r * 1.6, 0, TAU); g.fill();
       }
     }
+    rasterNow(g);
   }
   // ── the tiles ──
   // Level L is 2^L tiles across 32.8 mm, each 256 pixels with a gutter; level 1 is the coarsest.
@@ -2708,7 +2715,7 @@ const redSizes = (() => {
   let tileFrame = 0, JOB = null, WANT = [], MISSING = [], lacking = 0, FADING = false, FADE_STEP = .1, tileClock = 0;
   // Device pixels to a CSS pixel on the frame's canvas: the page's cap until the first frame drawn says.
   let DEVPX = Math.min(1.65, (typeof devicePixelRatio === 'number' && devicePixelRatio) || 1);
-  const TILE_STATS = { painted: 0, slices: 0, worst: 0, bare: 0 };
+  const TILE_STATS = { painted: 0, turns: 0, long: 0, worst: 0, bare: 0 };
   const tileKey = (L, i, j) => L * 1e8 + (i + 5000) * 1e4 + (j + 5000), LEAD = .25;
   // Safari counts every canvas against a small memory budget and frees one only when it is
   // resized: no more tiles than this are kept, a few spare canvases are reused, the rest emptied at once.
@@ -2749,7 +2756,7 @@ const redSizes = (() => {
       if (spent()) break;
     }
     DEADLINE = Infinity;
-    lastTurn = performance.now(); const took = lastTurn - t0; TILE_STATS.slices++; if (took > TILE_STATS.worst) TILE_STATS.worst = took;
+    lastTurn = performance.now(); const took = lastTurn - t0; TILE_STATS.turns++; if (took > 8) TILE_STATS.long++; if (took > TILE_STATS.worst) TILE_STATS.worst = took;
     return stalled;
   }
   // Whether a square of the plane mapped by M (from (x, y), T wide) shows at all in the part of the
@@ -4089,6 +4096,7 @@ const redSizes = (() => {
   }
 
   return { zoom, still, layout, short, first, pick, named, referenceAt, STOPS, explorerStops, SIZES, THINGS, centreAt, busy, skinTone: SKIN_TONE.slice(),
-    // For the tests: how the skin's tiles stand (kept, waiting, painted so far, the longest a frame spent painting, squares drawn with no tile).
-    skinTiles: () => ({ kept: TILES.size, waiting: WANT.filter(w => !TILES.has(tileKey(w[0], w[1], w[2]))).length, painting: !!JOB, ...TILE_STATS }) };
+    // For the tests: how the skin's tiles stand (kept; lacking in the last frame drawn; asked for and not yet painted; painted so far;
+    // the turns of painting, those over 8 ms and the longest; squares drawn with no tile).
+    skinTiles: () => ({ kept: TILES.size, lacking: lacking, waiting: WANT.filter(w => !TILES.has(tileKey(w[0], w[1], w[2]))).length, painting: !!JOB, ...TILE_STATS }) };
 })();

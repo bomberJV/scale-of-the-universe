@@ -120,16 +120,16 @@ class Painter {
   px(c, size) { return c[2] > this.near ? size * this.F / c[2] : 1e5; }
   // Light a point with camera-space normal (nx, ny, nz) at c into out[o..o+2].
   light(base, b, nx, ny, nz, c0, c1, c2, mat, specK, out, o) {
-    const vl = Math.hypot(c0, c1, c2) || 1, vx = -c0 / vl, vy = -c1 / vl, vz = -c2 / vl, K = this.key, Fl = this.fill, U = this.up;
+    const vl = Math.sqrt(c0 * c0 + c1 * c1 + c2 * c2) || 1, vx = -c0 / vl, vy = -c1 / vl, vz = -c2 / vl, K = this.key, Fl = this.fill, U = this.up;
     const nk = nx * K[0] + ny * K[1] + nz * K[2], nf = nx * Fl[0] + ny * Fl[1] + nz * Fl[2], nu = nx * U[0] + ny * U[1] + nz * U[2];
-    let hx = K[0] + vx, hy = K[1] + vy, hz = K[2] + vz; const hl = Math.hypot(hx, hy, hz) || 1;
+    let hx = K[0] + vx, hy = K[1] + vy, hz = K[2] + vz; const hl = Math.sqrt(hx * hx + hy * hy + hz * hz) || 1;
     const nh = (nx * hx + ny * hy + nz * hz) / hl, spec = nh > 0 ? mat.spec * specK * nh ** mat.gloss : 0;
     const nv = nx * vx + ny * vy + nz * vz, rim = mat.rim * (1 - (nv > 0 ? nv : 0)) ** 3, fill = nf > 0 ? nf : 0, sky = .5 + .5 * nu, w = mat.wrap, N = this.night;
     // The Sun: wrapped diffuse as for the lamps, and its own highlight.
     let ns = 0, specS = 0;
     if (this.day) {
       const S = this.sun; ns = nx * S[0] + ny * S[1] + nz * S[2];
-      let gx = S[0] + vx, gy = S[1] + vy, gz = S[2] + vz; const gl = Math.hypot(gx, gy, gz) || 1;
+      let gx = S[0] + vx, gy = S[1] + vy, gz = S[2] + vz; const gl = Math.sqrt(gx * gx + gy * gy + gz * gz) || 1;
       const ng = (nx * gx + ny * gy + nz * gz) / gl; specS = ng > 0 && ns > 0 ? mat.spec * specK * ng ** mat.gloss : 0;
     }
     const SI = this.sunInk, SK = this.skyInk, GI = this.groundInk;
@@ -149,13 +149,13 @@ class Painter {
     const { nS, nT, wrap, P, N: Nl } = m, cols = wrap ? nT : nT + 1, rows = nS + 1, NV = rows * cols;
     if (!m.C || m.C.length !== NV * 3) {
       m.C = new Float64Array(NV * 3); m.S = new Float64Array(NV * 2); m.Nc = new Float64Array(NV * 3); m.L = new Float64Array(NV * 3); m.lf = new Uint8Array(NV);
-      m.seen = new Int32Array(NV); m.quads = new Array(nS * nT); m.turn = 0; bounds(m);
+      m.seen = new Int32Array(NV); m.quads = new Array(nS * nT); m.css = new Array(NV).fill(null); m.turn = 0; bounds(m);
     }
     // Points and quads of this turn carry its number: nothing is cleared between frames.
     const turn = m.turn = m.turn + 1 | 0, grow = Math.abs(shear) + 1e-9;
     m.fr = fr; m.shear = shear; m.kept = 0;
     if (this.outside(fr, m.ball, 0, grow)) return m;
-    const C = m.C, S = m.S, Nc = m.Nc, L = m.L, lf = m.lf, seen = m.seen, quads = m.quads, blocks = m.blocks, nbT = m.nbT, show = m.show;
+    const C = m.C, S = m.S, Nc = m.Nc, L = m.L, lf = m.lf, seen = m.seen, quads = m.quads, blocks = m.blocks, nbT = m.nbT, show = m.show, css = m.css;
     for (let k = 0, n = show.length; k < n; k++) show[k] = this.outside(fr, blocks, 4 * k, grow) ? 0 : 1;
     const { o, X, Y, Z } = fr, F = this.F, cx = this.cx, cy = this.cy;
     const o0 = o[0], o1 = o[1], o2 = o[2], X0 = X[0], X1 = X[1], X2 = X[2], Y0 = Y[0], Y1 = Y[1], Y2 = Y[2], Z0 = Z[0], Z1 = Z[1], Z2 = Z[2];
@@ -173,14 +173,15 @@ class Painter {
     const inner = mat.inner, innerRows = m.innerRows, rowBias = m.rowBias, texMask = m.texMask && m.texAlpha > 0 ? m.texMask : null, texAlpha = m.texAlpha;
     const gain = this.gain, flat = mat.flat || null;
     const lit = (k, back) => {
-      const want = back ? 2 : 1; if (lf[k] === want) return; lf[k] = want;
+      const want = back ? 2 : 1; if (lf[k] === want) return; lf[k] = want; css[k] = null;
       const sg = back ? -1 : 1;
       this.light(back ? inner : ink, back ? 0 : 3 * k, sg * Nc[3 * k], sg * Nc[3 * k + 1], sg * Nc[3 * k + 2], C[3 * k], C[3 * k + 1], C[3 * k + 2], mat, spec && !back ? spec[k] : 1, L, 3 * k);
       if (!gain) return;
       L[3 * k] *= gain[0]; L[3 * k + 1] *= gain[1]; L[3 * k + 2] *= gain[2];
       // The back of the lead hand evens out to the skin's tone, from the point the explorer goes in at.
       if (flat && !back) {
-        let f = (flat.reach - Math.hypot(P[3 * k] - flat.x, P[3 * k + 1] - flat.y, P[3 * k + 2] - flat.z)) / flat.band;
+        const dx = P[3 * k] - flat.x, dy = P[3 * k + 1] - flat.y, dz = P[3 * k + 2] - flat.z;
+        let f = (flat.reach - Math.sqrt(dx * dx + dy * dy + dz * dz)) / flat.band;
         if (f > 0) { if (f > 1) f = 1; const to = flat.to; L[3 * k] += (to[0] - L[3 * k]) * f; L[3 * k + 1] += (to[1] - L[3 * k + 1]) * f; L[3 * k + 2] += (to[2] - L[3 * k + 2]) * f; }
       }
     };
@@ -237,7 +238,7 @@ class Painter {
     for (let n = 0, N = items.length; n < N; n++) {
       const q = items[n];
       if (q.draw) { q.draw(ctx, alpha); ctx.globalAlpha = alpha; continue; }
-      const m = q.m, S = m.S, L = m.L, k0 = q.k0, k1 = q.k1, k2 = q.k2, k3 = q.k3;
+      const m = q.m, S = m.S, L = m.L, css = m.css, k0 = q.k0, k1 = q.k1, k2 = q.k2, k3 = q.k3;
       const x0 = S[2 * k0], y0 = S[2 * k0 + 1], x1 = S[2 * k1], y1 = S[2 * k1 + 1], x2 = S[2 * k2], y2 = S[2 * k2 + 1], x3 = S[2 * k3], y3 = S[2 * k3 + 1];
       const mx = x0 / 4 + x1 / 4 + x2 / 4 + x3 / 4, my = y0 / 4 + y1 / 4 + y2 / 4 + y3 / 4;
       const span = Math.max(Math.abs(x0 - mx) + Math.abs(y0 - my), Math.abs(x1 - mx) + Math.abs(y1 - my), Math.abs(x2 - mx) + Math.abs(y2 - my), Math.abs(x3 - mx) + Math.abs(y3 - my));
@@ -251,7 +252,7 @@ class Painter {
         ctx.moveTo(mx + (x0 - mx) * grow, my + (y0 - my) * grow); ctx.lineTo(mx + (x1 - mx) * grow, my + (y1 - my) * grow);
         ctx.lineTo(mx + (x2 - mx) * grow, my + (y2 - my) * grow); ctx.lineTo(mx + (x3 - mx) * grow, my + (y3 - my) * grow);
         ctx.fill();
-      } else { tri(ctx, L, x0, y0, x1, y1, x2, y2, 3 * k0, 3 * k1, 3 * k2); tri(ctx, L, x0, y0, x2, y2, x3, y3, 3 * k0, 3 * k2, 3 * k3); }
+      } else { tri(ctx, L, css, x0, y0, x1, y1, x2, y2, k0, k1, k2); tri(ctx, L, css, x0, y0, x2, y2, x3, y3, k0, k2, k3); }
       if (q.tex > .01) { ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(x3, y3); texture(ctx, q, alpha); }
     }
     ctx.restore();
@@ -277,20 +278,22 @@ function bounds(m) {
 // (mitred, at most 2.5 pixels) and neighbours overlap: left in GX, GY.
 let GX = 0, GY = 0;
 function grown(x, y, px, py, qx, qy) {
-  let ux = px - x, uy = py - y, vx = qx - x, vy = qy - y; const lu = Math.hypot(ux, uy) || 1, lv = Math.hypot(vx, vy) || 1;
+  let ux = px - x, uy = py - y, vx = qx - x, vy = qy - y; const lu = Math.sqrt(ux * ux + uy * uy) || 1, lv = Math.sqrt(vx * vx + vy * vy) || 1;
   ux /= lu; uy /= lu; vx /= lv; vy /= lv;
-  let bx = ux + vx, by = uy + vy; const lb = Math.hypot(bx, by) || 1; bx /= lb; by /= lb;
+  let bx = ux + vx, by = uy + vy; const lb = Math.sqrt(bx * bx + by * by) || 1; bx /= lb; by /= lb;
   const half = Math.sqrt(Math.max(1e-6, (1 - (ux * vx + uy * vy)) / 2)), d = Math.min(2.5, .5 / half);
   GX = x - bx * d; GY = y - by * d;
 }
-// A triangle with corners a, b, c on screen, lit as L has them at A, B, C.
-function tri(ctx, L, ax, ay, bx, by, cx, cy, A, B, C) {
+// A triangle with corners a, b, c on screen, lit as L has them at points ka, kb, kc. Each point's
+// color is written out once a turn (css), however many triangles meet at it.
+function tri(ctx, L, css, ax, ay, bx, by, cx, cy, ka, kb, kc) {
+  const A = 3 * ka, B = 3 * kb, C = 3 * kc;
   const la = L[A] * .3 + L[A + 1] * .59 + L[A + 2] * .11, lb = L[B] * .3 + L[B + 1] * .59 + L[B + 2] * .11, lc = L[C] * .3 + L[C + 1] * .59 + L[C + 2] * .11;
   const det = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
   if (Math.abs(det) < .05) return;
   ctx.beginPath(); grown(ax, ay, bx, by, cx, cy); ctx.moveTo(GX, GY); grown(bx, by, cx, cy, ax, ay); ctx.lineTo(GX, GY); grown(cx, cy, ax, ay, bx, by); ctx.lineTo(GX, GY);
   let gx = ((lb - la) * (cy - ay) - (lc - la) * (by - ay)) / det, gy = ((bx - ax) * (lc - la) - (cx - ax) * (lb - la)) / det;
-  const gl = Math.hypot(gx, gy);
+  const gl = Math.sqrt(gx * gx + gy * gy);
   if (gl * Math.max(Math.abs(bx - ax) + Math.abs(by - ay), Math.abs(cx - ax) + Math.abs(cy - ay)) < .006) {
     ctx.fillStyle = css3((L[A] + L[B] + L[C]) / 3, (L[A + 1] + L[B + 1] + L[C + 1]) / 3, (L[A + 2] + L[B + 2] + L[C + 2]) / 3); ctx.fill(); return;
   }
@@ -298,10 +301,10 @@ function tri(ctx, L, ax, ay, bx, by, cx, cy, A, B, C) {
   const tb = (bx - ax) * gx + (by - ay) * gy, tc = (cx - ax) * gx + (cy - ay) * gy, t0 = Math.min(0, tb, tc), t1 = Math.max(0, tb, tc), span = t1 - t0 || 1;
   const grad = ctx.createLinearGradient(ax + gx * t0, ay + gy * t0, ax + gx * t1, ay + gy * t1);
   // The corners' colors along the gradient, in order (those level with each other, as given).
-  let ta = 0, tm = tb, tz = tc, ia = A, im = B, iz = C, t, i;
+  let ta = 0, tm = tb, tz = tc, ia = ka, im = kb, iz = kc, t, i;
   if (tm < ta) { t = ta; ta = tm; tm = t; i = ia; ia = im; im = i; }
   if (tz < tm) { t = tm; tm = tz; tz = t; i = im; im = iz; iz = i; if (tm < ta) { t = ta; ta = tm; tm = t; i = ia; ia = im; im = i; } }
-  grad.addColorStop(clamp((ta - t0) / span), ink3(L, ia)); grad.addColorStop(clamp((tm - t0) / span), ink3(L, im)); grad.addColorStop(clamp((tz - t0) / span), ink3(L, iz));
+  grad.addColorStop(clamp((ta - t0) / span), css[ia] || (css[ia] = ink3(L, 3 * ia))); grad.addColorStop(clamp((tm - t0) / span), css[im] || (css[im] = ink3(L, 3 * im))); grad.addColorStop(clamp((tz - t0) / span), css[iz] || (css[iz] = ink3(L, 3 * iz)));
   ctx.fillStyle = grad; ctx.fill();
 }
 // The skin's furrows as a repeating tile in the hand's own millimeters, mapped onto a quad by

@@ -1,4 +1,4 @@
-name: WebKit frame times zooming out
+name: WebKit probes
 on:
   push:
     branches: [probe/bee-memory]
@@ -17,21 +17,17 @@ jobs:
       - run: npx playwright install webkit
       - name: Serve previews
         run: |
-          git worktree add -q /tmp/new 3176cbbe65554ae4956175457feec8e24bdec180
+          git worktree add -q /tmp/new d8f5f68792fa48bb00e130c825f35433ba4e213d
           git worktree add -q /tmp/old 4c7163c7e651c0fb60385785c35ad4b005ea6aaa
           git worktree add -q /tmp/older c9fc164fa23f09be370c81774d88bdc447ba0afc
           (cd /tmp/new && nohup python3 -m http.server 8001 >/dev/null 2>&1 &)
           (cd /tmp/old && nohup python3 -m http.server 8002 >/dev/null 2>&1 &)
           (cd /tmp/older && nohup python3 -m http.server 8003 >/dev/null 2>&1 &)
           sleep 2
-      - name: Latest preview, evening
-        env: { SCALE_TIME: 2026-12-01T23:00:00Z, SCALE_TEST_URL: "http://127.0.0.1:8001/scale/phone.html" }
-        run: node tests/browser/zoom-out-frames.cjs --webkit
-      - name: Night-lights preview, evening
+      - name: Note photos, WebKit
+        env: { SCALE_TEST_URL: "http://127.0.0.1:8001/scale/phone.html" }
+        run: node tests/browser/note-photo.cjs --webkit
+      - name: Note photos, Chromium
         if: always()
-        env: { SCALE_TIME: 2026-12-01T23:00:00Z, SCALE_TEST_URL: "http://127.0.0.1:8002/scale/phone.html" }
-        run: node tests/browser/zoom-out-frames.cjs --webkit
-      - name: Before lights
-        if: always()
-        env: { SCALE_TEST_URL: "http://127.0.0.1:8003/scale/phone.html" }
-        run: node tests/browser/zoom-out-frames.cjs --webkit
+        env: { SCALE_TEST_URL: "http://127.0.0.1:8001/scale/phone.html" }
+        run: npx playwright install chromium >/dev/null && node tests/browser/note-photo.cjs

@@ -7,7 +7,7 @@ permissions:
 jobs:
   probe:
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -15,23 +15,15 @@ jobs:
         with: { node-version: 22 }
       - run: npm install --no-save --package-lock=false playwright@1.56.1
       - run: npx playwright install webkit
-      - name: Serve previews
+      - name: Serve
         run: |
-          git worktree add -q /tmp/new f877ba88a38bbcabd7b1a5ac4df221589c3b5eff
-          git worktree add -q /tmp/old 4c7163c7e651c0fb60385785c35ad4b005ea6aaa
-          git worktree add -q /tmp/older c9fc164fa23f09be370c81774d88bdc447ba0afc
+          git worktree add -q /tmp/new 20385182dfc4d07f8ced3f38fd7e9994f989daef
           (cd /tmp/new && nohup python3 -m http.server 8001 >/dev/null 2>&1 &)
-          (cd /tmp/old && nohup python3 -m http.server 8002 >/dev/null 2>&1 &)
-          (cd /tmp/older && nohup python3 -m http.server 8003 >/dev/null 2>&1 &)
           sleep 2
-      - name: Raw Wikimedia answers
-        run: |
-          for w in 960 500; do curl -s -A "Mozilla/5.0" "https://en.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&origin=*&titles=File:New_york_times_square-terabass.jpg&prop=imageinfo&iiprop=url%7Cextmetadata%7Cmime&iiurlwidth=$w&iiextmetadatafilter=Artist%7CCredit%7CLicenseShortName%7CLicenseUrl" | python3 -m json.tool | head -60; done
-          u=$(curl -s -A "Mozilla/5.0" "https://en.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&titles=File:New_york_times_square-terabass.jpg&prop=imageinfo&iiprop=url&iiurlwidth=960" | python3 -c "import sys,json;print(json.load(sys.stdin)['query']['pages'][0]['imageinfo'][0]['thumburl'])"); echo "$u"; curl -s -o /dev/null -w "%{http_code} %{size_download}\n" -A "Mozilla/5.0 (iPhone)" "$u"
-      - name: Note photos, WebKit
+      - name: Load errors, phone file
         env: { SCALE_TEST_URL: "http://127.0.0.1:8001/scale/phone.html" }
-        run: node tests/browser/note-photo.cjs --webkit
-      - name: Note photos, Chromium
+        run: node tests/browser/load-errors.cjs
+      - name: Load errors, module page
         if: always()
-        env: { SCALE_TEST_URL: "http://127.0.0.1:8001/scale/phone.html" }
-        run: npx playwright install chromium >/dev/null && node tests/browser/note-photo.cjs
+        env: { SCALE_TEST_URL: "http://127.0.0.1:8001/scale/index.html" }
+        run: node tests/browser/load-errors.cjs

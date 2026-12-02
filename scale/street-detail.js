@@ -66,7 +66,9 @@ function edgeDistance(u, v) {
   return best;
 }
 // Where the walker's feet, the beagle's round, the basket and the rail's feet are.
-const KEEP_CLEAR = [[-.95, PERCH.v + 1.52, .3], [1.2, PERCH.v + .74, .5], [BASKET.u, BASKET.v, .34]];
+// The pedestrian signal's pole stands at the island's east edge, by the crosswalk's south side.
+export const SIGNAL = Object.freeze({ u: 1.47, v: -6.95 });
+const KEEP_CLEAR = [[-.95, PERCH.v + 1.52, .3], [1.2, PERCH.v + .74, .5], [BASKET.u, BASKET.v, .34], [SIGNAL.u, SIGNAL.v, .16]];
 export function islandFree(u, v, margin = .04) {
   if (!insidePoly(ISLAND, u, v) || edgeDistance(u, v) < margin) return false;
   if (KEEP_CLEAR.some(([a, b, r]) => Math.hypot(u - a, v - b) < r)) return false;
@@ -120,15 +122,15 @@ const SIGNS = ['#ff3fa4', '#3fd6ff', '#ffd23f', '#ffffff', '#ff6a3f'];
 // [kind, u, v, extra]. The plaza furniture stands on the sidewalks (15 m wide here, as the
 // plazas are), clear of the benches, lamps and kiosks city.js already places.
 export const STANDING = (() => {
-  const out = [['steam', STEAM.u, STEAM.v]];
+  const out = [['steam', STEAM.u, STEAM.v], ['signal', SIGNAL.u, SIGNAL.v]];
   for (const side of [-1, 1]) for (const end of [-1, 1]) for (let k = 0; k < 7; k++) out.push(['bollard', side * 9.42, end * (9.9 + k * 1.5)]);
   out.push(['bistro', 11.9, 19.4, 0], ['bistro', 14.3, 21.6, 1], ['bistro', 12.1, 24.1, 2], ['bistro', -12.2, 15.6, 3], ['bistro', -14.4, 18.9, 4], ['bistro', 12.4, -19.5, 5]);
   out.push(['planter', 11.3, 27.6], ['planter', -11.3, 23.2], ['planter', 11.3, -23.4], ['planter', -11.3, -21.0]);
   out.push(['boxes', 10.05, 10.4], ['hydrant', 9.72, 8.98], ['hydrant', -9.72, -9.2]);
   return out;
 })();
-const HALF = { steam: [1.6, 1.6, 3.5], bollard: [.15, .15, .95], bistro: [1, 1, 1], planter: [.8, .8, 1.4], boxes: [.4, .9, 1.2], hydrant: [.3, .3, .8] };
-export const NAMES = { steam: 'Manhole steam', bollard: 'Security bollard', bistro: 'Bistro chair', planter: 'Planter', boxes: 'Newspaper box', hydrant: 'Fire hydrant',
+const HALF = { steam: [1.6, 1.6, 3.5], signal: [.36, .3, 3.3], bollard: [.15, .15, .95], bistro: [1, 1, 1], planter: [.8, .8, 1.4], boxes: [.4, .9, 1.2], hydrant: [.3, .3, .8] };
+export const NAMES = { steam: 'Manhole steam', signal: 'Pedestrian signal', button: 'Push button', bollard: 'Security bollard', bistro: 'Bistro chair', planter: 'Planter', boxes: 'Newspaper box', hydrant: 'Fire hydrant',
   gum: 'Chewing gum', butt: 'Cigarette butt', cap: 'Bottle cap', receipt: 'Receipt', salt: 'Road salt', curb: 'Steel-faced curb', manhole: 'Manhole cover', basin: 'Catch basin', breath: 'Breath', pedestrian: 'Pedestrian', leaf: 'London plane leaf' };
 
 // ── the season and the hour, from normals, not weather ─────────────────────────────────────────
@@ -164,36 +166,97 @@ export function saltSeason(ms) {
 // ── people crossing close behind him ───────────────────────────────────────────────────────────
 // They cross the avenue on the south crosswalk with the walk signal (the avenue's red, the first
 // 40 s of each minute in street-traffic.js), passing round the north end of the island, then wait
-// at the far curb for the next walk signal and cross back. Nobody walks through the island, the
-// walker, his dog or the basket, and none comes near the camera (city.js pushes everyone clear).
-// [lane v, delay s, speed m/s, flip, coat, style]
+// at the far curb for the next walk signal and cross back. Two set off late, in the flashing
+// hand, and are caught by the light: they step up onto the island's north end, wait there for the
+// next walk signal (a short way behind the walker) and go on. Nobody walks through the walker,
+// his dog or the basket, and none comes near the camera (city.js pushes everyone clear).
+// [lane v, delay s, speed m/s, flip, coat, style, late (waits on the island)]
 export const PASSERS = [
+  [-5.3, 32.5, 1.3, 0, '#2b3a4f', { hat: '#c9b48a', scarf: '#8a2f2a', long: true, puffer: true }, true],
+  [-5.76, 33.6, 1.24, 1, '#6b2f36', { hood: true, cup: true, hair: '#1a1410' }, true],
   [-5.9, .6, 1.38, 0, '#1d2230', { bag: '#b08a5a', hat: '#7c2f35' }],
   [-6.4, 2.2, 1.22, 1, '#a9875c', { cup: true, hair: '#3a2a1e' }],
   [-6.9, 4.1, 1.42, 0, '#2a2d2b', { phone: true, hat: '#2c3e5c', long: true }],
-  [-7.3, 1.4, 1.3, 1, '#5b2a30', { bag: '#e8e4da', hair: '#1a1410', long: true }],
-  [-6.1, 6.0, 1.26, 1, '#3c4a5e', { phone: true, hair: '#6b4a2e' }],
-  [-6.7, 5.2, 1.34, 0, '#1a1a1c', { cup: true, hat: '#9a9a98' }],
+  [-7.3, 1.4, 1.3, 1, '#5b2a30', { bag: '#e8e4da', hair: '#1a1410', long: true, puffer: true }],
+  [-6.1, 6.0, 1.26, 1, '#3c4a5e', { phone: true, hair: '#6b4a2e', hood: true }],
+  [-6.7, 5.2, 1.34, 0, '#1a1a1c', { cup: true, hat: '#9a9a98', puffer: true }],
 ];
 const CURB_AT = 10.1;
-/** Where passer k is at a time: u, v, facing (fu, fv), walking amplitude and gait phase. */
+// Distance along a crossing of length D at time t (s), for a walker who speeds up and slows down
+// over `ta` seconds at each end: [distance, speed].
+function stroll(t, D, speed, ta = .8) {
+  const T = D / speed, vmax = D / (T - ta);
+  if (t <= 0) return [0, 0, T];
+  if (t < ta) return [.5 * vmax * t * t / ta, vmax * t / ta, T];
+  if (t < T - ta) return [vmax * (t - ta / 2), vmax, T];
+  if (t < T) return [D - .5 * vmax * (T - t) ** 2 / ta, vmax * (T - t) / ta, T];
+  return [D, 0, T];
+}
+const ISLAND_BACK = REFUGE.back, WAIT_U = [-.6, 1.22];
+/** Where passer k is at a time: u, v, z (on the island's top while waiting there), facing
+ * (fu, fv), walking amplitude and gait phase. */
 export function passerAt(k, time) {
-  const [lane, delay, speed, flip] = PASSERS[k], phase = signalPhase(time), turn = Math.floor((time + 17) / 60);
+  const [lane, delay, speed, flip, , , waitU] = PASSERS[k];
+  if (waitU !== undefined) return lateAt(k, time);
+  const phase = signalPhase(time), turn = Math.floor((time + 17) / 60);
   const dir = (turn + flip) % 2 ? -1 : 1, end = CURB_AT + k * .32, D = 2 * end;
-  const T = D / speed, ta = .8, vmax = D / (T - ta), t = phase - 1 - delay;
-  let s, vel;
-  if (t <= 0) { s = 0; vel = 0; }
-  else if (t < ta) { s = .5 * vmax * t * t / ta; vel = vmax * t / ta; }
-  else if (t < T - ta) { s = vmax * (t - ta / 2); vel = vmax; }
-  else if (t < T) { s = D - .5 * vmax * (T - t) ** 2 / ta; vel = vmax * (T - t) / ta; }
-  else { s = D; vel = 0; }
+  const t = phase - 1 - delay, [s, vel, T] = stroll(t, D, speed);
   const u = dir * (s - end);
   // Round the north end of the island (as city.js routes its own crossers).
   const v = lane + Math.max(0, REFUGE.back + .34 - lane) * (1 - ease((Math.abs(u) - 1.7) / 5));
   // Facing: the way he walks; arrived, he turns over a second to face back across the avenue.
   let a = dir > 0 ? 0 : Math.PI;
   if (t >= T) a += Math.PI * ease((t - T) / 1.2) * (k % 2 ? 1 : -1);
-  return { u, v, fu: Math.cos(a), fv: Math.sin(a), amp: clamp(vel / 1.1), gait: TAU * s / 1.5 + k };
+  return { u, v, z: 0, fu: Math.cos(a), fv: Math.sin(a), amp: clamp(vel / 1.1), gait: TAU * s / 1.5 + k };
+}
+// A late crosser: sets off in the flashing hand, is caught by the light at the island, steps up
+// onto its north end and waits there for the next walk signal, then steps down northward into
+// the crosswalk and crosses the rest of the way. His route is a smooth curve walked at his pace
+// along its length.
+const ROUTES = new Map();
+function route(k, dir) {
+  const key = k * 2 + (dir > 0 ? 1 : 0);
+  if (ROUTES.has(key)) return ROUTES.get(key);
+  const lane = PASSERS[k][0], end = CURB_AT + .3 + k * .25, stopU = dir > 0 ? WAIT_U[0] : WAIT_U[1], stopV = ISLAND_BACK - .3;
+  const pts = [];
+  // In along the crosswalk, then a long, gentle curve up onto the island to his spot.
+  for (let i = 0; i <= 60; i++) { const u = -dir * end + (stopU - dir * 2.2 + dir * end) * i / 60; pts.push([u, lane]); }
+  for (let i = 1; i <= 40; i++) { const f = i / 40, u = stopU - dir * 2.2 * (1 - f); pts.push([u, lane + (stopV - lane) * ease(f) ** 1]); }
+  const stop = pts.length - 1;
+  // Out: down off the island's north edge, turning along the crosswalk, and on to the far curb.
+  const P1 = [stopU + dir * .15, lane], P2 = [stopU + dir * 1.3, lane];
+  for (let i = 1; i <= 24; i++) { const f = i / 24, g1 = 1 - f; pts.push([g1 * g1 * stopU + 2 * g1 * f * P1[0] + f * f * P2[0], g1 * g1 * stopV + 2 * g1 * f * P1[1] + f * f * P2[1]]); }
+  for (let i = 1; i <= 60; i++) { const u = P2[0] + (dir * end - P2[0]) * i / 60; pts.push([u, lane]); }
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  const r = { pts, cum, stop, D1: cum[stop], D: cum[cum.length - 1] };
+  ROUTES.set(key, r);
+  return r;
+}
+function along(r, s) {
+  const { pts, cum } = r;
+  let lo = 0, hi = cum.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (cum[m] <= s) lo = m; else hi = m; }
+  const f = clamp((s - cum[lo]) / Math.max(1e-9, cum[hi] - cum[lo])), a = pts[lo], b = pts[hi];
+  // The way: smoothed over the neighboring segments of the same leg (in to his spot, or out).
+  const out = lo >= r.stop, i0 = Math.max(out ? r.stop : 0, lo - 2), i1 = Math.min(out ? pts.length - 1 : r.stop, hi + 2);
+  return { u: a[0] + (b[0] - a[0]) * f, v: a[1] + (b[1] - a[1]) * f, du: pts[i1][0] - pts[i0][0], dv: pts[i1][1] - pts[i0][1] };
+}
+function lateAt(k, time) {
+  const [, delay, speed, flip] = PASSERS[k];
+  const T0 = time + 17 - delay, round = Math.floor(T0 / 60), tau = T0 - round * 60;
+  const dir = (round + flip) % 2 ? -1 : 1, r = route(k, dir);
+  const go = 60 - delay + 1.4 + .9 * k;                                       // the next walk signal, and his reaction
+  const [s1, v1, T1] = stroll(tau, r.D1, speed), [s2, v2, T2] = stroll(tau - go, r.D - r.D1, speed);
+  const s = s1 + s2, vel = Math.max(v1, v2), p = along(r, s);
+  // The step up and down the curb takes about a third of a second.
+  const z = TOP * ease((ISLAND_BACK + .12 - p.v) / .36);
+  // Facing: along his way while he walks, across the avenue while he stands; back across at the curb.
+  const walking = clamp(vel / speed), l = Math.hypot(p.du, p.dv) || 1;
+  let a = Math.atan2(p.dv / l * walking, dir * (1 - walking) + p.du / l * walking);
+  const done = tau - go - T2;
+  if (done > 0) a += Math.PI * ease(done / 1.2) * (k % 2 ? 1 : -1);
+  return { u: p.u, v: p.v, z, fu: Math.cos(a), fv: Math.sin(a), amp: clamp(vel / 1.1), gait: TAU * s / 1.5 + k, waiting: tau > T1 && tau < go };
 }
 /** Moves a person standing at (u, v) out of the way of a camera standing at (cu, cv): never
  * nearer than half the radius R, smoothly as either moves. (No push can be both continuous and
@@ -208,8 +271,8 @@ export function clearOfCamera(u, v, cu, cv, R = 1.4) {
 }
 
 // ── the steam, as puffs from a cycle ───────────────────────────────────────────────────────────
-const PUFFS = 16, LIFE = 6.2;
-/** The plume's puffs at a time: [u, v, z, radius (m), opacity, turn, tint]. Each is born small and
+const PUFFS = 10, LIFE = 6.8;
+/** The plume's puffs at a time: [u, v, z, radius (m), opacity, shape, tint]. Each is born small and
  * dense at the cover, rises, slows, billows out and thins: none appears or vanishes at once. */
 export function steamPuffs(time) {
   const out = [];
@@ -222,29 +285,34 @@ export function steamPuffs(time) {
     const gust = Math.sin(time * .41 + k * 2.3) * .22 * a + Math.sin(time * 1.1 + k * .7) * .06 * a;
     const lean = .42 * z;                                                       // the northwest wind's lean
     const u = STEAM.u + (hash(seed, 3) - .5) * .4 + side + lean * .7 + gust, v = STEAM.v + (hash(seed, 4) - .5) * .4 + ahead - lean * .5;
-    const r = .22 + 1.05 * a ** .75 * (.8 + .4 * hash(seed, 5)), o = .5 * ease(a / .16) * (1 - a) ** 1.6 * (.75 + .5 * hash(seed, 6));
-    out.push([u, v, z, r, o, hash(seed, 7) * TAU + a * 1.2, Math.floor(hash(seed, 8) * 4)]);
+    const r = .26 + 1.1 * a ** .75 * (.8 + .4 * hash(seed, 5)), o = .62 * ease(a / .16) * (1 - a) ** 1.6 * (.75 + .5 * hash(seed, 6));
+    out.push([u, v, z, r, o, (k + round) % 3, Math.floor(hash(seed, 8) * 4)]);
   }
   // The boil at the cover: a low, wide, steady layer with a slow wobble.
-  out.push([STEAM.u + .05, STEAM.v, .12, .62 + .05 * Math.sin(time * .9), .26 + .05 * Math.sin(time * 1.7), time * .1, 0]);
+  out.push([STEAM.u + .05, STEAM.v, .12, .62 + .05 * Math.sin(time * .9), .3 + .05 * Math.sin(time * 1.7), 0, 0]);
   return out;
 }
-// A soft, lumpy puff (seven overlapping blobs) on a small canvas, one per tint: 96 px each.
+// A soft, lumpy puff (overlapping blobs) on a small canvas: three shapes for each tint, 64 px each
+// (made once; about 16 kB apiece), drawn unturned so each draw is a plain scaled copy.
+const SHAPES = [[[32, 33, 24, .42], [23, 29, 16, .4], [41, 26, 15, .38], [35, 42, 13, .32], [20, 40, 11, .3], [44, 39, 12, .3], [30, 20, 11, .3]],
+  [[32, 32, 23, .42], [42, 30, 16, .4], [24, 25, 14, .36], [27, 42, 14, .34], [43, 42, 11, .3], [34, 19, 12, .3]],
+  [[31, 34, 22, .42], [21, 34, 15, .38], [40, 35, 16, .38], [33, 22, 15, .34], [45, 24, 10, .28], [26, 45, 11, .3]]];
 const SPRITES = new Map();
-function sprite(ink) {
-  let c = SPRITES.get(ink);
+function sprite(ink, shape = 0) {
+  const key = ink + shape;
+  let c = SPRITES.get(key);
   if (c !== undefined) return c;
   c = null;
   if (typeof document !== 'undefined') {
-    c = document.createElement('canvas'); c.width = c.height = 96;
+    c = document.createElement('canvas'); c.width = c.height = 64;
     const g = c.getContext('2d');
-    if (g) for (const [x, y, r, a] of [[48, 50, 36, .42], [34, 44, 24, .4], [61, 39, 22, .38], [52, 63, 20, .32], [30, 60, 16, .3], [66, 58, 18, .3], [45, 30, 17, .3]]) {
+    if (g) for (const [x, y, r, a] of SHAPES[shape]) {
       const gr = g.createRadialGradient(x, y, 0, x, y, r);
       gr.addColorStop(0, ink + Math.round(a * 255).toString(16).padStart(2, '0')); gr.addColorStop(.55, ink + Math.round(a * 110).toString(16).padStart(2, '0')); gr.addColorStop(1, ink + '00');
-      g.fillStyle = gr; g.fillRect(0, 0, 96, 96);
+      g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
     } else c = null;
   }
-  SPRITES.set(ink, c);
+  SPRITES.set(key, c);
   return c;
 }
 // The grain of worn concrete: aggregate specks and mottling on a 128 px tile, laid on the island in
@@ -260,6 +328,17 @@ function grain() {
     for (const [dx, dy] of [[0, 0], [128, 0], [-128, 0], [0, 128], [0, -128]]) { const gr = g.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, r); gr.addColorStop(0, `rgba(${i % 2 ? '0,0,0' : '255,255,255'},${a})`); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, 128, 128); } }
   for (let i = 0; i < 1400; i++) { const v = hash(i, 75); g.fillStyle = v < .5 ? `rgba(0,0,0,${.15 + v * .5})` : `rgba(255,255,255,${(v - .5) * .5})`; const r = .5 + hash(i, 76) * 1.3; g.fillRect(hash(i, 77) * 128, hash(i, 78) * 128, r, r); }
   return GRAIN = c;
+}
+// One pattern per canvas it is drawn on (the street's and the blurred back canvas), made once.
+const PATTERNS = new WeakMap();
+function grainPattern(ctx) {
+  let pat = PATTERNS.get(ctx);
+  if (pat !== undefined) return pat;
+  const img = grain();
+  pat = img && ctx.createPattern && typeof DOMMatrix !== 'undefined' ? ctx.createPattern(img, 'repeat') : null;
+  if (pat && !pat.setTransform) pat = null;
+  PATTERNS.set(ctx, pat);
+  return pat;
 }
 // Lit by the screens at night (warm, magenta, cyan), white by day.
 const NIGHT_TINTS = ['#f2e8dc', '#f6d6ee', '#d6ecfa', '#fbeccf'];
@@ -283,6 +362,9 @@ export function streetDetail(g) {
   function polyAt(points, z) { return g.path(points.map(([u, v]) => at(u, v, z))); }
   const apply = (ctx, a) => { ctx.globalAlpha = g.alpha * g.near * a; };
   const D = {};
+  // Below 0.65 m app.js draws the street out of focus behind the hand: what is finer than the
+  // blur (the concrete's grain) fades out there rather than being drawn and blurred away.
+  const sharp = ease((g.W - .45) / .2);
 
   // The roadway, under the island: asphalt patches, the wet patch by the steam (glossy, the signs
   // in it at night), the manhole covers, the catch basins, gum and butts in the crosswalk.
@@ -355,7 +437,7 @@ export function streetDetail(g) {
     ctx.save();
     ctx.beginPath(); for (const [u, v, r, sq, t] of STAINS) { const pts = []; for (let i = 0; i < 10; i++) { const a = t + i / 10 * TAU; pts.push([u + Math.cos(a) * r, v + Math.sin(a) * r * sq]); } polyAt(pts, TOP + .0005); }
     apply(ctx, .1); ctx.fillStyle = g.thingInk('#1a1c1a', lit); ctx.fill();
-    texture(ctx, ISLAND, TOP + .0004, .4, .55 * (.55 + .45 * night));
+    if (!(globalThis.__skip || '').includes('grain')) texture(ctx, ISLAND, TOP + .0004, .4, .55 * (.55 + .45 * night) * sharp);
     // Joints: a groove and the tooled edge either side.
     if (seen(c, .006) > .25) {
       ctx.beginPath(); for (const [a, b] of JOINTS) g.segment(at(a[0], a[1], TOP + .001), at(b[0], b[1], TOP + .001));
@@ -368,12 +450,12 @@ export function streetDetail(g) {
   // Lays the grain on a ground polygon: one tile per `tile` metres, fitted at the polygon's point
   // nearest the middle of the frame.
   function texture(ctx, poly, z, tile, a) {
-    const img = grain(); if (!img || !ctx.createPattern) return;
-    const pat = ctx.createPattern(img, 'repeat'); if (!pat || !pat.setTransform || typeof DOMMatrix === 'undefined') return;
+    if (a < .01) return;
+    const pat = grainPattern(ctx); if (!pat) return;
     // The ground point under the middle of the frame, kept on the polygon's box.
     let u0 = Infinity, v0 = 0, best = Infinity;
-    for (let i = 0; i <= 8; i++) for (let j = 0; j <= 8; j++) {
-      const u = -1.3 + 2.95 * i / 8, v = -10.12 + 4.04 * j / 8, p = at(u, v, z); if (p[2] <= NEAR * 3) continue;
+    for (let i = 0; i <= 5; i++) for (let j = 0; j <= 5; j++) {
+      const u = -1.3 + 2.95 * i / 5, v = -10.12 + 4.04 * j / 5, p = at(u, v, z); if (p[2] <= NEAR * 3) continue;
       const [x, y] = scr(p), d = Math.hypot(x - w / 2, y - h * .62); if (d < best) { best = d; u0 = u; v0 = v; }
     }
     if (!Number.isFinite(u0)) return;
@@ -513,6 +595,7 @@ export function streetDetail(g) {
   D.draw = (ctx, t) => {
     ctx.save();
     if (t.what === 'steam') steam(ctx);
+    else if (t.what === 'signal') signal(ctx, t);
     else if (t.what === 'bollard') bollard(ctx, t);
     else if (t.what === 'bistro') bistro(ctx, t);
     else if (t.what === 'planter') planter(ctx, t);
@@ -523,24 +606,100 @@ export function streetDetail(g) {
   function steam(ctx) {
     const base = at(STEAM.u, STEAM.v, 1.4), R = seen(base, 2.2);
     if (R < 2) return;
-    const tints = night > .02 ? NIGHT_TINTS.map(sprite) : null, white = day > .02 ? sprite('#f4f6f7') : null;
-    if (!white && !tints) return;
+    if (night <= .02 && day <= .02) return;
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const [u, v, z, r, o, turn, tint] of steamPuffs(g.time)) {
+    const big = Math.min(w, h);
+    for (const [u, v, z, r, o, shape, tint] of steamPuffs(g.time)) {
+      if (o < .01) continue;
       const p = at(u, v, z); if (p[2] <= NEAR * 2) continue;
       const Rp = r * F / p[2] * 1.25; if (Rp < .8) continue;
       const [x, y] = scr(p); if (x < -Rp || x > w + Rp || y < -Rp || y > h + Rp) continue;
-      // Up close a puff thins out, as a cloud does when you are inside it.
-      const thin = 1 - ease((Rp / Math.min(w, h) - .6) / .6);
-      ctx.translate(x, y); ctx.rotate(turn);
-      if (white) { apply(ctx, o * day * .9 * thin); ctx.drawImage(white, -Rp, -Rp, 2 * Rp, 2 * Rp); }
-      if (tints && tints[tint]) { apply(ctx, o * night * thin); ctx.drawImage(tints[tint], -Rp, -Rp, 2 * Rp, 2 * Rp); }
-      ctx.rotate(-turn); ctx.translate(-x, -y);
+      // Up close a puff thins out, as a cloud does when you are inside it; past the frame's
+      // size it is gone, and not drawn.
+      const thin = 1 - ease((Rp / big - .6) / .6);
+      if (thin * o < .01) continue;
+      const white = day > .02 && sprite('#f4f6f7', shape), tinted = night > .02 && sprite(NIGHT_TINTS[tint], shape);
+      if (white) { apply(ctx, o * day * .9 * thin); ctx.drawImage(white, x - Rp, y - Rp, 2 * Rp, 2 * Rp); }
+      if (tinted) { apply(ctx, o * night * thin); ctx.drawImage(tinted, x - Rp, y - Rp, 2 * Rp, 2 * Rp); }
       x0 = Math.min(x0, x - Rp * .6); y0 = Math.min(y0, y - Rp * .6); x1 = Math.max(x1, x + Rp * .6); y1 = Math.max(y1, y + Rp * .6);
     }
     if (x1 > x0) g.mark(x0, y0, x1, y1, NAMES.steam);
     const top = at(STEAM.u + .3, STEAM.v - .2, 2.3), px = 2.3 * F / Math.max(NEAR, top[2]);
     g.label(top, NAMES.steam, ease((px - 50) / 40) * (1 - ease((px / h - .9) / .3)) * (1 - g.below(g.W, .9, 1.6)), true);
+  }
+  // The pedestrian signal on the island: a steel pole, a head facing each way along the
+  // crosswalk with the hand or the walking figure and the countdown, and the push button's box.
+  // Its phases follow the avenue's: walk for the first 12 s of the avenue's red, then the
+  // flashing hand counting down to the avenue's green, then the steady hand.
+  function signal(ctx, t) {
+    const z0 = TOP, lit = g.sunlitAt(t.u, t.v, 1.5), c = at(t.u, t.v, z0 + 1.6), k = F / Math.max(NEAR, c[2]);
+    if (c[2] <= NEAR || 3.2 * k < 2) return;
+    apply(ctx, 1);
+    const steel = '#5d625f';
+    cylinder(ctx, t.u, t.v, z0, z0 + .32, .11, '#4f5451', lit, '#5d625f');     // the base
+    const pole = cylinder(ctx, t.u, t.v, z0 + .3, z0 + 3.25, .07, steel, lit, '#6a6f6c');
+    if (!pole) return;
+    const phase = signalPhase(g.time), walk = phase < 12, red = phase >= 38;
+    // The flashing hand: on and off once a second, each change over a tenth of a second.
+    const flash = walk || red ? 1 : .5 + .5 * clamp(Math.cos(phase * Math.PI * 2) * 5, -1, 1);
+    const count = walk || red ? 0 : Math.ceil(38 - phase);
+    // Heads facing east and west, the far one first.
+    const sides = [1, -1].sort((a, b) => at(t.u + b * .3, t.v, z0 + 2.6)[2] - at(t.u + a * .3, t.v, z0 + 2.6)[2]);
+    for (const sd of sides) head(ctx, t.u, t.v, z0 + 2.38, sd, lit, walk, flash, count, k);
+    // The push button's box, about 1.1 m up, its face parallel to the crosswalk and its arrow
+    // pointing along it (MUTCD 4K): on the pole's south side.
+    if (k > 20) {
+      const bv = t.v - .1, zb = z0 + .98;
+      g.box(t.u - .055, bv - .035, .11, .07, zb + .18, BUTTON, 1, zb);
+      const face = at(t.u, bv - .036, zb + .1), toward = at(t.u, bv - .2, zb + .1)[2] < face[2];
+      if (toward && k > 50) {
+        const [x, y] = scr(face), r = Math.max(.8, .022 * F / face[2]);
+        ctx.fillStyle = g.thingInk('#a7acad', lit); ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+        // The raised arrow on the button, pointing west across the avenue.
+        const [ax, ay] = scr(at(t.u - .016, bv - .037, zb + .1)), [cx2, cy2] = scr(at(t.u + .016, bv - .037, zb + .1));
+        ctx.strokeStyle = g.thingInk('#2a2c2b', lit); ctx.lineWidth = Math.max(.6, .004 * F / face[2]); ctx.beginPath(); ctx.moveTo(cx2, cy2); ctx.lineTo(ax, ay);
+        const hx = (cx2 - ax) * .35, hy = (cy2 - ay) * .35; ctx.moveTo(ax + hx - hy * .8, ay + hy + hx * .8); ctx.lineTo(ax, ay); ctx.lineTo(ax + hx + hy * .8, ay + hy - hx * .8); ctx.stroke();
+        // A small sign above it (the print left illegible).
+        const s0 = at(t.u - .045, bv - .037, zb + .2), s1 = at(t.u + .045, bv - .037, zb + .2), s2 = at(t.u + .045, bv - .037, zb + .32), s3 = at(t.u - .045, bv - .037, zb + .32);
+        ctx.fillStyle = g.thingInk('#e8e6df', lit); ctx.beginPath(); g.path([s0, s1, s2, s3]); ctx.fill();
+      }
+      const [bx, by] = scr(at(t.u, bv, zb + .08)), half = .1 * k;
+      g.mark(bx - half, by - half, bx + half, by + half, NAMES.button);
+    }
+    const [tx, ty] = scr(at(t.u, t.v, z0 + 2.9)), [fx, fy] = scr(at(t.u, t.v, z0));
+    g.mark(Math.min(tx, fx) - .35 * k, ty, Math.max(tx, fx) + .35 * k, fy, NAMES.signal);
+    g.label(at(t.u, t.v, z0 + 3.0), NAMES.signal, ease((3 * k - 60) / 50) * (1 - ease((3 * k / h - 1.1) / .4)) * (1 - g.below(g.W, .9, 1.6)));
+  }
+  // A signal head: a dark housing 45 cm square on a bracket, its face toward +u (sd 1) or -u.
+  function head(ctx, u, v, z, sd, lit, walk, flash, count, k) {
+    const hu = u + sd * .1, face = hu + sd * .21;
+    ctx.strokeStyle = g.thingInk('#3c403e', lit); ctx.lineWidth = Math.max(.6, .04 * k); ctx.beginPath();
+    g.segment(at(u, v, z + .12), at(hu, v, z + .12)); g.segment(at(u, v, z + .34), at(hu, v, z + .34)); ctx.stroke();
+    g.box(Math.min(hu, face), v - .225, .21, .45, z + .46, HOUSING, 1, z);
+    // The face, seen only from its own side.
+    const P = (a, b) => at(face + sd * .002, v + sd * (a - .5) * .4, z + .03 + b * .4);
+    const o = P(0, 0), ex = P(1, 0), ey = P(0, 1);
+    if (o[2] <= NEAR || ex[2] <= NEAR || ey[2] <= NEAR) return;
+    const toward = at(face + sd, v, z + .2)[2] < at(face, v, z + .2)[2];
+    if (!toward) return;
+    const [ox, oy] = scr(o), [ax, ay] = scr(ex), [bx, by] = scr(ey);
+    if (Math.hypot(ax - ox, ay - oy) < 2) return;
+    ctx.save();
+    ctx.transform((ax - ox) / 100, (ay - oy) / 100, (bx - ox) / 100, (by - oy) / 100, ox, oy);
+    // In these units the face is 100 across and 100 up (y up is negative on screen after the flip).
+    ctx.transform(1, 0, 0, -1, 0, 100);
+    ctx.fillStyle = '#0d0e0e'; ctx.fillRect(0, 0, 100, 100);
+    const glow = .35 + .65 * night, base = ctx.globalAlpha;
+    if (walk) { ctx.globalAlpha = base * glow; ctx.fillStyle = '#f4f2ea'; figureGlyph(ctx); }
+    else {
+      ctx.globalAlpha = base * glow * flash; ctx.fillStyle = '#ff7a1f'; handGlyph(ctx);
+      if (count > 0) {
+        ctx.globalAlpha = base * glow; ctx.fillStyle = '#ff8a2a';
+        ctx.font = '700 46px ui-monospace, Menlo, Consolas, monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(String(count).padStart(2, ' '), 74, 52);
+      }
+    }
+    ctx.restore();
   }
   // A vertical cylinder: its outline on screen (flat sides and an elliptical top), lit across.
   function cylinder(ctx, u, v, z0, z1, r, ink, lit, capInk) {
@@ -649,10 +808,10 @@ export function streetDetail(g) {
 
   // People: projected silhouettes. Returns false when city.js should draw its stick figure.
   D.person = (ctx, t) => {
-    const feet = at(t.u, t.v, 0); if (feet[2] <= NEAR * 2) return true;
+    const z0 = t.z || 0, feet = at(t.u, t.v, z0); if (feet[2] <= NEAR * 2) return true;
     const k = F / feet[2], tall = 1.72 * k;
     if (tall < 26) return false;
-    const [fx0, fy0] = scr(feet), headP = at(t.u, t.v, 1.75);
+    const [fx0, fy0] = scr(feet), headP = at(t.u, t.v, z0 + 1.75);
     if (headP[2] <= NEAR) return true;
     const [hx0, hy0] = scr(headP);
     if (Math.max(fx0, hx0) < -tall * .3 || Math.min(fx0, hx0) > w + tall * .3 || Math.max(fy0, hy0) < 0 || Math.min(fy0, hy0) > h + tall * .1) return true;
@@ -660,94 +819,173 @@ export function streetDetail(g) {
     return true;
   };
   function figure(ctx, t, k, tall) {
+    const Z0 = t.z || 0, at = (u, v, z) => g.at(u, v, z + Z0);                // on the island's top while waiting there
     const style = t.style || styleOf(t.id ?? 0), lit = t.sunlit ?? 1, tone = ink => g.thingInk(ink, lit);
     const fu = t.fu ?? 1, fv = t.fv ?? 0, su = fv, sv = -fu;                  // facing, and his right
     const [ru, rv] = g.right, amp = t.amp ?? (t.walking ? 1 : 0), ph = t.gait ?? 0;
     const P = (x, y, z) => at(t.u + fu * x + su * y, t.v + fv * x + sv * y, z);     // x ahead, y to his right
     const S = p => scr(p);
-    // The silhouette's half width at a level: an ellipse a across and b front to back, seen across.
-    const sr = Math.abs(su * ru + sv * rv), fr = Math.abs(fu * ru + fv * rv);
+    // How he is turned to the camera: toward it (1) or away (-1), and which way his face points
+    // across the frame (his facing's share of the camera's right).
+    const toward = -(fu * g.view[0] + fv * g.view[1]), across = fu * ru + fv * rv;
+    // A level's half width across the frame: an ellipse a across his shoulders and b front to
+    // back, seen from the camera's side.
+    const sr = Math.abs(su * ru + sv * rv), fr = Math.abs(across);
     const half = (a, b) => Math.sqrt((a * sr) ** 2 + (b * fr) ** 2);
-    const level = (z, a, b, lean = 0) => { const c = P(lean, 0, z), hw = half(a, b); return [at(t.u + fu * lean - ru * hw, t.v + fv * lean - rv * hw, z), at(t.u + fu * lean + ru * hw, t.v + fv * lean + rv * hw, z), c]; };
-    const opacity = t.opacity ?? 1;
+    const opacity = t.opacity ?? 1, big = tall > 70, fine = tall > 160;
+    // The light comes from one side (the Sun by day, the avenue's screens at night).
+    const lightLeft = g.lightLeft;
+    const coat = tone(t.coat || '#2c2c34'), coatDark = mixHex(coat, '#000000', .38), coatLit = mixHex(coat, '#ffffff', .16);
+    const pants = tone(style.pants || '#1f2229'), boots = tone('#151413');
+    const shade = (x0, x1, ink, dark = .38, light = .14) => {
+      if (!big || Math.abs(x1 - x0) < 2) return ink;
+      const gr = ctx.createLinearGradient(x0, 0, x1, 0), a = mixHex(ink, '#ffffff', light), b = mixHex(ink, '#000000', dark);
+      gr.addColorStop(0, lightLeft ? a : b); gr.addColorStop(.5, ink); gr.addColorStop(1, lightLeft ? b : a);
+      return gr;
+    };
+    // A limb: a run of joints (person-local) with a width at each, drawn as one rounded shape.
+    const limb = (pts, widths, ink) => {
+      const sp = pts.map(p => S(P(...p))), wd = widths.map((wd, i) => Math.max(.6, wd * F / Math.max(NEAR, P(...pts[i])[2]) / 2));
+      const L = [], R = [];
+      for (let i = 0; i < sp.length; i++) {
+        const a = sp[Math.max(0, i - 1)], b = sp[Math.min(sp.length - 1, i + 1)], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1, nx = -dy / l, ny = dx / l;
+        L.push([sp[i][0] + nx * wd[i], sp[i][1] + ny * wd[i]]); R.push([sp[i][0] - nx * wd[i], sp[i][1] - ny * wd[i]]);
+      }
+      let x0 = Infinity, x1 = -Infinity;
+      for (const [x] of [...L, ...R]) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); }
+      ctx.fillStyle = shade(x0, x1, ink); ctx.beginPath();
+      L.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+      const e = sp[sp.length - 1], b0 = sp[0];
+      ctx.arc(e[0], e[1], wd[wd.length - 1], Math.atan2(L[L.length - 1][1] - e[1], L[L.length - 1][0] - e[0]), Math.atan2(R[R.length - 1][1] - e[1], R[R.length - 1][0] - e[0]), true);
+      for (let i = R.length - 1; i >= 0; i--) ctx.lineTo(R[i][0], R[i][1]);
+      ctx.arc(b0[0], b0[1], wd[0], Math.atan2(R[0][1] - b0[1], R[0][0] - b0[0]), Math.atan2(L[0][1] - b0[1], L[0][0] - b0[0]), true);
+      ctx.fill();
+      return sp;
+    };
     ctx.save(); ctx.globalAlpha = g.alpha * opacity; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     // A soft contact shadow.
-    ctx.fillStyle = '#000000'; ctx.globalAlpha = g.alpha * opacity * .22; ctx.beginPath(); g.path(disc(t.u, t.v, .3, 10).map(([u, v]) => at(u, v, .002))); ctx.fill();
+    ctx.fillStyle = '#000000'; ctx.globalAlpha = g.alpha * opacity * .24; ctx.beginPath(); g.path(disc(t.u, t.v, .3, 12).map(([u, v]) => at(u, v, .002))); ctx.fill();
     ctx.globalAlpha = g.alpha * opacity;
-    // Legs and arms, from the gait: each leg swings from the hip, the shin trailing in the swing.
+    // Legs from the gait: each swings from the hip, the shin trailing in the swing.
     const leg = side => {
       const p = ph + (side > 0 ? Math.PI : 0), th = amp * .36 * Math.sin(p), sh = th - amp * .5 * Math.max(0, Math.sin(p - .7));
-      const hip = [0, side * .09, .9], knee = [hip[0] + Math.sin(th) * .45, side * .095, hip[2] - Math.cos(th) * .45], foot = [knee[0] + Math.sin(sh) * .44, side * .1, Math.max(.05, knee[2] - Math.cos(sh) * .44)];
-      return { hip, knee, foot, toe: [foot[0] + .17, side * .1, .04] };
-    };
-    const arm = (side, hold) => {
-      const S0 = [0, side * .2, 1.4];
-      if (hold === 'phone') return { S0, E: [.06, side * .16, 1.1], H: [.27, side * .05, 1.16] };
-      if (hold === 'cup') return { S0, E: [.02, side * .21, 1.1], H: [.28, side * .17, 1.04] };
-      const sw = -side * 0 + amp * .3 * Math.sin(ph + (side > 0 ? 0 : Math.PI)) * (hold === 'bag' ? .4 : 1);
-      const E = [Math.sin(sw) * .3, side * .21, 1.4 - Math.cos(sw) * .3], H = [E[0] + Math.sin(sw + .25) * .27, side * .2, E[2] - Math.cos(sw + .25) * .27];
-      return { S0, E, H };
+      const hip = [0, side * .09, .9], knee = [hip[0] + Math.sin(th) * .45, side * .095, hip[2] - Math.cos(th) * .45], ankle = [knee[0] + Math.sin(sh) * .42, side * .1, Math.max(.08, knee[2] - Math.cos(sh) * .42)];
+      return { hip, knee, ankle, toe: [ankle[0] + .17, side * .1, Math.max(.035, ankle[2] - .05)], heel: [ankle[0] - .05, side * .1, Math.max(.035, ankle[2] - .05)] };
     };
     const holds = { [-1]: style.phone ? 'phone' : null, [1]: style.cup ? 'cup' : style.bag ? 'bag' : null };
+    const arm = (side, hold) => {
+      const S0 = [-.01, side * .19, 1.39];
+      if (hold === 'phone') return { S0, E: [.05, side * .2, 1.1], H: [.26, side * .07, 1.17] };
+      if (hold === 'cup') return { S0, E: [.02, side * .22, 1.1], H: [.28, side * .17, 1.06] };
+      const sw = amp * .3 * Math.sin(ph + (side > 0 ? 0 : Math.PI)) * (hold === 'bag' ? .4 : 1);
+      const E = [Math.sin(sw) * .3, side * .22, 1.39 - Math.cos(sw) * .3], H = [E[0] + Math.sin(sw + .25) * .26, side * .21, E[2] - Math.cos(sw + .25) * .26];
+      return { S0, E, H };
+    };
     const near = side => P(0, side * .2, 1.2)[2];
     const farSide = near(-1) > near(1) ? -1 : 1;
-    const pants = tone(style.pants || '#1f2229'), coat = tone(t.coat || '#2c2c34'), coatDark = mixHex(coat, '#000000', .3);
-    const stroke = (pts, width, ink) => { ctx.strokeStyle = ink; ctx.lineWidth = Math.max(.8, width * k); ctx.beginPath(); for (let i = 0; i < pts.length; i++) { const [x, y] = S(P(...pts[i])); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); } ctx.stroke(); };
-    const drawLeg = (side, shade) => { const L2 = leg(side); stroke([L2.hip, L2.knee, L2.foot], .13, shade ? mixHex(pants, '#000000', .25) : pants); stroke([L2.foot, L2.toe], .095, tone('#141414')); };
-    const drawArm = (side, shade) => {
-      const A = arm(side, holds[side]), ink = shade ? coatDark : mixHex(coat, '#000000', .12);
-      stroke([A.S0, A.E, A.H], .105, ink);
-      const [x, y] = S(P(...A.H)); ctx.fillStyle = tone(style.gloves || '#2a2522'); ctx.beginPath(); ctx.arc(x, y, Math.max(.7, .045 * k), 0, TAU); ctx.fill();
-      carry(ctx, holds[side], A.H, k, tone);
+    const long = style.long, hem = long ? .58 : .8, puff = style.puffer ? 1.18 : 1;
+    const drawLeg = (side, dim) => {
+      const L2 = leg(side), ink = dim ? mixHex(pants, '#000000', .25) : pants;
+      limb([L2.hip, L2.knee, L2.ankle], [.15, .12, .1], ink);
+      limb([L2.heel, L2.ankle, L2.toe], [.1, .11, .09], dim ? mixHex(boots, '#000000', .2) : boots);
     };
-    const carry = (ctx2, what, H, kk, tn) => {
+    const drawArm = (side, dim) => {
+      const A = arm(side, holds[side]), ink = dim ? coatDark : coat;
+      limb([A.S0, A.E, A.H], [.13 * puff, .115 * puff, .1], ink);
+      // The cuff, and a gloved hand.
+      const [x, y] = S(P(...A.H)), r = Math.max(.7, .045 * k);
+      ctx.fillStyle = tone(style.gloves || '#262220'); ctx.beginPath(); ctx.ellipse(x, y, r, r * 1.15, 0, 0, TAU); ctx.fill();
+      carry(holds[side], A.H);
+    };
+    const carry = (what, H) => {
       if (what === 'bag') {
-        const top = [H[0], H[1], H[2] - .06], hw = half(.06, .17);
-        const L3 = (p, o) => S(at(t.u + fu * H[0] + su * H[1] + ru * o, t.v + fv * H[0] + sv * H[1] + rv * o, p));
-        const A = L3(top[2], -hw), B = L3(top[2], hw), C = L3(top[2] - .4, hw * 1.05), D2 = L3(top[2] - .4, -hw * 1.05);
-        ctx2.fillStyle = tn(style.bag); ctx2.beginPath(); ctx2.moveTo(...A); ctx2.lineTo(...B); ctx2.lineTo(...C); ctx2.lineTo(...D2); ctx2.closePath(); ctx2.fill();
-        if (kk > 60) { ctx2.strokeStyle = mixHex(tn(style.bag), '#000000', .35); ctx2.lineWidth = Math.max(.6, .008 * kk); const [hx, hy] = S(P(...H)); ctx2.beginPath(); ctx2.moveTo(A[0] * .7 + B[0] * .3, A[1]); ctx2.lineTo(hx, hy); ctx2.lineTo(A[0] * .3 + B[0] * .7, B[1]); ctx2.stroke(); }
+        const hw = half(.07, .18), top = H[2] - .06;
+        const Lq = (z, o) => S(at(t.u + fu * H[0] + su * H[1] + ru * o, t.v + fv * H[0] + sv * H[1] + rv * o, z));
+        const A = Lq(top, -hw), B = Lq(top, hw), C = Lq(top - .38, hw * 1.05), D2 = Lq(top - .38, -hw * 1.05);
+        ctx.fillStyle = shade(Math.min(A[0], D2[0]), Math.max(B[0], C[0]), tone(style.bag), .3, .1); ctx.beginPath(); ctx.moveTo(...A); ctx.lineTo(...B); ctx.lineTo(...C); ctx.lineTo(...D2); ctx.closePath(); ctx.fill();
+        if (k > 60) { ctx.strokeStyle = mixHex(tone(style.bag), '#000000', .35); ctx.lineWidth = Math.max(.6, .008 * k); const [hx, hy] = S(P(...H)); ctx.beginPath(); ctx.moveTo(A[0] * .7 + B[0] * .3, A[1]); ctx.lineTo(hx, hy); ctx.lineTo(A[0] * .3 + B[0] * .7, B[1]); ctx.stroke(); }
       } else if (what === 'cup') {
-        const [x0, y0] = S(P(H[0] + .01, H[1], H[2] - .06)), [x1, y1] = S(P(H[0] + .01, H[1], H[2] + .09)), r0 = .04 * kk, r1 = .047 * kk;
-        ctx2.fillStyle = tn('#ece9e1'); ctx2.beginPath(); ctx2.moveTo(x0 - r0, y0); ctx2.lineTo(x1 - r1, y1); ctx2.lineTo(x1 + r1, y1); ctx2.lineTo(x0 + r0, y0); ctx2.closePath(); ctx2.fill();
-        if (kk > 50) { ctx2.fillStyle = tn('#8d6040'); const ym = (y0 + y1) / 2; ctx2.fillRect(x0 - r0 * 1.05, ym - .02 * kk, (r0 + r1) * 1.05, .04 * kk); ctx2.fillStyle = tn('#2a2826'); ctx2.fillRect(x1 - r1, y1 - .012 * kk, 2 * r1, .014 * kk); }
+        const [x0, y0] = S(P(H[0] + .01, H[1], H[2] - .055)), [x1, y1] = S(P(H[0] + .01, H[1], H[2] + .055)), r0 = .03 * k, r1 = .045 * k;
+        ctx.fillStyle = tone('#ece9e1'); ctx.beginPath(); ctx.moveTo(x0 - r0, y0); ctx.lineTo(x1 - r1, y1); ctx.lineTo(x1 + r1, y1); ctx.lineTo(x0 + r0, y0); ctx.closePath(); ctx.fill();
+        if (k > 50) { ctx.fillStyle = tone('#a57a4e'); const ym = y0 * .55 + y1 * .45; ctx.fillRect(x0 - r0 * 1.2, ym - .025 * k, (r0 + r1) * 1.1, .05 * k); ctx.fillStyle = tone('#f3f1ec'); ctx.fillRect(x1 - r1 * 1.05, y1 - .014 * k, 2.1 * r1, .016 * k); }
       } else if (what === 'phone') {
         const [x, y] = S(P(H[0] + .02, H[1], H[2] + .05));
-        ctx2.fillStyle = '#101214'; ctx2.fillRect(x - .035 * kk, y - .07 * kk, .07 * kk, .14 * kk);
-        if (fu * g.view[0] + fv * g.view[1] < .2 && night > .1) { ctx2.globalAlpha *= .9; ctx2.fillStyle = '#cfe4ff'; ctx2.fillRect(x - .028 * kk, y - .06 * kk, .056 * kk, .12 * kk); ctx2.globalAlpha = g.alpha * opacity; }
+        ctx.fillStyle = '#101214'; ctx.fillRect(x - .035 * k, y - .07 * k, .07 * k, .14 * k);
+        if (toward < .2 && night > .1) { ctx.globalAlpha *= .9; ctx.fillStyle = '#cfe4ff'; ctx.fillRect(x - .028 * k, y - .06 * k, .056 * k, .12 * k); ctx.globalAlpha = g.alpha * opacity; }
       }
     };
     // Back to front: the far arm and leg, the near leg, the coat, the near arm, the head.
-    if (tall > 45) drawArm(farSide, true);
+    if (tall > 40) drawArm(farSide, true);
     drawLeg(farSide, true); drawLeg(-farSide, false);
-    const long = style.long, hem = long ? .56 : .8;
-    const rows = [level(1.47, .1, .08), level(1.41, .21, .12), level(1.22, .19, .13, .01), level(1.0, .18, .13), level(hem, long ? .24 : .19, long ? .16 : .13)];
-    const outline = [...rows.map(r => r[0]), ...rows.slice().reverse().map(r => r[1])].map(S);
-    let fill = coat;
-    if (tall > 70) {
-      // Lit from the side toward the light (the Sun by day, the avenue's screens at night).
-      const [x0] = outline[2], [x1] = outline[outline.length - 3], gr = ctx.createLinearGradient(x0, 0, x1, 0), lightLeft = g.lightLeft;
-      gr.addColorStop(0, lightLeft ? mixHex(coat, '#ffffff', .12) : coatDark); gr.addColorStop(.55, coat); gr.addColorStop(1, lightLeft ? coatDark : mixHex(coat, '#ffffff', .12));
-      fill = gr;
+    // The coat: lofted through levels, smoothly, its shoulders rounded and its hem a little full.
+    const rows = [[1.5, .07, .06], [1.47, .15, .1], [1.42, .215, .12], [1.33, .215, .13], [1.15, .19, .13], [.98, .19, .13], [hem, long ? .24 : .2, long ? .17 : .14]]
+      .map(([z, a, b]) => { const hw = half(a * puff, b * puff); return [at(t.u - ru * hw, t.v - rv * hw, z), at(t.u + ru * hw, t.v + rv * hw, z)]; });
+    const left = rows.map(r => S(r[0])), right = rows.map(r => S(r[1]));
+    const smooth = pts => { ctx.lineTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length - 1; i++) ctx.quadraticCurveTo(pts[i][0], pts[i][1], (pts[i][0] + pts[i + 1][0]) / 2, (pts[i][1] + pts[i + 1][1]) / 2); ctx.lineTo(...pts[pts.length - 1]); };
+    let x0 = Infinity, x1 = -Infinity; for (const [x] of [...left, ...right]) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); }
+    ctx.fillStyle = shade(x0, x1, coat); ctx.beginPath(); ctx.moveTo(...left[0]); smooth(left); smooth(right.slice().reverse()); ctx.closePath(); ctx.fill();
+    if (big) {
+      // The hem's shadow, and for a puffer the quilting's stitched lines across it.
+      ctx.save(); ctx.clip();
+      ctx.strokeStyle = coatDark; ctx.globalAlpha = g.alpha * opacity * .5;
+      if (style.puffer) for (let z = hem + .12; z < 1.42; z += .13) {
+        const hw = half(.21 * puff, .14 * puff), a = S(at(t.u - ru * hw, t.v - rv * hw, z)), b = S(at(t.u + ru * hw, t.v + rv * hw, z)), m = S(P(Math.sign(toward) * .14, 0, z - .015));
+        ctx.lineWidth = Math.max(.7, .012 * k); ctx.beginPath(); ctx.moveTo(...a); ctx.quadraticCurveTo(m[0], m[1], b[0], b[1]); ctx.stroke();
+      }
+      // The front's opening (a zip or buttons) toward the camera.
+      if (toward > .15) { const a = S(P(.14 * puff, 0, 1.44)), b = S(P((long ? .17 : .14) * puff, 0, hem + .02)); ctx.globalAlpha = g.alpha * opacity * .6 * ease((toward - .15) / .3); ctx.lineWidth = Math.max(.7, .012 * k); ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke(); }
+      ctx.restore();
     }
-    ctx.fillStyle = fill; ctx.beginPath(); outline.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath(); ctx.fill();
-    // Toward the camera: the coat's front edge and a scarf; from behind, just the collar.
-    const facing = fu * g.view[0] + fv * g.view[1] < 0;                          // facing the camera
-    if (tall > 60) {
-      if (facing) { stroke([[.13, 0, 1.38], [.15, 0, hem + .02]], .012, coatDark); }
-      const scarf = style.scarf || (style.hat || '#5a5f66');
-      stroke([[0, -.08, 1.47], [.03, 0, 1.45], [0, .08, 1.47]], .07, tone(scarf));
+    if (tall > 40) drawArm(-farSide, false);
+    // The scarf or collar, then the head.
+    const H0 = P(0, 0, 1.6), [hx, hy] = S(H0), hr = Math.max(.7, .095 * k), hv = Math.max(.8, .118 * k);
+    const neck = tone(style.scarf || (style.hood ? t.coat || '#2c2c34' : mixHex(style.hat || '#5a5f66', '#000000', .1)));
+    { const a = S(P(0, 0, 1.47)); ctx.fillStyle = neck; ctx.beginPath(); ctx.ellipse(a[0], a[1] - .02 * k, half(.1, .09) * k * 1.05, .055 * k, 0, 0, TAU); ctx.fill(); }
+    const skin = tone(style.skin || SKINS[(t.id ?? 0) % SKINS.length]), hair = tone(style.hair || '#241a14');
+    // The face's side on screen: which way his nose points, and how much of his face shows.
+    const side = across >= 0 ? 1 : -1, profile = 1 - Math.abs(toward), face = clamp(toward * 1.4 + .3);
+    if (style.hood) {
+      // A hood up: round the head, open at the face.
+      ctx.fillStyle = shade(hx - hr * 1.3, hx + hr * 1.3, coat); ctx.beginPath(); ctx.ellipse(hx - side * profile * hr * .12, hy - hv * .05, hr * 1.32, hv * 1.22, 0, 0, TAU); ctx.fill();
     }
-    if (tall > 45) drawArm(-farSide, false);
-    // The head.
-    const H0 = P(0, 0, 1.6), [hx, hy] = S(H0), hr = .095 * k, hv = .118 * k;
-    ctx.fillStyle = tone(style.skin || SKINS[(t.id ?? 0) % SKINS.length]); ctx.beginPath(); ctx.ellipse(hx, hy, Math.max(.7, hr), Math.max(.8, hv), 0, 0, TAU); ctx.fill();
-    const hair = tone(style.hair || '#241a14');
-    if (!facing) { ctx.fillStyle = hair; ctx.beginPath(); ctx.ellipse(hx, hy + hv * .05, hr * 1.02, hv * .95, 0, 0, TAU); ctx.fill(); }
-    if (style.hat) { ctx.fillStyle = tone(style.hat); ctx.beginPath(); ctx.ellipse(hx, hy - hv * .38, hr * 1.06, hv * .7, 0, Math.PI, TAU); ctx.lineTo(hx + hr * 1.06, hy - hv * .15); ctx.lineTo(hx - hr * 1.06, hy - hv * .15); ctx.fill(); }
-    else if (facing) { ctx.fillStyle = hair; ctx.beginPath(); ctx.ellipse(hx, hy - hv * .3, hr * 1.04, hv * .72, 0, Math.PI * 1.02, TAU * .99); ctx.fill(); }
+    let headInk = skin;
+    if (big) { const gr = ctx.createRadialGradient(hx + (lightLeft ? -1 : 1) * hr * .35, hy - hv * .3, hr * .1, hx, hy, hv * 1.1); gr.addColorStop(0, mixHex(skin, '#ffffff', .12)); gr.addColorStop(1, mixHex(skin, '#000000', .3)); headInk = gr; }
+    if (face > .02 || profile > .3) {
+      ctx.fillStyle = headInk; ctx.beginPath(); ctx.ellipse(hx, hy, hr, hv, 0, 0, TAU); ctx.fill();
+      // The nose, standing off the face's side in profile.
+      if (big && profile > .2 && toward > -.6) { ctx.beginPath(); ctx.moveTo(hx + side * hr * .9, hy - hv * .15); ctx.lineTo(hx + side * hr * (1.06 + .1 * profile), hy + hv * .14); ctx.lineTo(hx + side * hr * .88, hy + hv * .2); ctx.fillStyle = skin; ctx.fill(); }
+    }
+    // Hair over the back and top of the head: the head's outline clips a shape shifted toward
+    // the back of his head, all of it when he faces away.
+    if (!style.hood) {
+      const back = clamp(.5 - toward * .6);
+      ctx.save(); ctx.beginPath(); ctx.ellipse(hx, hy, hr * 1.04, hv * 1.03, 0, 0, TAU); ctx.clip();
+      // How much of the head's width, from the back, the hair covers on screen.
+      const cover = clamp(back * .85 + profile * .2), edge = hx + side * hr * (2 * cover - 1);
+      ctx.fillStyle = hair; ctx.beginPath();
+      ctx.ellipse(edge - side * hr * 1.2, hy - hv * .05, hr * 1.2, hv * 1.1, 0, 0, TAU);
+      ctx.ellipse(hx, hy - hv * .66, hr * 1.1, hv * .52, 0, 0, TAU);
+      ctx.fill(); ctx.restore();
+      // An ear in profile.
+      if (big && profile > .4 && back < .9) { ctx.fillStyle = mixHex(skin, '#000000', .12); ctx.beginPath(); ctx.ellipse(hx - side * hr * .12, hy + hv * .05, hr * .17, hv * .22, 0, 0, TAU); ctx.fill(); }
+    }
+    // The face's features toward the camera, faint, once big enough to tell.
+    if (fine && face > .05) {
+      const fx = hx + side * profile * hr * .45, ink = mixHex(skin, '#000000', .55);
+      ctx.globalAlpha = g.alpha * opacity * ease((tall - 160) / 80) * face;
+      ctx.fillStyle = ink;
+      for (const e of [-1, 1]) { const ex = fx + e * hr * .36 * (1 - profile * .6); if (profile > .55 && e === -side) continue; ctx.beginPath(); ctx.ellipse(ex, hy - hv * .05, hr * .1, hv * .06, 0, 0, TAU); ctx.fill(); }
+      ctx.strokeStyle = ink; ctx.lineWidth = Math.max(.6, .006 * k); ctx.beginPath(); ctx.moveTo(fx - hr * .2, hy + hv * .5); ctx.lineTo(fx + hr * .2, hy + hv * .5); ctx.stroke();
+      ctx.globalAlpha = g.alpha * opacity;
+    }
+    if (style.hat && !style.hood) {
+      // A knitted hat: the crown and its turned-up cuff.
+      const hat = tone(style.hat);
+      ctx.fillStyle = shade(hx - hr, hx + hr, hat, .3, .12); ctx.beginPath(); ctx.ellipse(hx, hy - hv * .34, hr * 1.08, hv * .74, 0, Math.PI, TAU); ctx.lineTo(hx + hr * 1.08, hy - hv * .12); ctx.lineTo(hx - hr * 1.08, hy - hv * .12); ctx.closePath(); ctx.fill();
+      if (big) { ctx.fillStyle = mixHex(hat, '#000000', .18); ctx.fillRect(hx - hr * 1.09, hy - hv * .36, hr * 2.18, hv * .24); }
+    }
     // Breath on a cold evening.
-    if (g.breath > .02 && tall > 60) breath(ctx, [t.u + fu * .12, t.v + fv * .12, 1.56], [fu, fv], (t.id ?? 0) * 1.7);
+    if (g.breath > .02 && tall > 60) breath(ctx, [t.u + fu * .12, t.v + fv * .12, 1.56 + Z0], [fu, fv], (t.id ?? 0) * 1.7);
     ctx.restore();
     const [, fy] = S(P(0, 0, 0));
     g.mark(hx - .3 * k, hy - hv * 1.2, hx + .3 * k, fy, NAMES.pedestrian);
@@ -755,7 +993,7 @@ export function streetDetail(g) {
   // A breath: a small cloud from the mouth every 3.6 s (about 16 breaths a minute), carried
   // forward a little and gone in under two seconds.
   function breath(ctx, [mu, mv, mz], [fu, fv], seed) {
-    const img = sprite(night > .5 ? '#d9dde2' : '#f2f4f5');
+    const img = sprite(night > .5 ? '#d9dde2' : '#f2f4f5', Math.floor(seed) % 3);
     if (!img || g.breath < .02) return;
     const base = ctx.globalAlpha;
     for (const back of [0, 1]) {
@@ -773,10 +1011,27 @@ export function streetDetail(g) {
   }
   D.breath = breath;
   // Timing, for tuning (tests and the coordinator's frame-time check): set globalThis.__sdTime = { ms: 0 }.
+  const SKIP = globalThis.__skip || '';
+  if (SKIP) for (const key of Object.keys(D)) { const f = D[key]; if (SKIP.includes(key)) D[key] = key === 'person' ? () => true : () => {}; else if (key === 'draw') D.draw = (ctx, t) => SKIP.includes(t.what) ? undefined : f(ctx, t); }
   const T = globalThis.__sdTime;
   if (T) for (const key of Object.keys(D)) { const f = D[key]; D[key] = (...a) => { const t0 = performance.now(); try { return f(...a); } finally { T.ms += performance.now() - t0; } }; }
   return D;
 }
+// The symbols of a pedestrian signal (MUTCD): an upraised hand and a walking figure, in the
+// face's units (100 across), drawn on the left half as on New York's countdown signals.
+function handGlyph(ctx) {
+  ctx.beginPath(); ctx.moveTo(20, 28); ctx.lineTo(18, 48); ctx.lineTo(12, 58); ctx.lineTo(16, 61); ctx.lineTo(24, 54);
+  for (const [x, top] of [[26, 82], [33, 86], [40, 84], [46, 78]]) { ctx.lineTo(x - 2.6, top - 4); ctx.lineTo(x, top); ctx.lineTo(x + 2.6, top - 4); ctx.lineTo(x + 2.6, 60); }
+  ctx.lineTo(48, 44); ctx.lineTo(44, 28); ctx.closePath(); ctx.fill();
+}
+function figureGlyph(ctx) {
+  ctx.beginPath(); ctx.arc(31, 82, 6, 0, TAU); ctx.fill();
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = ctx.fillStyle;
+  ctx.lineWidth = 9; ctx.beginPath(); ctx.moveTo(30, 72); ctx.lineTo(28, 50); ctx.stroke();
+  ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(28, 50); ctx.lineTo(18, 28); ctx.moveTo(28, 50); ctx.lineTo(34, 38); ctx.lineTo(42, 26);
+  ctx.moveTo(30, 69); ctx.lineTo(20, 58); ctx.lineTo(16, 48); ctx.moveTo(30, 69); ctx.lineTo(40, 60); ctx.lineTo(44, 50); ctx.stroke();
+}
+const HOUSING = ['#1b1c1b', '#222322', '#161716', '#1e1f1e', '#2a2b2a'], BUTTON = ['#3a3d3c', '#444746', '#323534', '#3d403f', '#4d5150'];
 const GRANITE = ['#8a857d', '#97928a', '#7c776f', '#857f77', '#a19c94'];
 const BOX_BLUE = ['#2d5a92', '#3466a3', '#264d7d', '#2a5487', '#3d70ad'], BOX_RED = ['#a9382d', '#b9423a', '#8f2f26', '#a03530', '#c44d43'], BOX_CREAM = ['#cfc9b9', '#dcd6c6', '#bdb7a8', '#c8c2b2', '#e4dfd1'];
 const SKINS = ['#c99c7a', '#8d5a3c', '#e0b394', '#6b4430', '#b98564', '#f0c8aa'];

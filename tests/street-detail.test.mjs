@@ -4,7 +4,7 @@
 // show only in their season.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { NAMES, STANDING, steamPuffs, passerAt, PASSERS, clearOfCamera, islandFree, breathShows, saltSeason, leafSeason, typicalAir } from '../scale/street-detail.js';
+import { NAMES, STANDING, SIGNAL, steamPuffs, passerAt, PASSERS, clearOfCamera, islandFree, breathShows, saltSeason, leafSeason, typicalAir } from '../scale/street-detail.js';
 import { noteFor } from '../scale/notes.js';
 import { dogWalk } from '../scale/dog-walker.js';
 import { BASKET } from '../scale/litter-basket.js';
@@ -30,17 +30,33 @@ test('the steam rises and thins continuously: no puff appears, vanishes or jumps
 
 test('people crossing behind him move smoothly and keep clear of the island and everyone on it', () => {
   const inIsland = (u, v) => u > PERCH.left - .3 && u < PERCH.right + .95 && v > REFUGE.front - .05 && v < REFUGE.back + .1;
+  let waited = 0;
   for (let k = 0; k < PASSERS.length; k++) {
+    const late = PASSERS[k][6] === true;
     let prev = passerAt(k, 0);
     for (let t = .05; t < 240; t += .05) {
       const p = passerAt(k, t);
       assert.ok(Math.hypot(p.u - prev.u, p.v - prev.v) < .1, `passer ${k} jumps at ${t.toFixed(2)} s`);
+      assert.ok(Math.abs(p.z - prev.z) < .03, `passer ${k} jumps up or down at ${t.toFixed(2)} s`);
       assert.ok(Math.abs(p.fu - prev.fu) + Math.abs(p.fv - prev.fv) < .3, `passer ${k} turns at once at ${t.toFixed(2)} s`);
-      assert.ok(!inIsland(p.u, p.v), `passer ${k} walks onto the island at ${t.toFixed(2)} s`);
+      // Only the late crossers step onto the island, and only onto its north end, standing on its top.
+      if (!late) assert.ok(!inIsland(p.u, p.v), `passer ${k} walks onto the island at ${t.toFixed(2)} s`);
+      else if (inIsland(p.u, p.v)) assert.ok(p.v > REFUGE.back - .45, `passer ${k} goes too far onto the island at ${t.toFixed(2)} s`);
+      if (p.waiting) { waited++; assert.ok(Math.abs(p.z - REFUGE.height) < 1e-6, `passer ${k} waits off the island's top`); }
       const { walker, dog } = dogWalk(t);
-      for (const [u, v, r] of [[walker.u, walker.v, .6], [dog.u, dog.v, .6], [BASKET.u, BASKET.v, .5]]) assert.ok(Math.hypot(p.u - u, p.v - v) > r, `passer ${k} walks into someone at ${t.toFixed(2)} s`);
+      for (const [u, v, r] of [[walker.u, walker.v, .6], [dog.u, dog.v, .6], [BASKET.u, BASKET.v, .5], [SIGNAL.u, SIGNAL.v, .4]]) assert.ok(Math.hypot(p.u - u, p.v - v) > r, `passer ${k} walks into someone at ${t.toFixed(2)} s`);
       prev = p;
     }
+  }
+  assert.ok(waited > 0, 'someone waits on the island');
+});
+
+test('the two late crossers never share a spot on the island', () => {
+  const late = PASSERS.map((p, k) => p[6] === true ? k : -1).filter(k => k >= 0);
+  assert.equal(late.length, 2);
+  for (let t = 0; t < 240; t += .1) {
+    const [a, b] = late.map(k => passerAt(k, t));
+    assert.ok(Math.hypot(a.u - b.u, a.v - b.v) > .45, `the late crossers meet at ${t.toFixed(1)} s`);
   }
 });
 
@@ -65,9 +81,16 @@ test('the litter lies on the island, clear of the walker, his dog and the basket
   assert.ok(!islandFree(3, -7), 'off the island');
 });
 
-test('standing things stand on the sidewalks or the roadway, never on the island', () => {
+test('standing things stand on the sidewalks or the roadway; only the signal stands on the island, clear of everyone', () => {
   for (const [kind, u, v] of STANDING) {
     if (kind === 'steam') continue;
+    if (kind === 'signal') {
+      assert.ok(u > PERCH.left - .2 && u < PERCH.right + .89 && v > REFUGE.front && v < REFUGE.back, 'the signal stands on the island');
+      const { walker, dog } = dogWalk(0);
+      for (const [a, b, r] of [[walker.u, walker.v, 1], [dog.u, dog.v, 1], [BASKET.u, BASKET.v, .8]]) assert.ok(Math.hypot(u - a, v - b) > r, 'the signal stands clear');
+      assert.ok(!islandFree(u, v), 'no litter under the pole');
+      continue;
+    }
     assert.ok(Math.abs(u) > 9, `${kind} at ${u}, ${v} is in the roadway`);
   }
 });

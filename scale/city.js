@@ -801,7 +801,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         if (opacity <= .001) continue;
         const p = passerAt(k, time);
         const [pu, pv] = cam[2] < 3 ? clearOfCamera(p.u, p.v, cu, cv) : [p.u, p.v];
-        things.push({ kind: 'person', id: 1000 + k, u: pu, v: pv, fu: p.fu, fv: p.fv, amp: p.amp, gait: p.gait, walking: p.amp > .05, coat: PASSERS[k][4], style: PASSERS[k][5], opacity,
+        things.push({ kind: 'person', id: 1000 + k, u: pu, v: pv, z: p.z, fu: p.fu, fv: p.fv, amp: p.amp, gait: p.gait, walking: p.amp > .05, coat: PASSERS[k][4], style: PASSERS[k][5], opacity,
           phase: k, sunlit: L.sun > .002 ? sunlitAt(pu, pv, 1.2, L, 1) : 1 });
       }
       const pair = dogWalk(time);

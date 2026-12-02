@@ -441,6 +441,10 @@ const POSES = {
     thumb: [[-.088, -.020, -.004], [-.050, -.047, -.010], [-.024, -.050, -.024], [-.006, -.046, -.034]] },
   relaxed: { flex: [[26, 44, 22], [30, 50, 24], [34, 54, 26], [38, 58, 28]],
     thumb: [[-.088, -.020, -.004], [-.052, -.046, -.012], [-.026, -.054, -.020], [-.006, -.056, -.024]] },
+  // Round a paper cup about 8 cm across (CUP below): the fingers curl round its far side, the
+  // thumb round its near side on the index finger's, the palm against it.
+  cup: { flex: [[48, 20, 18], [51, 22, 22], [47, 22, 20], [41, 16, 14]],
+    thumb: [[-.088, -.022, -.004], [-.064, -.040, -.028], [-.064, -.046, -.058], [-.052, -.046, -.084]] },
 };
 // The back of the hand from under the cuff to the knuckles: half-width, half-thickness above
 // and below its middle line, the knuckles of the metacarpal heads and the extensor tendons.
@@ -838,9 +842,12 @@ const SHOE_MAT = { wrap: [.2, .2, .2], spec: .04, gloss: 10, rim: .12, glow: .02
 // into the cuff).
 const UPPER_TB = tube([[0, 0, 0], [UPPER * .45, 0, 0], [UPPER, 0, 0]], [[.064, .061], [.057, .055], [.052, .051]], [0, 1, 0], { samples: 24 });
 const FORE_TB = tube([[-.36, 0, 0], [-.27, 0, .001], [-.104, 0, .003]], [[.049, .048], [.05, .047], [.045, .041]], [0, 1, 0], { capEnd: false, samples: 24 });
-const RIGHT_E = [-.045, .03, -.3], RIGHT_C = [-.052, -.035, -.535];
+// His right arm holds a cup of coffee in front of him: the upper arm hangs a little forward, the
+// elbow bent so the forearm comes forward and in, a little above level (shoulder to elbow 30 cm,
+// elbow to the cuff 25.5 cm).
+const RIGHT_E = [-.035, -.05, -.296], RIGHT_C = [.012, -.298, -.262];
 const RIGHT_TB = tube([[0, 0, 0], mix3([0, 0, 0], RIGHT_E, .45), RIGHT_E, mix3(RIGHT_E, RIGHT_C, .35), RIGHT_C],
-  [[.064, .061], [.057, .055], [.049, .048], [.05, .047], [.045, .041]], [0, 1, 0], { capEnd: false, fillet: 1.2, samples: 48 });
+  [[.064, .061], [.057, .055], [.049, .048], [.05, .047], [.045, .041]], [1, 0, 0], { capEnd: false, fillet: 1.2, samples: 48 });
 function sleeveMesh(tb, k, n, { shoulder = false, cuff = false } = {}) {
   const sCuff = cuff ? 1 - .05 / tb.L : 2, nS = cut(n, k, 6);
   const m = tubeMesh(tb, nS, cut(20, k, 9), (s, t) => s > sCuff ? mix3(JACKET_DARK, JACKET_INK, .3) : mix3(JACKET_INK, JACKET_DARK, .25 * clamp(-Math.cos(t * TAU))));
@@ -855,15 +862,48 @@ function sleeveMesh(tb, k, n, { shoulder = false, cuff = false } = {}) {
 const upperSleeve = k => cached('upperSleeve' + k, () => sleeveMesh(UPPER_TB, k, 16, { shoulder: true }));
 const foreSleeve = k => cached('foreSleeve' + k, () => sleeveMesh(FORE_TB, k, 16, { cuff: true }));
 const rightSleeve = k => cached('rightSleeve' + k, () => sleeveMesh(RIGHT_TB, k, 32, { shoulder: true, cuff: true }));
-// The arm that hangs at his right side, swinging a little with his sway, the hand relaxed and
-// its back turned out. Shoulder to elbow 30.5 cm, elbow to the cuff 26 cm.
+// The arm that holds the cup, swinging a little with his sway; the hand's back turned out to his
+// right, its knuckles' line about upright, so the cup stands up in it.
 function rightArm(actor) {
-  const { sway } = actor, time = actor.time ?? 0, swing = .045 * Math.sin(time * .98 + .5);
+  const { sway } = actor, time = actor.time ?? 0, swing = .02 * Math.sin(time * .98 + .5);
   const S = [-.19 + sway, .012, 1.385], c = Math.cos(swing), s = Math.sin(swing);
   const rot = p => [p[0], p[1] * c - p[2] * s, p[1] * s + p[2] * c];
   const E = add(S, rot(RIGHT_E)), C = add(S, rot(RIGHT_C));
-  const a = unit3(add(unit3(sub(C, E)), [0, -.1, 0])), n0 = [-1, .2, .05], n = unit3(sub(n0, mul(a, dot(n0, a)))), b = cross3(n, a);
+  const a = unit3(add(unit3(sub(C, E)), [0, 0, -.08])), n0 = [-1, -.08, -.2], n = unit3(sub(n0, mul(a, dot(n0, a)))), b = cross3(n, a);
   return { S, E, C, swing, H: { a, b, n, origin: sub(add(C, mul(a, .104)), mul(n, .003)) } };
+}
+// A plain paper hot cup, 12 fl oz: about 9 cm across the rim, 6 cm across the base and 11 cm
+// tall, with a corrugated card sleeve round its middle and a white sip lid; no print on any of it.
+// [radius, height] up its profile from the middle of the base to the middle of the lid, in the
+// cup's frame (z up its axis, 0 at the grip).
+const CUP = [[0, -.066], [.029, -.066], [.03, -.062], [.034, -.032], [.0355, -.03], [.0385, .012], [.0375, .014], [.042, .036], [.044, .044], [.0455, .046],
+  [.047, .048], [.047, .056], [.044, .058], [.041, .06], [.04, .066], [.03, .068], [.012, .068], [0, .068]];
+const CUP_SLEEVE = [-.031, .013];
+function cupMesh(k) {
+  return cached('cup' + k, () => {
+    const n = CUP.length - 1, cum = [0];
+    for (let i = 1; i <= n; i++) cum.push(cum[i - 1] + Math.hypot(CUP[i][0] - CUP[i - 1][0], CUP[i][1] - CUP[i - 1][1]));
+    const at = s => { const d = s * cum[n]; let i = 1; while (i < n && cum[i] < d) i++; const f = (d - cum[i - 1]) / Math.max(1e-9, cum[i] - cum[i - 1]); return [lerp(CUP[i - 1][0], CUP[i][0], f), lerp(CUP[i - 1][1], CUP[i][1], f)]; };
+    const nS = Math.max(14, Math.round(34 * k)), nT = cut(28, k, 10), A = new Float64Array((nS + 1) * 3);
+    return grid((s, t) => { const [r, z] = at(s), th = t * TAU; return [r * Math.cos(th), r * Math.sin(th), z]; }, nS, nT, true, (s, t, p) => {
+      const z = p[2];
+      if (z > .046) return CUP_LID;
+      if (z >= CUP_SLEEVE[0] && z <= CUP_SLEEVE[1] && Math.hypot(p[0], p[1]) > .03) return mix3(CUP_CARD, CUP_CARD_DARK, .25 * Math.abs(z - (CUP_SLEEVE[0] + CUP_SLEEVE[1]) / 2) / .022);
+      return z < -.064 ? mix3(CUP_PAPER, [.6, .58, .55], .3) : CUP_PAPER;
+    }, { A });
+  });
+}
+const CUP_PAPER = rgb('#efebe2'), CUP_CARD = rgb('#a57a4e'), CUP_CARD_DARK = rgb('#8d6640'), CUP_LID = rgb('#f3f1ec');
+const PAPER = { wrap: [.35, .3, .28], spec: .05, gloss: 10, rim: .1, glow: .03 };
+// The cup in his right hand, its axis along the knuckles' line (up), held against the palm.
+function paintCup(pt, H) {
+  const o = add(add(add(H.origin, mul(H.a, -.014)), mul(H.b, .006)), mul(H.n, -.061));
+  const up = unit3(H.b), x = unit3(sub(H.a, mul(up, dot(H.a, up)))), y = cross3(up, x);
+  const fr = pt.frame(o, x, y, up), c = pt.cam(fr, [0, 0, 0]), px = pt.px(c, .13);
+  if (px < 1.5) return;
+  if (px < 8) { const p = pt.scr(c); pt.item(c[2], ctx => { ctx.fillStyle = '#e9e5dc'; ctx.fillRect(p[0] - px * .3, p[1] - px * .45, px * .6, px * .9); }); return; }
+  const k = detailFor(px * 3);
+  pt.mesh(fr, cupMesh(k), PAPER);
 }
 // His head, turned 24° toward the dog and tipped 12° down. 23.6 cm from chin to crown, 15 cm
 // across and 19.5 cm front to back (ANSUR II means).
@@ -1071,8 +1111,9 @@ export function drawWalker(ctx, actor, at, scr, near, focal, w, h, alpha) {
     arms.push({ tb: RIGHT_TB, m, shoulder: true, cuff: true, elbow: RIGHT_TB.jointS[2] });
   }
   paintHead(pt, actor, pt.px(pt.cam(body, [sway, -.02, 1.65]), .236));
-  // The hand at his side, relaxed, and the one round the lead.
-  paintHand(pt, RH, 'relaxed', -1, false);
+  // The hand round his coffee cup, and the one round the lead.
+  paintHand(pt, RH, 'cup', -1, false);
+  paintCup(pt, RH);
   paintHand(pt, H, 'fist', 1, false);
   paintClothes(pt, B, arms, tall);
   if (actor.dog) paintLead(pt, H, collarPoint(actor.dog, actor.dog.time ?? actor.time ?? 0));
@@ -1097,7 +1138,8 @@ function drawTiny(ctx, actor, at, scr, near, focal, w, h, alpha) {
   for (const side of [-1, 1]) { const [ax, ay] = FEET[side]; stroke([world(side * .093 + sway * .1, 0, .9), world(ax, ay, .08)], .15, '#2e3a50'); stroke([world(ax, ay, .03), world(ax + side * .02, ay - .2, .03)], .07, '#33405a'); }
   stroke([world(sway * .2, 0, .9), world(sway, 0, 1.38)], .38, '#4b657a');
   stroke([world(sway + .18, 0, 1.38), world(.31 + sway, -.18, .89)], .1, '#4b657a');
-  stroke([world(sway - .18, 0, 1.38), world(-.22 + sway, -.02, .86)], .1, '#4b657a');
+  stroke([world(sway - .18, 0, 1.38), world(-.22 + sway, -.04, 1.09), world(-.16 + sway, -.38, 1.12)], .1, '#4b657a');
+  stroke([world(-.1 + sway, -.39, 1.08), world(-.1 + sway, -.39, 1.19)], .08, '#efebe2');
   stroke([world(sway, -.01, 1.56), world(sway, -.01, 1.66)], .17, '#d3a185');
   stroke([world(sway, 0, 1.69), world(sway, 0, 1.75)], .17, '#80858c');
   ctx.restore();

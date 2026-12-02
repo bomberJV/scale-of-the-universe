@@ -25,7 +25,7 @@ import { drawBuildingField } from "./building-field.js";
 import { BAYS, ROWS, windowLight, tileRow, lampOf, wallPhase, lotLamp } from "./windows.js";
 import { cityActivity } from "./city-activity.js";
 import { streetVehicles, crosswalk, signalPhase, drawRouteTraffic } from "./street-traffic.js";
-import { drawGroundLights, setStreetGrid } from "./night-lights.js";
+import { drawGroundLights, planGroundLights, setStreetGrid } from "./night-lights.js";
 import { now as sunNow } from "./sun.js";
 import { daylight, buildingInks, thingInks, thingInk, groundInk, skyInks, shadowFill, faceTint, canyonSun, canyonMean, hazeShare, GLASS_DAY, rgbHex } from "./daylight.js";
 
@@ -364,6 +364,36 @@ export function handTarget(time) { const [u, v, z] = handPoint(dogWalk(time).wal
 // The way the back of his hand faces, east, north and up.
 export function handFacing(time) { const { n } = handFrame(dogWalk(time).walker), [e, no] = en(n[0], n[1]); return [e, no, n[2]]; }
 
+/**
+ * The Earth's lights at night (night-lights.js) on the chart's ground for a frame drawn by city()
+ * with these arguments: their camera (the same one city() works out below) and the two layers,
+ * [veil, lit] under the distant buildings and over them (or null). They come in with the chart as
+ * the globe hands over to it (2,000 to 4,500 km across); below 200 km the streets carry them, and
+ * they give way to the city's own windows, lamps and traffic between 5 km and 1.5 km. The night
+ * side of the chart is dimmed under them so they read (more once the streets carry them, as in a
+ * photograph from orbit). Above 12 km the night (its dimming and its lights) is laid over the
+ * distant buildings too: from that high their roofs are a pixel or less, and Manhattan is the
+ * brightest place in the frame, not a grey block. Between 12 and 6 km it moves back down into the
+ * streets between them. Planned with night-lights.js before anything is drawn; app.js calls this
+ * too, before the globe, where the globe's night side and the chart are in one frame.
+ */
+export function planCityLights(w, h, W, alpha, V, lock, centre = crossing, layer = null) {
+  if (layer === 'pair' || alpha < .01) return null;
+  const chart = below(W, 2e6, 4.5e6), satellite = chart * (1 - below(W, 1500, 5000));
+  const overMesh = (1 - below(W, 6000, 12000)) * below(W, 35000, 85000);
+  const veil = alpha * satellite * (.5 + .3 * below(W, 1e5, 3.5e5)), lit = alpha * satellite;
+  if (veil < .005 && lit < .005) return null;
+  // As in city(): the lens, the distance, the aim and the near plane.
+  const fov = (30 + 32 * lock) * RAD, F = Math.max(w, h * .8) / 2 / Math.tan(fov / 2), d = W / 2 * F / (w / 2);
+  const Tz = centre[2] ?? TARGET[2], [Te, Tn] = streetAim(centre, V, d, Tz);
+  const altitude = Tz + V[2][2] * d;
+  const near = Math.max(Math.min(.05, d * .2), Math.min(d * .03, .25 + Math.max(0, altitude - 550) * .1));
+  const cam = { V, Te, Tn, Tz, d, F, near };
+  const under = [veil * (1 - overMesh), lit * (1 - overMesh)], over = overMesh > .002 ? [veil * overMesh, lit * overMesh] : null;
+  planGroundLights(w, h, W, cam, under, over);
+  return { cam, under, over };
+}
+
 /** The city, W meters across the frame at the point the camera looks at. centre: east, north
  * and, optionally, the height looked at. layer: 'pair' draws only the walker and his dog (sharp,
  * over a blurred street close up); 'nopair' leaves them out. */
@@ -551,26 +581,20 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     things.push({ kind: 'pigeon', ...pigeon });
     things.push({ kind: 'basket', u: BASKET.u, v: BASKET.v, z: BASKET.z + .4 });
   }
-  // The Earth's lights at night (night-lights.js) on this same ground, lit by the real Sun. They
-  // come in with the chart as the globe hands over to it (2,000 to 4,500 km across); below 200 km
-  // the streets carry them, and they give way to the city's own windows, lamps and traffic between
-  // 5 km and 1.5 km. The night side of the chart is dimmed under them so they read (more once the
-  // streets carry them, as in a photograph from orbit), and the names stay on top of the dimming.
-  const chart = below(W, 2e6, 4.5e6), satellite = chart * (1 - below(W, 1500, 5000));
+  // The Earth's lights at night (night-lights.js) on this same ground, lit by the real Sun (see
+  // planCityLights); the names stay on top of the dimming.
   // The city's own lit windows: from 13 km across, where the night is laid over the buildings and
   // the streets' lights from orbit stand for them too, they come up to full by 4.5 km, both in the
   // distant mesh (building-field.js) and in the painted blocks, and stay from there to the street,
   // so Midtown is a field of lit windows from any height, and no block's lights switch on at one step.
   const windowGlow = below(W, 4500, 13000);
-  // Above 12 km the night (its dimming and its lights) is laid over the distant buildings too: from
-  // that high their roofs are a pixel or less, and Manhattan is the brightest place in the frame,
-  // not a grey block. Between 12 and 6 km it moves back down into the streets between them.
-  const overMesh = (1 - below(W, 6000, 12000)) * below(W, 35000, 85000);
+  // Both layers of the lights (under the distant buildings, and over them from 12 km up) are
+  // planned before either is drawn, so night-lights.js renders them together, once a frame.
+  const lights = planCityLights(w, h, W, alpha, V, lock, centre, layer);
   let lightsDrawn = layer === 'pair';
-  const lightCamera = { V, Te, Tn, Tz, d, F, near: NEAR }, nightVeil = alpha * satellite * (.5 + .3 * below(W, 1e5, 3.5e5));
   const groundLights = () => {
     if (lightsDrawn) return; lightsDrawn = true;
-    drawGroundLights(ctx, w, h, W, lightCamera, nightVeil * (1 - overMesh), alpha * satellite * (1 - overMesh));
+    if (lights) drawGroundLights(ctx, w, h, W, lights.cam, lights.under[0], lights.under[1]);
   };
   if (!(avenues > .001 || below(W,35000,85000) > .001)) groundLights();
   if (avenues > .001 || below(W,35000,85000) > .001) {
@@ -726,7 +750,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
         writeBuildings(plan,pixels,localBuildings*haze,things,visibleParcel);
       }
     }
-    if (overMesh > .002 && layer !== 'pair') drawGroundLights(ctx, w, h, W, lightCamera, nightVeil * overMesh, alpha * satellite * overMesh, 1);
+    if (lights && lights.over && layer !== 'pair') drawGroundLights(ctx, w, h, W, lights.cam, lights.over[0], lights.over[1], 1);
     if (localBuildings > .002) {
       // The Statue of Liberty on its island: pedestal, then the figure.
       const lib = LANDMARKS.find(l => l.name === 'Statue of Liberty'), [lu, lv] = uv(lib.e, lib.n);

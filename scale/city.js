@@ -21,7 +21,8 @@ import { streetDetail, passerAt, PASSERS, clearOfCamera, styleOf, coatOf, breath
 import { BASKET, drawBasket } from "./litter-basket.js";
 import { MATERIALS, wallTones, solidTones, landmarkMaterial, profileFor, makeBlock, writeBuildings, drawCrown, parcelView, roofEquipment, orderStreetScene, inkInfo } from "./architecture.js";
 import * as facadeArt from "./facades.js";
-import { drawBuildingField } from "./building-field.js";
+import { drawBuildingField, fieldUsable } from "./building-field.js";
+import { fullOn } from "./full.js";
 import { BAYS, ROWS, windowLight, tileRow, lampOf, wallPhase, lotLamp } from "./windows.js";
 import { cityActivity } from "./city-activity.js";
 import { streetVehicles, crosswalk, signalPhase, drawRouteTraffic } from "./street-traffic.js";
@@ -817,7 +818,10 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
 
     // Cull the whole block, including the tallest ordinary roof, before queuing its lots.
     // Its roof still projects correctly when the visitor is looking straight down.
-    const horizon = Math.max(2.4 * W, 2000);
+    // Lots stop being drawn, fading into the haze, at 2.4 frame widths (2 km at least). ?full=lod
+    // draws every lot out to the island's end (12 km), where the card has them: its boxes cost a
+    // tenth of what the quads did. The painter's own fallback keeps the short horizon.
+    const horizon = Math.max(2.4 * W, fullOn('lod') && fieldUsable() ? 12000 : 2000);
     // At city scale the 3D stock dissolves into the mapped streets only after
     // individual frontages approach a pixel. The closest buildings stay solid.
     const localBuildings = below(W, 35000, 85000);
@@ -1292,7 +1296,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       if(!tier.faces[k]) continue;
       const j=(k+1)%4, a=tier.base[k], b=tier.base[j], c=tier.roof[k];
       const localFloor=3.6*F/Math.max(NEAR,Math.min(a[2],b[2],c[2],tier.roof[j][2]));
-      if(localFloor<3)continue;
+      if(localFloor<3 && !(meshDrawn && fullOn('windows')))continue;
       const finish=ease((localFloor-6)/11)*t.shape;
       const point=(s,z)=>[a[0]+(b[0]-a[0])*s+(c[0]-a[0])*z,a[1]+(b[1]-a[1])*s+(c[1]-a[1])*z,a[2]+(b[2]-a[2])*s+(c[2]-a[2])*z];
       const length=k%2 ? site.h : site.w;
@@ -1326,10 +1330,13 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   function facade(t,b,top,material,detail) {
     const {base,roof,faces}=b;
     const storey=3.6*F/Math.max(NEAR,Math.min(...base.map(p=>p[2]),...roof.map(p=>p[2])));
-    if(storey<3)return;
+    if(storey<3 && !(meshDrawn && fullOn('windows')))return;
     // The lit windows: as bright as the mesh has them where it takes the lot over (building-field.js).
     const lampGlow=windowGlow*lightsOn*lotLamp(t.key), lampFade=meshDrawn ? t.shade : ease((storey-3)/3)*t.shade*detail;
-    const fade=ease((storey-3)/3)*t.shade*detail, paths=[new Path2D(),new Path2D(),new Path2D()], dim=new Path2D(), unlit=new Path2D(), signs=[], glazing=glassW>.003, walls=[];
+    // ?full=windows, where the mesh beyond has them at every size: every window of a lot the painter
+    // draws is drawn as itself (no repeating tile, no 3-pixel cut), as strong as the mesh's.
+    const everyWindow=meshDrawn && fullOn('windows');
+    const fade=ease((storey-3)/3)*t.shade*detail, winFade=everyWindow ? t.shade : fade, paths=[new Path2D(),new Path2D(),new Path2D()], dim=new Path2D(), unlit=new Path2D(), signs=[], glazing=glassW>.003, walls=[];
     for (let k = 0; k < 4; k++) {
       if (!faces[k]) continue;
       const j = (k + 1) % 4, A = base[k], S = base[j], T = roof[k], Lw = k % 2 ? t.bh : t.bw, nb = Math.max(1, Math.floor(Lw / 4)), nf = Math.floor(top / 3.6);
@@ -1344,7 +1351,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       };
       // How big a storey is at this wall's nearest corner decides how its windows are drawn.
       const close = 3.6 * F / Math.max(NEAR, Math.min(A[2], S[2], T[2], roof[j][2]));
-      if (close < 16 && inFront && close * nb * nf / 3 >= 60) {
+      if (close < 16 && inFront && close * nb * nf / 3 >= 60 && !everyWindow) {
         const [bayPhase, floorPhase] = wallPhase(t.key, k), off = bayPhase * 4, lift = floorPhase * 3.6;
         const a = alpha * t.shade;
         wallWindows(ctx, w, h, p, Lw, top, off, lift, [['glass', a * glassW], ['dim', a * windowGlow * darkW], ['lamp', a * lampGlow]], t.style);
@@ -1407,8 +1414,8 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       walls.push([k, [A, S, roof[j], T], ease((close-6)/11)*t.shape]);
     }
     // By day every pane is glass holding the sky; at night the unlit ones are dark and the lit ones glow.
-    if(glazing){ctx.globalAlpha=alpha*fade*glassW;ctx.fillStyle=GLASS_DAY;ctx.fill(unlit);ctx.fill(dim);paths.forEach(p=>ctx.fill(p));}
-    if(darkW>.003){ctx.globalAlpha=alpha*fade*.8*darkW;ctx.fillStyle=material.dim;ctx.fill(dim);}
+    if(glazing){ctx.globalAlpha=alpha*winFade*glassW;ctx.fillStyle=GLASS_DAY;ctx.fill(unlit);ctx.fill(dim);paths.forEach(p=>ctx.fill(p));}
+    if(darkW>.003){ctx.globalAlpha=alpha*winFade*.8*darkW;ctx.fillStyle=material.dim;ctx.fill(dim);}
     paths.forEach((path,i)=>{ctx.globalAlpha=alpha*lampFade*lampGlow;ctx.fillStyle=material.lamps[i];ctx.fill(path);});
     // The painted walls (facades.js): the night version, the day one over it as the Sun comes up;
     // then the daylight on each wall, from the Sun's direction; then the screens, which make their

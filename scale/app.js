@@ -363,6 +363,8 @@ function draw() {
     field.stars.length = 16;
   }
   ctx.restore();
+  // Names no longer written fade out where they were (red/ink.js), instead of vanishing in a frame.
+  redInk.ghosts?.(ctx);
   // A soft vignette, the same in every scene, and a shade behind the readout in the corner.
   if (!vignette || vignette.w !== w || vignette.h !== h) {
     const c = document.createElement("canvas"); c.width = Math.ceil(w); c.height = Math.ceil(h); const g = c.getContext("2d");
@@ -376,7 +378,7 @@ function draw() {
   if (vignette.c) ctx.drawImage(vignette.c, 0, 0, w, h);
   rule(W);
   // Fading labels, and skin tiles still being painted, keep the frame drawing.
-  settling = redInk.settling() || redSizes.busy() || lightsBusy();
+  settling = redInk.settling() || redSizes.busy() || lightsBusy() || (lw > range.galaxy && far.busy());
   endLightsFrame(W);
   drawWaves();
 }
@@ -400,12 +402,22 @@ function onBack(view, W) {
 // The wavelengths that fit this frame, in their strip.
 function drawWaves() { wavesMove = waves(sctx, w, stripTall, 10 ** lw, reduced ? 0 : clock); }
 let streetOnCard = false, backVersion = 0, vignette = null, back = null, backMid = null, backFound = null, backCost = 0, backHeld = 0, backD = 0, cityFound = null, wavesMove = false, settling = false, stripTall = 0;
-// A ruler in the corner: a round length and how long it is at this width.
+// A ruler in the corner: a round length and how long it is at this width. The round lengths run
+// 1, 2, 5, 10: where the frame widens enough for the next to fit, the ruler used to jump to it
+// (and from a bar half as long to a full one). Now the next length fades in as it nears fitting,
+// while the one before fades out, so the bar and its words change without a jump.
 function rule(W) {
-  const want = W * Math.min(.22, 150 / w), e = 10 ** Math.floor(Math.log10(want)), len = [5, 2, 1].map(m => m * e).find(m => m <= want * 1.0001), px = len / W * w, x = 16, y = h - 18;
-  ctx.save(); ctx.strokeStyle = "#dfe8dc"; ctx.fillStyle = "#dfe8dc"; ctx.globalAlpha = .8; ctx.lineWidth = 1; ctx.beginPath();
-  ctx.moveTo(x + .5, y - 5); ctx.lineTo(x + .5, y + .5); ctx.lineTo(x + px - .5, y + .5); ctx.lineTo(x + px - .5, y - 5); ctx.stroke();
-  ctx.font = "10px ui-monospace, Consolas, monospace"; if ("letterSpacing" in ctx) ctx.letterSpacing = ".9px"; ctx.fillText(human(len).replace(/^1 (\w+)s$/, "1 $1").toUpperCase(), x + px + 8, y + 1); ctx.restore();
+  const want = W * Math.min(.22, 150 / w), e = 10 ** Math.floor(Math.log10(want)), ladder = [1, 2, 5, 10].map(m => m * e);
+  let at = 0; ladder.forEach((m, i) => { if (m <= want * 1.0001) at = i; }); const len = ladder[at], next = ladder[at + 1], r = next / want;
+  const coming = Math.max(0, Math.min(1, (1.45 - r) / .45)), k = coming * coming * (3 - 2 * coming);
+  const bar = (len, alpha) => {
+    if (alpha < .01) return;
+    const px = len / W * w, x = 16, y = h - 18;
+    ctx.save(); ctx.strokeStyle = "#dfe8dc"; ctx.fillStyle = "#dfe8dc"; ctx.globalAlpha = .8 * alpha; ctx.lineWidth = 1; ctx.beginPath();
+    ctx.moveTo(x + .5, y - 5); ctx.lineTo(x + .5, y + .5); ctx.lineTo(x + px - .5, y + .5); ctx.lineTo(x + px - .5, y - 5); ctx.stroke();
+    ctx.font = "10px ui-monospace, Consolas, monospace"; if ("letterSpacing" in ctx) ctx.letterSpacing = ".9px"; ctx.fillText(human(len).replace(/^1 (\w+)s$/, "1 $1").toUpperCase(), x + px + 8, y + 1); ctx.restore();
+  };
+  bar(len, 1 - k); bar(next, k);
 }
 
 const widthText = $("#width"), powerText = document.createElement("sup"), here = $("#here"), hereNote = $("#here-note");

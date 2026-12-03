@@ -79,7 +79,8 @@ const COUNTIES = BOUNDARIES.counties.map(c => {
   return { ...c, rings, work: WORK.has(c.state + ' ' + c.name), centre: [e / (3 * A), n / (3 * A)] };
 });
 // A name on the map, only where no words are written yet (redInk keeps this frame's boxes).
-function put(ctx, text, x, y, align, lead = 0) {
+function put(ctx, text, x, y, align, lead = 0, mark = null) {
+  if (redInk.put) return redInk.put(ctx, text, x, y, align, lead, mark);     // fades in and out (red/ink.js)
   const tw = ctx.measureText(text).width, left = align === 'center' ? x - tw / 2 : x, box = [left - 4 - lead, y - 8, tw + 8 + lead, 16];
   if (!redInk.free(...box)) return false;
   redInk.take(...box); ctx.fillText(text, x, y); return true;
@@ -1580,7 +1581,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       ctx.globalAlpha = alpha * a * (kind === 'state' ? .9 : .8); ctx.fillStyle = ink[kind];
       ctx.font = kind === 'state' ? '600 11px ui-monospace, Consolas, monospace' : kind === 'water' ? 'italic 11px Georgia, serif' : '10px ui-monospace, Consolas, monospace';
       if ('letterSpacing' in ctx) ctx.letterSpacing = kind === 'state' ? '3px' : kind === 'water' ? '.5px' : '1.2px';
-      if (kind === 'city') { ctx.textAlign = 'left'; if (put(ctx, text.toUpperCase(), x + 7, y, 'left', 9)) { ctx.beginPath(); ctx.arc(x, y, 2.2, 0, TAU); ctx.fill(); } ctx.textAlign = 'center'; }
+      if (kind === 'city') { ctx.textAlign = 'left'; if (put(ctx, text.toUpperCase(), x + 7, y, 'left', 9, [-7, 2.2]) && !redInk.put) { ctx.beginPath(); ctx.arc(x, y, 2.2, 0, TAU); ctx.fill(); } ctx.textAlign = 'center'; }
       else put(ctx, kind === 'water' ? text : text.toUpperCase(), x, y, 'center');
     }
     // The counties Brandon works in, named outside New York City (whose boroughs are named already).
@@ -1599,8 +1600,9 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     const p = view(...point,0);
     if (p[2] <= NEAR) continue;
     const [x,y] = scr(p);
-    if (x < 4 || x > w-4 || y < 4 || y > h-4) continue;
-    ctx.save(); ctx.globalAlpha = alpha*districts; ctx.fillStyle = '#f4dea5';
+    const inside = ease(Math.min(x - 4, w - 4 - x, y - 4, h - 4 - y) / 16);     // the dot fades in over the frame's last 16 pixels (it used to appear whole at the edge)
+    if (inside < .02) continue;
+    ctx.save(); ctx.globalAlpha = alpha*districts*inside; ctx.fillStyle = '#f4dea5';
     ctx.beginPath(); ctx.arc(x,y,2,0,TAU); ctx.fill(); ctx.restore();
     objects.push([x-9,y-9,x+9,y+9,name]); label(p,name,districts);
   }

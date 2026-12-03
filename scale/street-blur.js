@@ -82,7 +82,7 @@ export function enlargePlan(dpr, q, w, h, backWidth) {
 // The preview's lens: the radius of the disc, in CSS pixels, at a focus `soft`. Today's small
 // picture enlarged by (1 + soft / .7) blurs by about that many pixels at the frame's density, so
 // the disc follows it, in CSS pixels so it looks the same on every screen.
-export const blurRadius = soft => Math.max(0, soft) * .95;
+export const blurRadius = soft => Math.max(0, soft) * 1.5;
 
 const VERT = `#version 300 es
 uniform float uTop;

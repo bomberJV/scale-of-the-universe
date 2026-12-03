@@ -68,7 +68,7 @@ layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec2 aLook;                     // log10(L/L*) as (x + 2) * 80, colour 0..255
 uniform vec3 uA, uB, uInto;          // pixels per light-year along the frame's right and down, and the view's depth axis
 uniform vec2 uO, uSize, uGrid;       // the frame's origin, the picture's size, the glow grid's size
-uniform float uLum, uThick, uWide, uSide, uCorner, uCell, uWeight, uBoost, uDensity;
+uniform float uLum, uThick, uWide, uSide, uCorner, uCell, uWeight, uBoost, uDensity, uRef;
 uniform int uPass, uSplat;
 uniform float uMaxPoint;
 out vec2 vVal;
@@ -88,11 +88,23 @@ void main() {
   }
   if (uSplat == 1) {
     // A soft dot, as bright in all as the splat and cross are at this zoom, wider for a more luminous
-    // galaxy. Its size is set in CSS pixels (1.17 picture pixels to a CSS pixel is today's picture on a
-    // 1280 x 800 window), so it keeps its size when the picture's density changes.
+    // galaxy. Its size is set in CSS pixels (sigma, in CSS pixels, times the picture's pixels to a CSS pixel), so it keeps its size when the picture's density changes.
     float lit = clamp((log2(max(L, .01)) / 3.321928 + 1.) / 2., 0., 1.);
-    float sigma = max(.45, (.5 + .5 * lit) * (.85 + .15 * uWide) * uDensity / 1.17);
+    float sigma = max(.4, (.32 + .3 * lit + .2 * uWide) * uDensity);
     float total = q * (1. + 2. * uWide + .72 * uWide * uWide);
+    float size = 2. * ceil(3.2 * sigma) + 2.;
+    if (size > uMaxPoint) { sigma *= uMaxPoint / size; size = uMaxPoint; }
+    gl_PointSize = size; vMu = vec2(x, y); vSigma = sigma;
+    gl_Position = vec4(vec2(x, y) / uSize * 2. - 1., 0., 1.);
+    vVal = vec2(total, total * red); return;
+  }
+  if (uSplat == 2) {
+    // The default picture's footprint (the four-pixel share and the cross) as a soft dot of the same light and the
+    // same size on the screen, however fine the picture is: only its edges get crisper.
+    float spread = uSide + (L > 2. ? .15 * min(1., L / 5.) * max(uWide, .35) : 0.);
+    float e = spread > .02 ? q * spread : 0., n = spread > .02 ? q * (uCorner + (spread - uSide) * .5) : 0.;
+    float total = q + 4. * e + 4. * n;
+    float sigma = max(.4, sqrt((q / 6. + 2. * e + 4. * n) / total) * uDensity / uRef);
     float size = 2. * ceil(3.2 * sigma) + 2.;
     if (size > uMaxPoint) { sigma *= uMaxPoint / size; size = uMaxPoint; }
     gl_PointSize = size; vMu = vec2(x, y); vSigma = sigma;
@@ -130,7 +142,7 @@ float erfp(float x) { float s = sign(x), a = abs(x), t = 1. / (1. + .3275911 * a
   return s * (1. - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - .284496736) * t + .254829592) * t * exp(-a * a)); }
 void main() {
   float k = 1.;
-  if (uSplat == 1 && uPass == 0) {
+  if (uSplat >= 1 && uPass == 0) {
     // This pixel's share of a Gaussian centred on the galaxy: the integral over the pixel, so the
     // dot gives the same light however it sits on the pixels and does not flicker as the view turns.
     vec2 lo = floor(gl_FragCoord.xy) - vMu, s = vec2(1.41421356 * vSigma);
@@ -203,16 +215,16 @@ void main() {
 
 // From sums to light, with the glow under it (far.js's destination-over).
 const FINAL_FRAG = HEAD + HUE + `
-uniform sampler2D uSums, uStats, uGlow; uniform vec2 uSize, uGlowSize; uniform float uStatsScale, uCell, uLitMin; uniform int uNoCeil, uSmooth;
+uniform sampler2D uSums, uStats, uGlow; uniform vec2 uSize, uGlowSize; uniform float uStatsScale, uCell, uLitMin, uV; uniform int uNoCeil, uSmooth;
 out vec4 o;
 void main() {
   ivec2 p = ivec2(floor(gl_FragCoord.x), int(uSize.y) - 1 - int(floor(gl_FragCoord.y)));   // the canvas's rows run down
   vec2 s = texelFetch(uSums, p, 0).rg, st = texelFetch(uStats, ivec2(0), 0).rg * uStatsScale;
-  float gain = clamp(.6 / pow(st.x / max(st.y, 1.), .8), .05, 2.);
+  float gain = clamp(.6 / pow(uV * st.x / max(st.y, 1.), .8), .05, 2.);   // (uV: light per pixel of the default picture)
   vec4 dots = vec4(0.);
   if (s.x > uLitMin) {
     // The table steps in 64ths of a galaxy's light and starts at one step; the previews that draw soft dots use the exact value.
-    float n = uSmooth == 1 ? s.x * 64. : floor(s.x * 64. + 1.); if (uNoCeil == 0) n = min(n, 2048.);
+    float v = s.x * uV, n = uSmooth == 1 ? v * 64. : floor(v * 64. + 1.); if (uNoCeil == 0) n = min(n, 2048.);
     float t = 1. - exp(-pow(n / 64., .9) * gain), white = t > .6 ? pow((t - .6) / .4, 2.) : 0.;
     dots = vec4(mix(hue(s.y / s.x), uHi, white) * t, t);
   }
@@ -328,14 +340,17 @@ export function createGalaxyCard(canvas, { onLost = null, onRestored = null } = 
    * Draws the picture of `args` and returns the canvas it is on (width bw, height bh).
    * args: bw, bh, A, B (pixels per light-year, right and down), O (origin), into (depth axis),
    * thick (1 / the slice's width), wide, side, corner, Q (glow cell, in pixels), density (picture
-   * pixels to a CSS pixel), stride (draw every nth galaxy, n times as bright), colors
+   * pixels to a CSS pixel), ref (the same in the default look: a finer picture keeps its size and brightness), stride (draw every nth galaxy, n times as bright), colors
    * {blue, plain, gold, hi} as [r, g, b] 0..1, sets [{set, lum}], full {splat, ceiling, glow}.
    */
   function render(args) {
     if (card.dead || !card.ready) return null;
     const { bw, bh, full = {}, colors } = args;
-    const fine = !!full.glow, Q = fine ? 1 : args.Q, cellWeight = fine ? args.Q * args.Q : 1;
-    const gw = Math.ceil(bw / Q), gh = Math.ceil(bh / Q), cw = Math.ceil(bw / args.Q), ch = Math.ceil(bh / args.Q);
+    // `ref`: the picture's density in the default look. A finer picture keeps the default's size on the screen
+    // and brightness: the dots, the glow's cells and blurs, and the light per pixel are scaled by `k` and `dens`.
+    const ref = args.ref || args.density || 1.17, dens = (args.density || ref) / ref, fine = !!full.glow;
+    const Qa = args.Q, Q = fine ? 1 : Qa, k = (4 / ref) / (Q / (args.density || ref)), cellWeight = k * k;
+    const gw = Math.ceil(bw / Q), gh = Math.ceil(bh / Q), cw = Math.ceil(bw / Qa), ch = Math.ceil(bh / Qa);
     if (canvas.width !== bw || canvas.height !== bh) { canvas.width = bw; canvas.height = bh; }
     const T = size(bw, bh, gw, gh, cw, ch);
     timer && timer.begin();
@@ -345,10 +360,10 @@ export function createGalaxyCard(canvas, { onLost = null, onRestored = null } = 
     gl.uniform2f(u.uGrid, gw, gh); gl.uniform1f(u.uThick, Math.sqrt(args.thick)); gl.uniform1f(u.uWide, args.wide); gl.uniform1f(u.uSide, args.side); gl.uniform1f(u.uCorner, args.corner);
     gl.uniform1f(u.uCell, Q); gl.uniform1f(u.uWeight, cellWeight); gl.uniform1f(u.uMaxPoint, Math.min(P.limit, 33));
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
-    const splat = !!full.splat && P.limit >= 9, stride = args.stride || 1;
+    const splat = !!full.splat && P.limit >= 9, mode = splat ? 1 : dens !== 1 && P.limit >= 9 ? 2 : 0, soft = mode > 0, stride = args.stride || 1;
     for (const [pass, target] of [[0, T.sums], [1, T.glowSum]]) {
       into(target); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-      gl.uniform1i(u.uPass, pass); gl.uniform1i(u.uSplat, splat ? 1 : 0); gl.uniform1f(u.uBoost, stride); gl.uniform1f(u.uDensity, args.density || 1.17);
+      gl.uniform1i(u.uPass, pass); gl.uniform1i(u.uSplat, mode); gl.uniform1f(u.uBoost, stride); gl.uniform1f(u.uDensity, args.density || 1.17); gl.uniform1f(u.uRef, ref);
       for (const { set, lum } of args.sets) {
         const b = buffers.get(set); if (!b) continue;
         gl.uniform1f(u.uLum, lum);
@@ -356,24 +371,25 @@ export function createGalaxyCard(canvas, { onLost = null, onRestored = null } = 
         if (b.look) { gl.bindBuffer(gl.ARRAY_BUFFER, b.look); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.UNSIGNED_BYTE, false, 2 * stride, 0); }
         else { gl.disableVertexAttribArray(1); gl.vertexAttrib2f(1, 160, 127.5); }
         gl.vertexAttribDivisor(1, 1);
-        const per = pass === 1 || splat ? 1 : 12;      // (a bright galaxy has its cross even where the dots are far apart)
+        const per = pass === 1 || soft ? 1 : 12;      // (a bright galaxy has its cross even where the dots are far apart)
         gl.drawArraysInstanced(gl.POINTS, 0, per, Math.floor(b.n / stride));
       }
     }
     gl.disable(gl.BLEND);
     // 2. the picture's mean light per lit pixel, kept on the card
-    const stats = reduce(T.sums, T.sumsChain, 0, splat ? 1 / 64 : 0);
+    const stats = reduce(T.sums, T.sumsChain, 0, soft ? 1 / 64 / (dens * dens) : 0);
     // 3. the glow: smoothed twice over about five cells, and its surround over about seventeen on a grid a quarter as fine as the picture
-    const r1 = fine ? 2 * args.Q : 2;
+    const r1 = Math.max(1, Math.round(2 * k));
+    const r2 = Math.max(1, Math.round(8 * (4 / ref) / (Qa / (args.density || ref))));
     let glow = blur(T.glowSum, T.glowA, r1, 2);
     let around;
     if (fine) {
-      gl.useProgram(P.shrink.p); gl.uniform1i(P.shrink.u.uIn, 0); gl.uniform1i(P.shrink.u.uFactor, args.Q); into(T.aroundA); bind(glow, 0); screen();
-      around = blur(T.aroundA, T.aroundB, 8, 2);
+      gl.useProgram(P.shrink.p); gl.uniform1i(P.shrink.u.uIn, 0); gl.uniform1i(P.shrink.u.uFactor, Qa); into(T.aroundA); bind(glow, 0); screen();
+      around = blur(T.aroundA, T.aroundB, r2, 2);
     } else {
       // The surround's grid is the glow's own; the blur is made on a copy so the glow itself is kept.
       into(T.aroundA); gl.useProgram(P.blur.p); gl.uniform1i(P.blur.u.uIn, 0); gl.uniform1i(P.blur.u.uR, 0); gl.uniform2i(P.blur.u.uDir, 1, 0); bind(glow, 0); screen();
-      around = blur(T.aroundA, T.aroundB, 8, 2);
+      around = blur(T.aroundA, T.aroundB, r2, 2);
     }
     const mean = reduce(glow, T.glowChain, 2);
     gl.useProgram(P.glow.p); const g = P.glow.u;
@@ -383,7 +399,7 @@ export function createGalaxyCard(canvas, { onLost = null, onRestored = null } = 
     // 4. sums to light, the glow under it
     gl.useProgram(P.final.p); const f = P.final.u;
     gl.uniform1i(f.uSums, 0); gl.uniform1i(f.uStats, 1); gl.uniform1i(f.uGlow, 2);
-    gl.uniform2f(f.uSize, bw, bh); gl.uniform2f(f.uGlowSize, gw, gh); gl.uniform1f(f.uCell, Q); gl.uniform1f(f.uStatsScale, stats.scale); gl.uniform1i(f.uNoCeil, full.ceiling ? 1 : 0); gl.uniform1i(f.uSmooth, splat ? 1 : 0); gl.uniform1f(f.uLitMin, splat ? 1 / 64 : 0);
+    gl.uniform2f(f.uSize, bw, bh); gl.uniform2f(f.uGlowSize, gw, gh); gl.uniform1f(f.uCell, Q); gl.uniform1f(f.uStatsScale, stats.scale); gl.uniform1i(f.uNoCeil, full.ceiling ? 1 : 0); gl.uniform1i(f.uSmooth, soft ? 1 : 0); gl.uniform1f(f.uLitMin, soft ? 1 / 64 / (dens * dens) : 0); gl.uniform1f(f.uV, dens * dens);
     for (const k of ['uBlue', 'uPlain', 'uGold', 'uHi']) gl.uniform3fv(f[k], colors[k.slice(1).toLowerCase()]);
     into(null); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); bind(T.sums, 0); bind(stats, 1); bind(T.glowOut, 2); screen();
     timer && timer.end();

@@ -197,6 +197,8 @@ function onCard() {
   tried = true;
   if (typeof studioCard === 'undefined') why = 'no card module';
   else if (!studioCard.wanted('galaxies')) why = 'switched off';
+  // Safari: the copy from the card to the 2D canvas is a synchronous read there, and it is not measured on an iPhone yet.
+  else if (/AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Edg/.test(navigator.userAgent) && !studioCard.forced('galaxies')) why = 'Safari: 2D unless ?galaxies=gpu';
   else {
     gpu = createGalaxyCard(document.createElement('canvas'), { onRestored: () => wake && wake() });
     if (!gpu) why = 'no WebGL 2, or software WebGL';
@@ -250,7 +252,7 @@ function dots(ctx, w, h, right, down, px, ox, oy, W, alpha) {
     if (card) {
       if (!uploaded) { for (const set of web) card.upload(set); uploaded = true; }
       if (pane.width !== bw || pane.height !== bh) { pane.width = bw; pane.height = bh; }
-      const out = card.render({ bw, bh, A: [ax, ay, az], B: [bx, by, bz], O: [x0, y0], into, thick, wide, side, corner, Q: cell, density: s, stride: level >= 2 ? 2 : 1,
+      const out = card.render({ bw, bh, A: [ax, ay, az], B: [bx, by, bz], O: [x0, y0], into, thick, wide, side, corner, Q: cell, density: s, ref: full.has('galaxies') ? today : s, stride: level >= 2 ? 2 : 1,
         colors: { blue: rgb(blue).map(v => v / 255), plain: rgb(plain).map(v => v / 255), gold: rgb(gold).map(v => v / 255), hi: rgb(crowded).map(v => v / 255) },
         sets: web.map(set => ({ set, lum: lumOf(set) })), full: { splat: full.has('splat'), ceiling: full.has('ceiling'), glow: full.has('glow') } });
       if (out) { pen.clearRect(0, 0, bw, bh); pen.drawImage(out, 0, 0); drawn = true; }

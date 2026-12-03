@@ -22,7 +22,9 @@ const storage = { getItem: () => null, setItem() {}, removeItem() {} };
 Object.assign(globalThis, {
   window: globalThis, document: any(), matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
   requestAnimationFrame: () => 0, cancelAnimationFrame() {}, addEventListener() {}, removeEventListener() {}, localStorage: storage, sessionStorage: storage,
+  location: { search: '', hash: '', href: 'http://localhost/scale/' },
 });
+{ const d = globalThis.document; globalThis.document = new Proxy({}, { get: (_, k) => (k === 'currentScript' ? null : d[k]) }); }  // home/journey.js reads currentScript.src
 for (const src of classic) vm.runInThisContext(fs.readFileSync(path.join(page, src), 'utf8'), { filename: src });
 const sizes = vm.runInThisContext('redSizes'), ink = vm.runInThisContext('redInk');
 const { noteFor } = await import(pathToFileURL(path.join(page, 'notes.js')));

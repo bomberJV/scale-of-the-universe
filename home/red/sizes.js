@@ -131,7 +131,21 @@ const redSizes = (() => {
   }
 
   // The builder each thing draws itself with. Shapes go into `items`, painted far to near.
-  let SIZE = 0;                                                       // the span of the thing being built, for `fewest`
+  // On the graphics card (red/sizes-gl.js, ?full=sizes, #531) the solids are recorded in `GLZ`
+  // instead and drawn there with depth and lighting, and FULL lifts the counts and detail that
+  // were cut for the 2D drawing's speed. The 2D drawing is unchanged without it.
+  let SIZE = 0, GLZ = null, FULL = false;
+  // The most runs of solids laid onto the 2D canvas in one frame (each is one copy of the card's picture).
+  const RUNS = 8;                                                       // the span of the thing being built, for `fewest`
+  // An electron cloud's dots on the card, made once for each seed: a direction and how far out
+  // (a share of the cloud's radius) for each, and room for where they are this frame.
+  const clouds = new Map();
+  function cloudDots(seed, n) {
+    let c = clouds.get(seed); if (c && c.n === n) return c;
+    const unit = new Float32Array(n * 4), rnd = seeded(seed);
+    for (let i = 0; i < n; i++) { const z = 2 * rnd() - 1, t = rnd() * TAU, ring = Math.sqrt(1 - z * z); unit[i * 4] = Math.cos(t) * ring; unit[i * 4 + 1] = Math.sin(t) * ring; unit[i * 4 + 2] = z; unit[i * 4 + 3] = -Math.log(1 - rnd() * .97) * .38; }
+    clouds.set(seed, c = { n, unit, pts: new Float32Array(n * 4) }); return c;
+  }
   function builder(pl, items, dims, names, alpha, focus, time) {
     const { A, px } = pl, P = pl.view.px;
     const B = { pl, time, alpha, focus, px };
@@ -153,6 +167,7 @@ const redSizes = (() => {
       const r1 = Math.sqrt(m + d), r2 = Math.sqrt(Math.max(0, m - d)), th = .5 * Math.atan2(2 * xy, xx - yy);
       if (r1 < .3 || (s[0] + r1 < -40 || s[0] - r1 > pl.view.w + 40 || s[1] + r1 < -40 || s[1] - r1 > pl.view.h + 40)) return;
       const a = alpha * (o.alpha ?? 1); if (a < .005) return;
+      if (GLZ) { items.push({ z: s[2] + (o.bias || 0) * pl.k, g: GLZ.ellipsoid(pl.v(c), M, r, P, ink, a, r1) }); return; }
       items.push({ z: s[2] + (o.bias || 0) * pl.k, draw: ctx => blob(ctx, s[0], s[1], r1, Math.max(r2, .35), th, ink, a, o.flat) });
     };
     // A rod tapering from radius ra at a to rb at b, with round ends.
@@ -160,6 +175,7 @@ const redSizes = (() => {
       const p = pl.s(a), q = pl.s(b), r1 = ra * px * p[3], r2 = rb * px * q[3], R = Math.max(r1, r2); if (R < .25) return;
       if (Math.max(p[0], q[0]) + R < -40 || Math.min(p[0], q[0]) - R > pl.view.w + 40 || Math.max(p[1], q[1]) + R < -40 || Math.min(p[1], q[1]) - R > pl.view.h + 40) return;
       const al = alpha * (o.alpha ?? 1); if (al < .005) return;
+      if (GLZ) { items.push({ z: (p[2] + q[2]) / 2 + (o.bias || 0) * pl.k, g: GLZ.rod(pl.v(a), Math.max(ra * px, .4), pl.v(b), Math.max(rb * px, .4), P, ink, al, R) }); return; }
       items.push({ z: (p[2] + q[2]) / 2 + (o.bias || 0) * pl.k, draw: ctx => rod(ctx, p[0], p[1], Math.max(r1, .3), q[0], q[1], Math.max(r2, .3), ink, al) });
     };
     // Rods along a path, radii at each point.
@@ -169,6 +185,12 @@ const redSizes = (() => {
       const a = alpha * (o.alpha ?? 1); if (a < .005) return;
       const s = pts.map(pl.s), v = pts.slice(0, 3).map(pl.v), n = unit(cross(sub(v[1], v[0]), sub(v[2], v[0])));
       const lit = Math.abs(dot(n, LIGHT3)), fill = o.plain ? ink : tone(ink, -.3 + .45 * lit), z = s.reduce((t, p) => t + p[2], 0) / s.length + (o.bias || 0) * pl.k;
+      if (GLZ) {
+        const V = pts.map(q => times(pl.v(q), P));
+        items.push({ z, g: GLZ.plate(V, fill, a) });
+        if (o.edge) items.push({ z, g: GLZ.line([...V, V[0]], o.edgeWidth ?? .8, o.edge, a * (o.edgeAlpha ?? .6)) });
+        return;
+      }
       items.push({ z, draw: ctx => { ctx.globalAlpha = a; ctx.fillStyle = fill; ctx.beginPath(); s.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.fill();
         if (o.edge) { ctx.globalAlpha = a * (o.edgeAlpha ?? .6); ctx.strokeStyle = o.edge; ctx.lineWidth = o.edgeWidth ?? .8; ctx.stroke(); } } });
     };
@@ -176,6 +198,7 @@ const redSizes = (() => {
     B.l = (pts, wid, ink, o = {}) => {
       const a = alpha * (o.alpha ?? 1); if (a < .005 || pts.length < 2) return;
       const s = pts.map(pl.s), lw = Math.max(o.min ?? .7, wid * px * s[0][3]), z = s.reduce((t, p) => t + p[2], 0) / s.length + (o.bias || 0) * pl.k;
+      if (GLZ && !o.dash) { items.push({ z, g: GLZ.line(pts.map(q => times(pl.v(q), P)), lw, ink, a) }); return; }
       items.push({ z, draw: ctx => { ctx.globalAlpha = a; ctx.strokeStyle = ink; ctx.lineWidth = lw; ctx.lineCap = ctx.lineJoin = 'round'; if (o.dash) ctx.setLineDash(o.dash); ctx.beginPath(); s.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke(); if (o.dash) ctx.setLineDash([]); } });
     };
     // A flat disc (a circle in the plane of e1, e2) as a filled ellipse, painted by `paint`.
@@ -194,6 +217,19 @@ const redSizes = (() => {
     };
     // Anything else, drawn at the depth of a local point.
     B.f = (c, draw, bias = 0) => { const s = pl.s(c); items.push({ z: s[2] + bias * pl.k, draw: ctx => draw(ctx, s) }); };
+    // An electron cloud round the local point c, r local units in radius (cloud(), below). On
+    // the card its dots are spread through the sphere in depth, twelve times as many and fainter.
+    B.cloud = (c, r, a, seed, time, ink, wash, dots, bias = 0) => {
+      const s = pl.s(c), R = r * px;
+      if (!GLZ) { items.push({ z: s[2] + bias * pl.k, draw: ctx => cloud(ctx, s[0], s[1], R * s[3], a, seed, time, ink, wash, dots) }); return; }
+      const C = times(pl.v(c), P), n = dots * 12, { unit: U, pts } = cloudDots(seed, n);
+      for (let i = 0, k = 0; i < n; i++, k += 4) {
+        const d = (U[k + 3] + Math.sin(time * 3 + i) * .02) * R;
+        pts[k] = C[0] + U[k] * d; pts[k + 1] = C[1] + U[k + 1] * d; pts[k + 2] = C[2] + U[k + 2] * d; pts[k + 3] = -.6;
+      }
+      items.push({ z: s[2] + bias * pl.k - 1e-9 * pl.k, g: GLZ.glow(C, R * 1.25, ink, a * .69 * .55 * wash) });
+      items.push({ z: s[2] + bias * pl.k, g: GLZ.glows(pts, n, '#e6f3ff', a * .7 * .42, 0) });
+    };
     // A dimension: feature points a and b, measured along the line between them, set out in
     // the direction `dir` to where dot(point, dir) = at. Text is the measured figure.
     B.dim = (a, b, dir, at, text, o = {}) => {
@@ -510,11 +546,13 @@ const redSizes = (() => {
   // A dandelion seed, in millimeters: the seed itself about 3 mm, hanging from a parachute of
   // about a hundred bristles some 12 mm across (40 are drawn), drifting.
   const PAPPUS = fib(80).filter(d => d[1] > .12 && d[1] < .75).slice(0, 40);
+  // All of its about 100 bristles, on the card (FULL).
+  const PAPPUS_ALL = fib(320).filter(d => d[1] > .12 && d[1] < .75).slice(0, 100);
   function dandelion(B, t, view) {
     // In the explorer it leaves the frame as the zoom passes it, at about 2 cm, rather than fading.
     const a = view.explorer ? narrowing(view.S, .25, .13) : between(view.S, .25, .13, 9e-3, 6e-3); if (a < .01) return;
     const H = B.as(B.alpha * a);
-    for (const d of PAPPUS) H.l([[0, 0, 0], times(unit([d[0], d[1] * .6, d[2]]), 6.2)], .05, '#f4f1e6', { min: .5, alpha: .75 });
+    for (const d of FULL ? PAPPUS_ALL : PAPPUS) H.l([[0, 0, 0], times(unit([d[0], d[1] * .6, d[2]]), 6.2)], .05, '#f4f1e6', { min: .5, alpha: .75 });
     H.l([[0, 0, 0], [0, -8.2, 0]], .09, '#d9d2b8', { min: .6 });
     H.k([0, -8, 0], .35, [0, -11, 0], .5, '#8a6a3c');
     H.dim([-6, 3.4, 0], [6, 3.4, 0], [0, 1, 0], 6.5, '12 mm', { focus: B.focus });
@@ -1327,7 +1365,8 @@ const redSizes = (() => {
     if (a > .01) {
       const E = B.as(B.alpha * a), backing = view.explorer ? narrowing(S, 3e-6, .65e-6)*.76 : narrowing(S, 8e-6, 2.7e-6);
       E.disc([here[0], here[1], 0], [1, 0, 0], [0, 1, 0], R, ctx => { const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1); g.addColorStop(0, sheet + 'e0'); g.addColorStop(.75, sheet + 'c0'); g.addColorStop(1, sheet + '00'); ctx.globalAlpha = E.alpha * backing; ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 1, 0, TAU); ctx.fill(); }, E.pl.s([0, 0, -30])[2]);
-      const detail = ease((B.px * 120 - 9) / 36);
+      // On the card every pore has its ring of subunits once it is a few pixels across.
+      const detail = FULL ? ease((B.px * 120 - 2) / 4) : ease((B.px * 120 - 9) / 36);
       const relief = ease((E.px * 20 - 1.5) / 9) * backing;
       if (relief > .01) for (const g of membraneGrain) {
         const near = 1 - ease((Math.hypot(g.x - here[0], g.y - here[1]) / R - .67) / .37);
@@ -1911,7 +1950,8 @@ const redSizes = (() => {
     if (view.explorer) condensedChromosome(B,view);
     const S = view.S, a = narrowing(S,330e-9,140e-9)*(view.explorer ? 1-view.poreFocus : 1);
     if (a < .01) return;
-    const cores = a * presence(SIZES.nucleosome, S, [12, 30]), strands = a * presence(SIZES.dna, S, [1, 3]), detail = ease((B.px - 6) / 6);
+    // On the card (FULL) every base pair is a shaded rod as soon as it is half a pixel long.
+    const cores = a * presence(SIZES.nucleosome, S, [12, 30]), strands = a * presence(SIZES.dna, S, [1, 3]), detail = FULL ? ease((B.px * .34 - .3) / .4) : ease((B.px - 6) / 6);
     // At the DNA itself, the rest steps back; at the base pair, its own atoms take over.
     // Looking down the helix at the base pair, only its backbone stays round it, faint.
     const pairness = narrowing(S, 5e-9, 2.6e-9), Sn = S / 1e-9;
@@ -1936,7 +1976,7 @@ const redSizes = (() => {
     // Until a nanometer is 40 px, the strands go as short lines four base pairs long and each
     // base as a thin line, flat: a rod for every base pair of everything in the frame is
     // thousands of shaded shapes a frame, too many for a phone.
-    if (detail > 0 && B.px < 40) {
+    if (detail > 0 && B.px < 40 && !FULL) {
       const bases = ease((B.px * .14 - .6) / .6);
       for (let i = 4; i < path.length; i += 4) {
         const s = path[i]; if (!on(s) && !on(path[i - 4])) continue;
@@ -1958,7 +1998,7 @@ const redSizes = (() => {
         const own = i === CHAIN.middle, k = alphaOf(s) * (own ? 1 - narrowing(S, 9e-10, 5e-10) : (1 - .72 * pairness) * (1 - narrowing(S, 2.6e-9, 1.6e-9))); if (k < .01) continue;
         const D = B.as(B.alpha * strands * detail * k), pa = strandAt(path[i - 1], 0), qa = strandAt(s, 0), pb = strandAt(path[i - 1], 1), qb = strandAt(s, 1), m = times(add(qa, qb), .5);
         // Shaded rods for the DNA the zoom goes into; flat lines for the rest, which is faint.
-        const R = s.mine ? D.k : (p, ra, q, rb, ink) => D.l([p, q], ra * 2, ink, { min: .6 });
+        const R = s.mine || FULL ? D.k : (p, ra, q, rb, ink) => D.l([p, q], ra * 2, ink, { min: .6 });
         R(pa, .18, qa, .18, '#9fd0ff'); R(pb, .18, qb, .18, '#ff9d8a');
         if ((own && atoms > .3) || (!own && pairness > .6)) continue;   // that pair is drawn atom by atom (pair())
         R(qa, .07, m, .07, BASE_INKS[s.base]); R(m, .07, qb, .07, BASE_INKS[3 - s.base]);
@@ -2036,8 +2076,8 @@ const redSizes = (() => {
   function water(B, t, view) {
     const S = view.S, show = narrowing(S, 3e-9, 1.8e-9) * presence(SIZES.oxygen * 2, S, [3, 14]); if (show < .01) return;
     const rO = SIZES.oxygen / 1e-12 * B.px, rH = SIZES.hydrogen / 1e-12 * B.px, wash = 1 - .7 * ease((rO * 1.25 - view.w) / view.w);
-    B.f([0, 0, 0], (ctx, s) => cloud(ctx, s[0], s[1], rO * s[3], B.alpha * show, 70, t, '#9fd0ff', wash));
-    H_AT.forEach((p, k) => B.f(p, (ctx, s) => cloud(ctx, s[0], s[1], rH * s[3], B.alpha * show * .8, 80 + k, t, '#ffd0c4', wash), -40));
+    B.cloud([0, 0, 0], rO / B.px, B.alpha * show, 70, t, '#9fd0ff', wash, 360);
+    H_AT.forEach((p, k) => B.cloud(p, rH / B.px, B.alpha * show * .8, 80 + k, t, '#ffd0c4', wash, 360, -40));
     for (const p of H_AT) B.l([[0, 0, 0], p], 6, '#f2f1e7', { alpha: show * .35 * Math.max(B.focus, .3) * (1 - ease((6 * B.px - 4) / 8)), min: .8, bias: 200 });
     for (const [p, ink] of [[[0, 0, 0], '#ffd9a0'], ...H_AT.map(p => [p, '#ffb09a'])]) B.f(p, (ctx, s) => glow(ctx, s[0], s[1], 4, ink + 'ff', B.alpha * show), 210);
     if (B.focus > .02) {
@@ -2057,13 +2097,15 @@ const redSizes = (() => {
     const S = view.S, show = between(S, 2.6e-9, 1.5e-9, 2.4e-10, 1.4e-10); if (show < .01) return;
     const P = THINGS[index.pair], pos = add(P.pos, apply(P.rot, times(PAIR.s.p, 1e-9))), rot = mul(P.rot, PAIR.rot), pl = placed(view, pos, rot, 1e-12), here = pl.local(view.C);
     const X = view.W / 1e-12 * .75, Y = X * view.h / view.w, Z = 155, water = [WATER_AT[0] * 100, WATER_AT[1] * 100, WATER_AT[2] * 100];
-    const count = Math.min(400, Math.round(WATER * (2 * X) * (2 * Y) * (2 * Z) * 1e-36)), r = seeded(41);
+    const all = Math.round(WATER * (2 * X) * (2 * Y) * (2 * Z) * 1e-36), count = FULL ? all : Math.min(400, all), r = seeded(41);
     const rO = SIZES.oxygen / 1e-12 * pl.px, rH = SIZES.hydrogen / 1e-12 * pl.px;
     for (let i = 0; i < count; i++) {
       const p = [here[0] + (r() - .5) * 2 * X, here[1] + (r() - .5) * 2 * Y, (r() - .5) * 2 * Z], spin = r() * TAU + time * (r() - .5) * .8, tilt = r() * Math.PI;
       if (Math.hypot(p[0], p[1]) < 1200 || Math.hypot(...sub(p, water)) < 330) continue;      // not in the DNA, not over the measured one
       const q = mul(rotY(spin), rotX(tilt)), atoms = [[p, rO, '#9fd0ff'], ...H_AT.map(h => [add(p, apply(q, h)), rH, '#ffd0c4'])];
-      for (const [c, rad, ink] of atoms) { const s = pl.s(c); if (s[0] < -rad * 2 || s[0] > view.w + rad * 2 || s[1] < -rad * 2 || s[1] > view.h + rad * 2) continue; items.push({ z: s[2], draw: ctx => glow(ctx, s[0], s[1], rad * s[3] * 1.15, ink + '90', show * .35) }); }
+      for (const [c, rad, ink] of atoms) { const s = pl.s(c); if (s[0] < -rad * 2 || s[0] > view.w + rad * 2 || s[1] < -rad * 2 || s[1] > view.h + rad * 2) continue;
+        if (GLZ) items.push({ z: s[2], g: GLZ.glow(times(pl.v(c), view.px), rad * 1.15, ink, show * .35 * 0x90 / 255) });
+        else items.push({ z: s[2], draw: ctx => glow(ctx, s[0], s[1], rad * s[3] * 1.15, ink + '90', show * .35) }); }
     }
   }
 
@@ -2078,8 +2120,8 @@ const redSizes = (() => {
   function atom(B, t, view) {
     const S = view.S, show = narrowing(S, 1.3e-9, 6.5e-10) * presence(SIZES.nitrogen * 2, S, [3, 14]); if (show < .01) return;
     const rN = SIZES.nitrogen / 1e-12 * B.px, wash = 1 - .7 * ease((rN * 1.25 - view.w) / view.w);
-    for (const [p, r, ink, seed] of NEIGHBOURS) B.f(p, (ctx, s) => cloud(ctx, s[0], s[1], r * B.px * s[3], B.alpha * show * .42, seed, t, ink, wash, 180), -30);
-    B.f([0, 0, 0], (ctx, s) => cloud(ctx, s[0], s[1], rN * s[3], B.alpha * show, 71, t, '#9fd0ff', wash, 420));
+    for (const [p, r, ink, seed] of NEIGHBOURS) B.cloud(p, r, B.alpha * show * .42, seed, t, ink, wash, 180, -30);
+    B.cloud([0, 0, 0], rN / B.px, B.alpha * show, 71, t, '#9fd0ff', wash, 420);
     B.f([0, 0, 0], (ctx, s) => glow(ctx, s[0], s[1], 4, '#ffd9a0ff', B.alpha * show), 210);
     if (B.focus > .02) {
       B.f([0, 0, 0], (ctx, s) => ring(ctx, s[0], s[1], rN * s[3], B.alpha * show * .5 * B.focus), 230);
@@ -4163,6 +4205,12 @@ const redSizes = (() => {
     return out;
   }
   function zoom(ctx, w, h, W, time, turn, o = {}) {
+    GLZ = o.gl && !o.gl.lost ? o.gl : null; FULL = !!GLZ;
+    if (GLZ) GLZ.begin(ctx, w, h);
+    try { return zoomOnce(ctx, w, h, W, time, turn, o); } finally { if (GLZ) last = GLZ.end(); GLZ = null; FULL = false; }
+  }
+  let last = null;
+  function zoomOnce(ctx, w, h, W, time, turn, o) {
     const S = W * short(w, h) / w, S0 = first(w, h); THINGS[0].span = S0;
     { const t = performance.now(); fadeStep = Math.min(.5, Math.max(0, (t - fadeAt) / 200)); fadeAt = t; }
     let C = o.centre || centreAt(S, o.explorer && !o.end ? explorerPath : pathTo(o.end));
@@ -4223,7 +4271,30 @@ const redSizes = (() => {
     }
     liquid(items, view, time);
     items.sort((a, b) => a.z - b.z);
-    ctx.save(); for (const it of items) it.draw(ctx); ctx.restore();
+    if (GLZ) {
+      // Each unbroken run of solids is drawn on the card and laid on before the next 2D item.
+      // Each run costs a full picture laid onto the canvas, so past eight runs the two separated
+      // by the fewest 2D items are joined, drawn after those items (the solids still hide each
+      // other by depth; only those few 2D items go under solids they were over).
+      GLZ.depth(view.D * view.px);
+      const parts = [];
+      for (const it of items) {
+        const gl = !!it.g, top = parts[parts.length - 1];
+        if (top && top.gl === gl) top.list.push(gl ? it.g : it); else parts.push({ gl, list: [gl ? it.g : it] });
+      }
+      while (parts.filter(p => p.gl).length > (o.runs ?? RUNS)) {
+        let best = -1;
+        for (let i = 1; i + 1 < parts.length; i++) if (!parts[i].gl && parts[i - 1].gl && parts[i + 1].gl && (best < 0 || parts[i].list.length < parts[best].list.length)) best = i;
+        if (best < 0) break;
+        const [a, flat, b] = parts.splice(best - 1, 3);
+        parts.splice(best - 1, 0, flat, { gl: true, list: a.list.concat(b.list) });
+        for (let i = parts.length - 1; i > 0; i--) if (parts[i].gl === parts[i - 1].gl) { parts[i - 1].list.push(...parts[i].list); parts.splice(i, 1); }
+      }
+      for (const part of parts) {
+        if (part.gl) GLZ.run(part.list);
+        else { ctx.save(); for (const it of part.list) it.draw(ctx); ctx.restore(); }
+      }
+    } else { ctx.save(); for (const it of items) it.draw(ctx); ctx.restore(); }
     ctx.globalAlpha = 1;
     // Between the atom's electrons and its nucleus there is nothing to draw.
     const empty = o.end ? 0 : ease(Math.log(1.2e-10 / S) / Math.log(3)) * (1 - ease(Math.log(2.5e-13 / S) / Math.log(3)));
@@ -4314,7 +4385,7 @@ const redSizes = (() => {
     zoom(ctx, w, h, W, 2.2, null, { centre: P.centre, only: ['pair', 'nucleosome'], measured: ['pair'] });
   }
 
-  return { zoom, still, layout, short, first, pick, named, referenceAt, STOPS, explorerStops, SIZES, THINGS, centreAt, busy, skinTone: SKIN_TONE.slice(),
+  return { zoom, get drawn() { return last; }, still, layout, short, first, pick, named, referenceAt, STOPS, explorerStops, SIZES, THINGS, centreAt, busy, skinTone: SKIN_TONE.slice(),
     // For the tests: how the skin's tiles stand (kept; lacking in the last frame drawn; asked for and not yet painted; painted so far;
     // the turns of painting, those over 8 ms and the longest; squares drawn with no tile).
     skinTiles: () => ({ kept: TILES.size, lacking, waiting: WANT.filter(w => !TILES.has(tileKey(w[0], w[1], w[2]))).length, painting: !!JOB, ...TILE_STATS }) };

@@ -267,7 +267,7 @@ test('the arms are as broad as arms are in visible light, with a narrow line of 
   for (const lane of m.lanes) assert.ok(lane.broad >= lane.width, `${lane.of}: ${lane.broad} < ${lane.width}`);
   // The light along them is bright and broad, the strongest along the young line.
   assert.match(journey, /const broad=\[\[4\.6,/);
-  assert.match(journey, /g\.lineWidth=lane\.broad\*wide/);
+  assert.match(journey, /(?:g|ctx)\.lineWidth=lane\.broad\*wide/);
   assert.match(journey, /g\.globalAlpha=Math\.min\(1,haze\/hazeFull\)/);
 });
 

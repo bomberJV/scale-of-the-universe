@@ -19,6 +19,7 @@ import { air } from "./small.js";
 import { THEORY_STOPS, theoryCompanion, theoryFigure } from "./theory.js";
 import { waves, waveNote, waveRoom, waveAt } from "./waves.js";
 import { giants } from "./giants.js";
+import { fullSwitches, frameDensity, placement, enlargePlan, blurRadius, createStreetBlur } from "./street-blur.js";
 // The shared zoom's words keep clear of this frame's edges; it has no header or rail over it.
 redInk.links(t => { const n = waveNote(t) || noteFor(t, cosmicZoom.galaxies || []); return !!(n && n.body); });
 redSizes.layout({ chrome: 0, press: true }); redInk.fit(40, 40);                 // names keep off the frame's top line and the ruler at its foot (the readout is taken in draw)
@@ -95,6 +96,11 @@ function startClock() { try { const c = Number(new URLSearchParams(location.sear
 let frameID = 0, inView = true;
 function wake() { if (!frameID) frameID = requestAnimationFrame(frame); }
 function redraw() { dirty = true; wake(); }
+// The graphics card (gpu/card.js, hub #533): preview switches under ?full= and the blurred street's
+// canvas under #view (street-blur.js). Without the card the 2D drawing below is all there is.
+const FULL = fullSwitches(typeof location === "undefined" ? "" : location.search);
+const streetGL = createStreetBlur({ view: canvas, redraw: () => redraw(), full: FULL });
+globalThis.streetBlur = streetGL;                 // for the tests and the pictures (pacer.pin, stats)
 let flight = null, gestureTarget = null, gestureRate = 18, sliding = false;
 const wheelZoom = new WheelZoom();
 let listenToStreet = null;
@@ -220,7 +226,11 @@ function draw() {
   // The surveys' galaxies are fetched once the frame is out past the Earth, before they are needed.
   if (lw > range.globe) far.load(redraw);
   // Each scene leaves the context as it found it; the frame always starts opaque.
-  ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over"; ctx.fillStyle = "#0c1512"; ctx.fillRect(0, 0, w, h);
+  ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over"; ctx.fillStyle = "#0c1512";
+  // Where the card draws the blurred street, a canvas under this one, this one is left clear.
+  const place = streetGL?.ok && lw < range.globe ? placement(W, w, redSizes.short(w, h), { blur: FULL.blur }) : null;
+  streetGL?.show(place === "under"); if (!place) streetOnCard = false;
+  if (place === "under") ctx.clearRect(0, 0, w, h); else ctx.fillRect(0, 0, w, h);
   ctx.save();
   seenPuppy = null; cityFound = null; listenToStreet = null;
   if (lw < range.globe) {
@@ -273,7 +283,7 @@ function draw() {
       // round, not square: it is a blur in every browser (Safari has no canvas filter), and the
       // smaller the street is drawn the less it costs. Where it starts (soft .35) it is drawn at
       // two thirds of the frame's own resolution, so the picture softens without a step.
-      const dpr = canvas.width / w, q = Math.round(dpr * clamp(1 / (1 + soft / .7), .08, 1) * 32) / 32;
+      const dpr = canvas.width / w, sharp = FULL.blur && !!place, q = sharp ? dpr : Math.round(dpr * clamp(1 / (1 + soft / .7), .08, 1) * 32) / 32;
       const ow = Math.max(1, Math.round(w * q)), oh = Math.max(1, Math.round(h * q));
       // Only a device too slow to draw the blurred street inside a frame holds it, for one to
       // three frames (never where it is still nearly sharp): the sharp things in front keep the
@@ -281,18 +291,29 @@ function draw() {
       // Closer than about 8 cm the hand fills the frame but for its corners, and the camera's last
       // steps toward it leave the far street where it was on the screen: there the street is drawn
       // on every fourth frame, and closer than 5 cm on every sixth, on any device.
-      const hold = Math.max(soft > 5 ? 5 : soft > 4 ? 3 : 0, backCost > 9 && soft > 2 ? Math.min(3, Math.floor(backCost / 5)) : 0);
+      const hold = sharp ? 0 : Math.max(soft > 5 ? 5 : soft > 4 ? 3 : 0, backCost > 9 && soft > 2 ? Math.min(3, Math.floor(backCost / 5)) : 0);
       // (The camera's distance from his hand: city.js lensFor.)
       const lensD = W * Math.max(w, h * .8) / 2 / Math.tan((30 + 32 * streetLens) * Math.PI / 360) / w;
-      if (!back || !backFound || backHeld >= hold || !HOLD) {
+      if (!back || !backFound || backHeld >= hold || !HOLD || sharp) {
         const t0 = performance.now();
         back ??= document.createElement("canvas"); if (back.width !== ow || back.height !== oh) { back.width = ow; back.height = oh; }
         const b = back.getContext("2d"); b.setTransform(ow / w, 0, 0, oh / h, 0, 0); b.globalAlpha = 1; b.fillStyle = "#0c1512"; b.fillRect(0, 0, w, h);
         backFound = street(b, w, h, W, clock, 1, streetV, streetLens, barking(), soft > 2, aim(cityViews.midtown.centre), 'nopair');
-        const cost = performance.now() - t0; backCost += (cost - backCost) * (backCost ? .15 : 1); backHeld = 0; backD = lensD;
+        const cost = performance.now() - t0; backCost += (cost - backCost) * (backCost ? .15 : 1); backHeld = 0; backD = lensD; backVersion++;
       } else backHeld++;
       cityFound = soft <= 2 ? backFound : null;
       seenPuppy = cityFound && cityFound.puppy; listenToStreet = backFound.listen;
+      const grow = backHeld ? (.9 + backD) / (.9 + lensD) : 1;
+      if (place) {
+        // On the card: the same enlarging, in a shader (street-blur.js), or with the preview's lens.
+        try {
+          const fresh = !streetOnCard; streetOnCard = true;
+          if (sharp) streetGL.blur(back, backVersion, blurRadius(soft), canvas.width, canvas.height, fresh);
+          else streetGL.enlarge(back, backVersion, enlargePlan(dpr, q, w, h, back.width), grow, canvas.width, canvas.height, fresh);
+          if (place === "copy") { ctx.save(); ctx.imageSmoothingEnabled = true; streetGL.copyTo(ctx, w, h); ctx.restore(); }
+        } catch (e) { console.warn("Street blur on the card failed; drawing it in 2D", e); streetGL.fail(); redraw(); }
+      } else {
+      streetOnCard = false;
       // Enlarged with plain (bilinear) smoothing, the same in every browser and cheap on a phone's
       // graphics chip. The small picture's edges are hard, and enlarged alone they show as steps:
       // so it is laid down several times half a small pixel apart, which turns each edge into a ramp.
@@ -302,7 +323,6 @@ function draw() {
       // is near behind it (the ground at his feet and the basket, about 0.9 m beyond) and hardly
       // moves the far street. It is enlarged as that ground is, so the corners of the frame keep
       // moving with the zoom between one drawing of the street and the next.
-      const grow = backHeld ? (.9 + backD) / (.9 + lensD) : 1;
       const held = g => { if (grow < 1) g(); if (grow !== 1) { ctx.translate(w / 2, h / 2); ctx.scale(grow, grow); ctx.translate(-w / 2, -h / 2); } g(); };
       const spread = (g, gw, gh, o) => {
         g.globalAlpha = 1; g.drawImage(back, 0, 0, gw, gh);
@@ -316,6 +336,7 @@ function draw() {
         held(() => ctx.drawImage(backMid, 0, 0, w, h));
       } else held(() => spread(ctx, w, h, .5 * w / ow0));
       ctx.restore();
+      }
       // A veil, so what is in focus stands out.
       ctx.save(); ctx.globalAlpha = clamp(soft / 14, 0, .45) * (1 - .5 * daylight().day); ctx.fillStyle = "#0a120f"; ctx.fillRect(0, 0, w, h); ctx.restore();
       // The walker and his dog stay sharp: the lens is focused on his hand. They are drawn whole
@@ -378,7 +399,7 @@ function onBack(view, W) {
 }
 // The wavelengths that fit this frame, in their strip.
 function drawWaves() { wavesMove = waves(sctx, w, stripTall, 10 ** lw, reduced ? 0 : clock); }
-let vignette = null, back = null, backMid = null, backFound = null, backCost = 0, backHeld = 0, backD = 0, cityFound = null, wavesMove = false, settling = false, stripTall = 0;
+let streetOnCard = false, backVersion = 0, vignette = null, back = null, backMid = null, backFound = null, backCost = 0, backHeld = 0, backD = 0, cityFound = null, wavesMove = false, settling = false, stripTall = 0;
 // A ruler in the corner: a round length and how long it is at this width.
 function rule(W) {
   const want = W * Math.min(.22, 150 / w), e = 10 ** Math.floor(Math.log10(want)), len = [5, 2, 1].map(m => m * e).find(m => m <= want * 1.0001), px = len / W * w, x = 16, y = h - 18;
@@ -578,7 +599,7 @@ function frame(now) {
 }
 
 function resize() {
-  const r = canvas.getBoundingClientRect(), dpr = Math.min(1.65, devicePixelRatio || 1);
+  const r = canvas.getBoundingClientRect(), dpr = frameDensity({ dpr: devicePixelRatio || 1, width: r.width, height: r.height, full: FULL.dpr && typeof studioCard !== "undefined", largest: typeof studioCard !== "undefined" ? studioCard.largest : 4096, touch: matchMedia("(pointer: coarse)").matches });
   if (!r.width || !r.height) return;
   if (r.width === w && r.height === h && canvas.width === Math.round(w*dpr) && canvas.height === Math.round(h*dpr)) return;
   w = r.width; h = r.height; canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

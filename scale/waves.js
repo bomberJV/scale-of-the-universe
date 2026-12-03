@@ -83,8 +83,11 @@ export function waveNote(text) {
 }
 
 const ease = x => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
-// Which wave is in which lane: a wave keeps its lane while it shows, so none jumps.
-const lanes = [null, null, null];
+// Which wave is in which lane: a wave keeps its lane while it shows, so none jumps. A wave that
+// comes into a lane, or leaves it, does so over a quarter of a second (`shown`, and `leaving` for
+// the ones going), so neither a name nor a wave appears or vanishes in a frame at one width.
+const lanes = [null, null, null], leaving = [], shown = new Map();
+let wavesAt = 0, nearer = 0;
 // The strip for a frame w wide: how many lanes, how far apart, the waves' height and the strip's.
 export function waveRoom(w) {
   const narrow = w < 700, count = narrow ? 2 : 3, amp = 8, pitch = narrow ? 48 : 46, head = 22;
@@ -95,16 +98,22 @@ let rows = [];
 /** The name of the wave in the lane at a point of the strip, or null. */
 export function waveAt(x, y) { const r = rows.find(r => y >= r.top && y < r.top + r.tall); return r ? r.text : null; }
 // Draws the strip (w by h pixels) for a frame W meters wide; says whether any of the waves moves.
-export function waves(ctx, w, h, W, time) {
+export function waves(ctx, w, h, W, time, instant = false) {
   const I = redInk, px = w / W, { narrow, count, amp, pitch, head } = waveRoom(w), edge = narrow ? 14 : 24;
   const strength = v => { const l = v.length * px; return ease((l - 16) / 16) * (1 - ease((l - .68 * w) / (.2 * w))); };
   const score = v => { const a = strength(v); return a <= 0 ? 0 : a * (1 - Math.min(1, Math.abs(Math.log(v.length * px / (w * .2))) / 3) * .5); };
   // Keep the waves that still show; give free lanes to the best of the rest; let a strong
-  // newcomer take the lane of one that has all but gone.
-  for (let k = 0; k < 3; k++) if (lanes[k] && (k >= count || strength(lanes[k]) <= .01)) lanes[k] = null;
+  // newcomer take the lane of one that has all but gone (which fades out as the newcomer fades in).
+  const clock = typeof performance === 'undefined' ? 0 : performance.now(), dt = instant || !wavesAt ? 1 : Math.max(0, Math.min(.25, (clock - wavesAt) / 250)); wavesAt = clock;
+  const drop = (k, why) => { const v = lanes[k]; if (v && (shown.get(v) || 0) > .01) leaving.push({ v, k, a: shown.get(v) }); lanes[k] = null; };
+  for (let k = 0; k < 3; k++) if (lanes[k] && (k >= count || strength(lanes[k]) <= .01)) drop(k);
   const waiting = WAVES.filter(v => !lanes.includes(v) && score(v) > .02).sort((a, b) => score(b) - score(a));
   for (let k = 0; k < count && waiting.length; k++) if (!lanes[k]) lanes[k] = waiting.shift();
-  for (const v of waiting) { if (strength(v) < .6) break; let weakest = 0; for (let k = 1; k < count; k++) if (strength(lanes[k]) < strength(lanes[weakest])) weakest = k; if (strength(lanes[weakest]) < .15) lanes[weakest] = v; }
+  for (const v of waiting) { if (strength(v) < .6) break; let weakest = 0; for (let k = 1; k < count; k++) if (strength(lanes[k]) < strength(lanes[weakest])) weakest = k; if (strength(lanes[weakest]) < .15) { drop(weakest); lanes[weakest] = v; } }
+  // How much of each shows: what the width asks for, but never rising faster than a quarter of a second.
+  for (let k = 0; k < 3; k++) { const v = lanes[k]; if (!v) continue; const want = strength(v), was = shown.get(v) || 0; shown.set(v, Math.min(want, was + dt)); }
+  for (let n = leaving.length - 1; n >= 0; n--) { const L = leaving[n]; L.a -= dt; if (L.a <= .01 || lanes.includes(L.v)) leaving.splice(n, 1); }
+  for (const key of shown.keys()) if (!lanes.includes(key) && !leaving.some(L => L.v === key)) shown.delete(key);
   let moves = false;
   ctx.save(); ctx.globalAlpha = 1; ctx.fillStyle = '#0a1210'; ctx.fillRect(0, 0, w, h);
   ctx.lineJoin = 'round'; ctx.lineCap = 'round';
@@ -114,30 +123,38 @@ export function waves(ctx, w, h, W, time) {
   // Names first, so the waves can pass behind every word.
   const marks = [], plates = [];
   rows = [];
-  for (let k = 0; k < count; k++) {
-    const v = lanes[k]; if (!v) continue;
+  const entries = []; for (let k = 0; k < count; k++) if (lanes[k]) entries.push({ v: lanes[k], k, a: shown.get(lanes[k]) || 0, own: true }); for (const L of leaving) if (L.k < count) entries.push({ v: L.v, k: L.k, a: L.a, own: false });
+  let settling = leaving.length > 0;
+  for (const { v, k, a, own } of entries) {
+    if (a < .003) continue;
+    if (own && a < strength(v) - .003) settling = true;
     // A lane: the name on its plate, under it one wavelength marked from crest to crest between
     // two ticks, and the wave. On a narrow strip the figure is written apart from the name: at
     // the far end of the name's row, or after the mark, wherever there is room.
-    const a = strength(v), l = v.length * px, top = head + k * pitch, ty = top + 11, yb = top + 25, y0 = yb + 4 + amp, x1 = edge;
+    const l = v.length * px, top = head + k * pitch, ty = top + 11, yb = top + 25, y0 = yb + 4 + amp, x1 = edge;
     I.style(ctx); const words = narrow ? v.lines.slice(0, 1) : [v.text], tw = I.measure(ctx, I.caps(words[0]));
     I.block(ctx, words, edge + I.PX, ty, a);
     if (narrow) {
       const fw = I.measure(ctx, I.caps(v.figure));
-      if (edge + tw + 2 * I.PX + 12 + fw < w - edge) I.note(ctx, v.figure, w - edge, ty, a, 'right', I.DIM);
-      else if (x1 + l + 10 + fw < w - edge) I.note(ctx, v.figure, x1 + l + 10, yb, a, 'left', I.DIM);
+      // Where there is room for it: at the row's far end, else after the mark; each comes in as its room opens (over 24 px), the second only so far as the first has not.
+      const far = ease((w - edge - (edge + tw + 2 * I.PX + 12 + fw)) / 24), after = ease((w - edge - (x1 + l + 10 + fw)) / 24) * (1 - far);
+      if (far > .01) I.note(ctx, v.figure, w - edge, ty, a * far, 'right', I.DIM);
+      if (after > .01) I.note(ctx, v.figure, x1 + l + 10, yb, a * after, 'left', I.DIM);
     }
     plates.push([edge - 2, ty - I.LINE / 2 - I.PY - 2, tw + 2 * I.PX + 4, I.LINE + 2 * I.PY + 3]);
-    marks.push({ v, a, l, y0, yb, x1 }); rows.push({ top, tall: pitch, text: v.text });
+    marks.push({ v, a, l, y0, yb, x1 }); if (own) rows.push({ top, tall: pitch, text: v.text });
   }
-  // When no wave fits the frame, the nearest shorter and longer ones are named, to press.
-  if (!marks.length) {
+  // When no wave fits the frame, the nearest shorter and longer ones are named, to press; they
+  // come and go over a quarter of a second as the waves do.
+  nearer = marks.some(m => m.a > .02) ? Math.max(0, nearer - dt) : Math.min(1, nearer + dt);
+  if (nearer > .003) {
+    if (nearer < 1 || marks.length) settling = true;
     const fits = v => v.length * px, shorter = WAVES.filter(v => fits(v) < 32).sort((a, b) => b.length - a.length)[0], longer = WAVES.filter(v => fits(v) > .68 * w).sort((a, b) => a.length - b.length)[0];
     [[shorter, 'Next shorter'], [longer, 'Next longer']].filter(e => e[0]).forEach(([v, lead], k) => {
       const top = head + k * pitch, ty = top + 13, lw = I.measure(ctx, I.caps(lead));
-      I.note(ctx, lead, edge, ty, .8, 'left', I.DIM);
-      if (narrow) I.block(ctx, v.lines.slice(0, 1), edge + I.PX, ty + 21, .85); else I.block(ctx, [v.text], edge + lw + 12 + I.PX, ty, .85);
-      rows.push({ top, tall: pitch, text: v.text });
+      I.note(ctx, lead, edge, ty, .8 * nearer, 'left', I.DIM);
+      if (narrow) I.block(ctx, v.lines.slice(0, 1), edge + I.PX, ty + 21, .85 * nearer); else I.block(ctx, [v.text], edge + lw + 12 + I.PX, ty, .85 * nearer);
+      if (!marks.length) rows.push({ top, tall: pitch, text: v.text });
     });
   }
   const clear = (x, y) => plates.every(p => x < p[0] || x > p[0] + p[2] || y < p[1] || y > p[1] + p[3]);
@@ -160,5 +177,5 @@ export function waves(ctx, w, h, W, time) {
     }
   }
   ctx.restore();
-  return moves;
+  return moves || settling;
 }

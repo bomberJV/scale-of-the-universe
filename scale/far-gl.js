@@ -140,14 +140,14 @@ void main() {
 
 // Sums over 16 x 16 blocks, as means, one pass; chained until one texel is left.
 const REDUCE_FRAG = HEAD + `
-uniform sampler2D uIn; uniform int uMode;
+uniform sampler2D uIn; uniform int uMode; uniform float uLitMin;
 out vec4 o;
 void main() {
   ivec2 base = ivec2(gl_FragCoord.xy) * 16, sz = textureSize(uIn, 0); vec2 acc = vec2(0.);
   for (int j = 0; j < 16; j++) for (int i = 0; i < 16; i++) {
     ivec2 p = base + ivec2(i, j); if (p.x >= sz.x || p.y >= sz.y) continue;
     vec2 t = texelFetch(uIn, p, 0).rg;
-    if (uMode == 0) acc += t.r > 0. ? vec2(t.r, 1.) : vec2(0.);    // a picture's sums: light, and a count of the lit pixels
+    if (uMode == 0) acc += t.r > uLitMin ? vec2(t.r, 1.) : vec2(0.);    // a picture's sums: light, and a count of the lit pixels
     else if (uMode == 1) acc += t;
     else acc += vec2(t.r, 0.);                                       // the glow's light
   }
@@ -201,15 +201,16 @@ void main() {
 
 // From sums to light, with the glow under it (far.js's destination-over).
 const FINAL_FRAG = HEAD + HUE + `
-uniform sampler2D uSums, uStats, uGlow; uniform vec2 uSize, uGlowSize; uniform float uStatsScale, uCell; uniform int uNoCeil;
+uniform sampler2D uSums, uStats, uGlow; uniform vec2 uSize, uGlowSize; uniform float uStatsScale, uCell, uLitMin; uniform int uNoCeil, uSmooth;
 out vec4 o;
 void main() {
   ivec2 p = ivec2(floor(gl_FragCoord.x), int(uSize.y) - 1 - int(floor(gl_FragCoord.y)));   // the canvas's rows run down
   vec2 s = texelFetch(uSums, p, 0).rg, st = texelFetch(uStats, ivec2(0), 0).rg * uStatsScale;
   float gain = clamp(.6 / pow(st.x / max(st.y, 1.), .8), .05, 2.);
   vec4 dots = vec4(0.);
-  if (s.x > 0.) {
-    float n = floor(s.x * 64. + 1.); if (uNoCeil == 0) n = min(n, 2048.);
+  if (s.x > uLitMin) {
+    // The table steps in 64ths of a galaxy's light and starts at one step; the previews that draw soft dots use the exact value.
+    float n = uSmooth == 1 ? s.x * 64. : floor(s.x * 64. + 1.); if (uNoCeil == 0) n = min(n, 2048.);
     float t = 1. - exp(-pow(n / 64., .9) * gain), white = t > .6 ? pow((t - .6) / .4, 2.) : 0.;
     dots = vec4(mix(hue(s.y / s.x), uHi, white) * t, t);
   }
@@ -314,8 +315,8 @@ export function createGalaxyCard(canvas, { onLost = null, onRestored = null } = 
     }
     return src;
   }
-  function reduce(source, chain, mode) {
-    gl.useProgram(P.reduce.p); gl.uniform1i(P.reduce.u.uIn, 0);
+  function reduce(source, chain, mode, litMin = 0) {
+    gl.useProgram(P.reduce.p); gl.uniform1i(P.reduce.u.uIn, 0); gl.uniform1f(P.reduce.u.uLitMin, litMin);
     let from = source;
     chain.forEach((t, i) => { into(t); bind(from, 0); gl.uniform1i(P.reduce.u.uMode, i === 0 ? mode : 1); screen(); from = t; });
     return { texture: from.texture, scale: Math.pow(256, chain.length) };
@@ -358,7 +359,7 @@ export function createGalaxyCard(canvas, { onLost = null, onRestored = null } = 
     }
     gl.disable(gl.BLEND);
     // 2. the picture's mean light per lit pixel, kept on the card
-    const stats = reduce(T.sums, T.sumsChain, 0);
+    const stats = reduce(T.sums, T.sumsChain, 0, splat ? 1 / 64 : 0);
     // 3. the glow: smoothed twice over about five cells, and its surround over about seventeen on a grid a quarter as fine as the picture
     const r1 = fine ? 2 * args.Q : 2;
     let glow = blur(T.glowSum, T.glowA, r1, 2);
@@ -379,7 +380,7 @@ export function createGalaxyCard(canvas, { onLost = null, onRestored = null } = 
     // 4. sums to light, the glow under it
     gl.useProgram(P.final.p); const f = P.final.u;
     gl.uniform1i(f.uSums, 0); gl.uniform1i(f.uStats, 1); gl.uniform1i(f.uGlow, 2);
-    gl.uniform2f(f.uSize, bw, bh); gl.uniform2f(f.uGlowSize, gw, gh); gl.uniform1f(f.uCell, Q); gl.uniform1f(f.uStatsScale, stats.scale); gl.uniform1i(f.uNoCeil, full.ceiling ? 1 : 0);
+    gl.uniform2f(f.uSize, bw, bh); gl.uniform2f(f.uGlowSize, gw, gh); gl.uniform1f(f.uCell, Q); gl.uniform1f(f.uStatsScale, stats.scale); gl.uniform1i(f.uNoCeil, full.ceiling ? 1 : 0); gl.uniform1i(f.uSmooth, splat ? 1 : 0); gl.uniform1f(f.uLitMin, splat ? 1 / 64 : 0);
     for (const k of ['uBlue', 'uPlain', 'uGold', 'uHi']) gl.uniform3fv(f[k], colors[k.slice(1).toLowerCase()]);
     into(null); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); bind(T.sums, 0); bind(stats, 1); bind(T.glowOut, 2); screen();
     timer && timer.end();

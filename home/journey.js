@@ -133,7 +133,10 @@ const cosmicZoom = (() => {
   const fullStars=(new URLSearchParams(location.search).get('full')||'').split(',').some(v=>v==='stars'||v==='all');
   const deepFolder=document.currentScript?.src?new URL('stars-deep/',document.currentScript.src).href:'stars-deep/';
   const ranges=[[0,count]],extraNames=[],deep={index:null,state:'idle',shells:[]};
-  let faintBy=0;
+  // Nothing pops: the limit loosens toward `faintTo` over about a second, and a shell's stars come in over
+  // as long once it has arrived, however late the network brings it.
+  let faintBy=0,faintTo=0,lastFaint=0;
+  const SHELL_FADE=1400;
   async function readDeep(edge){
     try{
       if(deep.state==='idle'){
@@ -160,9 +163,9 @@ const cosmicZoom = (() => {
           }
           for(const [i,name,apparent] of deep.index.names)if(i>=shell.offset&&i<shell.offset+shell.count)extraNames.push([count+i,name,apparent]);
           extraNames.sort((a,b)=>a[0]-b[0]);
-          ranges.push([at,at+shell.count]);
+          ranges.push([at,at+shell.count,performance.now()]);
           // The limit is loosened once the first shell can show it.
-          faintBy=deep.index.faint==='all'?99:deep.index.faint;
+          faintTo=deep.index.faint==='all'?99:deep.index.faint;
           shell.state='ready';wake();
         }).catch(()=>{shell.state='failed'});
       }
@@ -324,7 +327,10 @@ const cosmicZoom = (() => {
   }
   function* make(kind,key,size=0,seedName=key,store=key){
     // (The Large Magellanic Cloud at twice the detail, about 30 light-years a pixel, so that its nebulae have room for their structure.)
-    const N=size||(key==='dwarf'?256:key==='spiral'||key==='cloud'?384:key==='Large Magellanic Cloud'?1024:512),grow=N>512?N/512:1;
+    const N=size||(key==='dwarf'?256:key==='spiral'||key==='cloud'?384:key==='Large Magellanic Cloud'?1024:512);
+    // A star's size grows with the picture, so a picture made smaller or larger (?full=galaxies) holds
+    // the same stars and the same light as the one at its usual size, only sharper or coarser.
+    const usual=size?(key==='dwarf'?256:key==='spiral'||key==='cloud'?384:512):0,grow=usual?N/usual:N>512?N/512:1;
     const W=new Float32Array(N*N),Rs=new Float32Array(N*N),Gs=new Float32Array(N*N),Bs=new Float32Array(N*N),tau=new Float32Array(N*N);
     let seed=[...seedName].reduce((h,c)=>Math.imul(h^c.charCodeAt(0),16777619)>>>0,2166136261);
     const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296};
@@ -502,6 +508,20 @@ const cosmicZoom = (() => {
     }
     for(const n of [1024,512,256,128])if(pictures[name+'|'+n])return pictures[name+'|'+n];
     return picture(kind,name);
+  }
+  // Nothing pops: when a galaxy's own picture is made, or the size it wants steps up, the picture it
+  // showed fades out under the new one over `PICTURE_FADE` ms. `galaxyPictures(id, ...)` gives what to
+  // draw for the galaxy `id` this frame: [[image, strength], ...], strengths of 1 once settled.
+  const PICTURE_FADE=900,shownPicture=new Map();
+  function galaxyPictures(id,kind,name,across,own){
+    const image=own?ownPicture(kind,name,across):picture(kind,name);
+    let s=shownPicture.get(id);const now=performance.now();
+    if(!s){if(shownPicture.size>300)shownPicture.clear();s={image,from:null,at:0};shownPicture.set(id,s)}
+    else if(s.image!==image){s.from=own?s.image:null;s.image=image;s.at=now}
+    if(!s.from)return [[image,1]];
+    const t=ease((now-s.at)/PICTURE_FADE);
+    if(t>=1){s.from=null;return [[image,1]]}
+    wake();return [[s.from,1-t],[image,t]];
   }
   function ownStep(){
     const until=performance.now()+6;
@@ -737,6 +757,12 @@ const cosmicZoom = (() => {
       return {count:n,X,Y,Z,kind,size,near};
     }
     let drawn=0,draws=0,samples=[],settledOn=false,cost=null,growing=true,card='';
+    // Nothing pops: a set of stars that arrives, or goes when a weak card steps down, comes in or
+    // out over `FADE` ms (its stars' strength, and every star's size with the total drawn), and
+    // the first set's count follows `drawn` over about as long. `shown` is that count in flight.
+    const FADE=1400,leaving=[];let shown=0,lastAt=0;
+    const life=(set,now)=>set.out?1-ease((now-set.out)/FADE):set.at?ease((now-set.at)/FADE):1;
+    const retire=set=>{set.out=performance.now();leaving.push(set)};
     // How many extra sets a device may be given: none with under 4 GB of memory (where the
     // browser says), one under 8 GB, two on a phone or tablet, three on a desktop.
     // Preview, waiting for Brandon's OK (?full=milkyway, #530): the stars on the shared card
@@ -774,7 +800,7 @@ const cosmicZoom = (() => {
     }
     const strength=[1,.95,.55,.8];
     const vertex=`attribute vec3 p;attribute vec4 c;attribute float s;attribute float k;attribute float n;attribute float r;
-      uniform vec3 R;uniform vec3 D;uniform vec2 sun;uniform vec4 m;uniform vec2 shift;uniform vec2 view;uniform float grain;uniform float gap;uniform float larger;uniform float time;uniform float twinkle;
+      uniform vec3 R;uniform vec3 D;uniform vec2 sun;uniform vec4 m;uniform vec2 shift;uniform vec2 view;uniform float grain;uniform float gap;uniform float larger;uniform float time;uniform float twinkle;uniform float fade;
       varying vec4 vc;varying float vk;varying float vf;varying vec3 vg;
       float hash(vec2 q){vec3 h=fract(vec3(q.xyx)*0.1031);h+=dot(h,h.yzx+33.33);return fract((h.x+h.y)*h.z);}
       void main(){
@@ -809,6 +835,7 @@ const cosmicZoom = (() => {
         if(k<0.5&&r<0.002*larger*larger&&hash(vec2(floor(beat),h3*8192.0))<1.0/240.0){float x=(fract(beat)-0.5)*7.5;flash=twinkle*exp(-x*x);}
         vf=flash;
         if(flash>0.002){gl_PointSize=max(whole,(7.0+9.0*h2)*scale*(0.35+0.65*flash));vc.a=max(vc.a,flash);}
+        vc.a*=fade;
       }`;
     const fragment=`precision mediump float;varying vec4 vc;varying float vk;varying float vf;varying vec3 vg;uniform vec3 core;uniform vec3 pinkCore;
       void main(){
@@ -874,8 +901,8 @@ const cosmicZoom = (() => {
       gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
       gl.useProgram(program);
       for(const name of ['p','c','s','k','n','r']){spots[name]=gl.getAttribLocation(program,name);gl.enableVertexAttribArray(spots[name])}
-      sets.push(load(milkyWay));count=sets[0].count;drawn=count;
-      for(const u of ['R','D','sun','m','shift','view','grain','gap','larger','core','pinkCore','time','twinkle'])where[u]=gl.getUniformLocation(program,u);
+      sets.push(load(milkyWay));count=sets[0].count;drawn=shown=count;
+      for(const u of ['R','D','sun','m','shift','view','grain','gap','larger','core','pinkCore','time','twinkle','fade'])where[u]=gl.getUniformLocation(program,u);
       cores();
       gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.disable(gl.DEPTH_TEST);
       return true;
@@ -885,7 +912,7 @@ const cosmicZoom = (() => {
     function newPacer(){
       pacer=studioCard.pacer({steps:['fewer stars'],onStep:level=>{
         if(!level)return;
-        if(sets.length>1){unload(sets.pop());growing=false}
+        if(sets.length>1){retire(sets.pop());growing=false}
         else drawn=Math.max(Math.min(count,milkyWay.few),Math.floor(drawn/2));
         newPacer();
       }});
@@ -895,6 +922,8 @@ const cosmicZoom = (() => {
       try{if(!gl&&!setup()){failed=true;return false}}catch{failed=true;return false}
       if(gl.isContextLost()){failed=true;return false}
       if(paced)pacer.take();
+      const now=performance.now(),dt=lastAt?Math.min(100,now-lastAt):0;lastAt=now;
+      shown+=(drawn-shown)*Math.min(1,dt/350);if(Math.abs(drawn-shown)<1)shown=drawn;
       const W=ctx.canvas.width,H=ctx.canvas.height,t=ctx.getTransform();
       if(canvas.width!==W||canvas.height!==H){canvas.width=W;canvas.height=H}
       gl.viewport(0,0,W,H);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
@@ -906,16 +935,20 @@ const cosmicZoom = (() => {
       let added=false;
       while(growing&&sets.length-1<milkyWay.extras.length){
         const at=sets.length-1,extra=milkyWay.extras[at];
-        sets.push(load(extra));milkyWay.extras[at]={count:extra.count};samples=[];settledOn=false;
+        const arrived=load(extra);arrived.at=now;sets.push(arrived);milkyWay.extras[at]={count:extra.count};samples=[];settledOn=false;
         if(paced){newPacer();added=true}
       }
-      let total=drawn;for(let i=1;i<sets.length;i++)total+=sets[i].count;
-      gl.uniform1f(where.larger,Math.sqrt(count/total));
+      for(let i=leaving.length-1;i>=0;i--)if(now-leaving[i].out>=FADE){unload(leaving[i]);leaving.splice(i,1)}
+      const shownSets=sets.slice(1).concat(leaving);let total=shown,coming=shown!==drawn||leaving.length>0;
+      for(const set of shownSets){const f=life(set,now);total+=set.count*f;if(f<1&&!set.out)coming=true}
+      gl.uniform1f(where.larger,Math.sqrt(count/total));gl.uniform1f(where.fade,1);
       // The first draw also compiles and uploads, so it is not timed.
       const timed=!paced&&!settledOn&&draws>0,from=timed?performance.now():0;
-      point(sets[0]);gl.drawArrays(gl.POINTS,0,drawn);
-      if(core||(coreWanted&&(core=load(coreStars())))){gl.uniform1f(where.larger,1);point(core);gl.drawArrays(gl.POINTS,0,core.count);gl.uniform1f(where.larger,Math.sqrt(count/total))}
-      for(let i=1;i<sets.length;i++){point(sets[i]);gl.drawArrays(gl.POINTS,0,sets[i].count)}
+      point(sets[0]);gl.drawArrays(gl.POINTS,0,Math.round(shown));
+      if(core||(coreWanted&&(core=load(coreStars()),core.at=now,core))){const f=life(core,now);if(f<1)coming=true;gl.uniform1f(where.larger,1);gl.uniform1f(where.fade,f);point(core);gl.drawArrays(gl.POINTS,0,core.count);gl.uniform1f(where.larger,Math.sqrt(count/total))}
+      for(const set of shownSets){gl.uniform1f(where.fade,life(set,now));point(set);gl.drawArrays(gl.POINTS,0,set.count)}
+      gl.uniform1f(where.fade,1);
+      if(coming)wake();
       draws++;
       if(timed){
         gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);samples.push(performance.now()-from);
@@ -924,7 +957,7 @@ const cosmicZoom = (() => {
           const least=Math.min(count,milkyWay.few),have=sets.length;
           // Too slow with an extra set: it goes, and no more are asked for. Too slow without:
           // fewer of the first set.
-          if(cost>budget&&have>1){unload(sets.pop());growing=false;cost*=(have-1)/have;settledOn=true}
+          if(cost>budget&&have>1){retire(sets.pop());growing=false;cost*=(have-1)/have;settledOn=true}
           else if(cost>budget&&drawn>least)drawn=Math.max(least,Math.floor(drawn*budget/cost));
           else{
             settledOn=true;
@@ -950,7 +983,9 @@ const cosmicZoom = (() => {
       const name=card.replace(/^ANGLE \((?:[^,]*, )?/,'').replace(/ (?:Direct3D|OpenGL|\(0x).*$/,'').replace(/,.*$/,'').slice(0,34);
       return `${total.toLocaleString('en-US')} stars · ${paced?'paced, typical gap '+pacer.info.typical+' ms':cost===null?'timing':cost.toFixed(1)+' ms'} · ${name}`;
     };
-    return {draw,retheme,report,disable(){failed=true},get core(){return !!core&&!failed&&!!gl&&!gl.isContextLost()}};
+    return {draw,retheme,report,disable(){failed=true},get core(){return !!core&&!failed&&!!gl&&!gl.isContextLost()},
+      // How far the core's stars have come in (0 to 1): the glow that stands in for them goes out as they do.
+      get coreLife(){return core&&!failed&&gl&&!gl.isContextLost()?life(core,performance.now()):0}};
   })();
   // The drawing without a graphics card: how many stars it last drew, what that cost, and how
   // many draws in a row were slow.
@@ -1083,9 +1118,10 @@ const cosmicZoom = (() => {
             let ux=dot(g.major,right)*k,uy=dot(g.major,down)*k,vx=dot(g.minor,right)*k,vy=dot(g.minor,down)*k;
             // The clouds are irregular and thick, not thin discs: from any side they stay a blob.
             if(g.kind!=='spiral'){const n=Math.hypot(ux,uy)||1;[ux,uy]=[ux/n*k,uy/n*k];[vx,vy]=[-uy*(g.kind==='cloud'?.72:1),ux*(g.kind==='cloud'?.72:1)]}
-            const shown=own?ownPicture(g.kind,g.name,2*radius*Math.hypot(ctx.getTransform().a,ctx.getTransform().b)):picture(g.kind,g.name);
-            ctx.transform(ux*g.size/2,uy*g.size/2,vx*g.size/2,vy*g.size/2,x,y);ctx.drawImage(shown,-1,-1,2,2);
-            if(g.kind==='spiral'&&radius<90){ctx.globalCompositeOperation='lighter';ctx.globalAlpha=alpha*.55;ctx.drawImage(shown,-1,-1,2,2)}
+            const shownPictures=galaxyPictures(g.name,g.kind,g.name,own?2*radius*Math.hypot(ctx.getTransform().a,ctx.getTransform().b):0,own);
+            ctx.transform(ux*g.size/2,uy*g.size/2,vx*g.size/2,vy*g.size/2,x,y);
+            for(const [shown,k] of shownPictures){ctx.globalAlpha=alpha*k;ctx.drawImage(shown,-1,-1,2,2)}
+            if(g.kind==='spiral'&&radius<90){ctx.globalCompositeOperation='lighter';for(const [shown,k] of shownPictures){ctx.globalAlpha=alpha*.55*k;ctx.drawImage(shown,-1,-1,2,2)}}
           }
           ctx.restore();
           if(radius>9&&g.big)label(g.name+' · '+lightYears(g.d),x,y,alpha*notes*ease((radius-9)/12)*.85,'#c9d3e4',false,radius*.6+6);
@@ -1140,10 +1176,11 @@ const cosmicZoom = (() => {
       }
       // The very centre is too crowded to draw star by star, so a small glow stands in for it.
       const bulge=3600*zl;
-      if(!discDots.core&&gx>-bulge&&gx<w+bulge&&gy>-bulge&&gy<h+bulge){
+      const standIn=1-discDots.coreLife;
+      if(standIn>.004&&gx>-bulge&&gx<w+bulge&&gy>-bulge&&gy<h+bulge){
         const glow=ctx.createRadialGradient(gx,gy,0,gx,gy,bulge);
         glow.addColorStop(0,'#fff6e2e0');glow.addColorStop(.25,'#ffdfb480');glow.addColorStop(.6,'#ffc48c28');glow.addColorStop(1,'#ffb07000');
-        ctx.fillStyle=glow;ctx.fillRect(gx-bulge,gy-bulge,2*bulge,2*bulge);
+        ctx.save();ctx.globalAlpha*=standIn;ctx.fillStyle=glow;ctx.fillRect(gx-bulge,gy-bulge,2*bulge,2*bulge);ctx.restore();
       }
       const tints=['#d5dfff','#ffffff','#eadfce','#ffdcae'],strength=[1,.95,.55,.8];
       // Close in, the Sun's neighborhood is left to the cataloged stars (see galaxy.js). The
@@ -1227,7 +1264,11 @@ const cosmicZoom = (() => {
     // stars drop out as the frame widens. The most luminous stay to the end.
     const starlight=ease(Math.log(reachLy/.3)/Math.log(8));
     if(starlight>.01){
-      if(fullStars)readDeep(edge);
+      if(fullStars){
+        readDeep(edge);
+        if(faintBy!==faintTo){faintBy+=(faintTo-faintBy)*Math.min(1,(now-(lastFaint||now))/700);lastFaint=now;if(Math.abs(faintTo-faintBy)<.005)faintBy=faintTo;wake()}
+        else lastFaint=0;
+      }
       const soft=.5*edge,faintest=limit(edge/1.25)+faintBy,reference=Math.min(faintest,16),shrink=clamp(far*zl/300,.34,1);
       // Sizes run from the faintest star drawn to about the most luminous one this close,
       // so each scale has a few large stars among many small ones.
@@ -1246,14 +1287,16 @@ const cosmicZoom = (() => {
       // are) takes its ink's step of the 64: ink k is step 9k.
       const tone=own?i=>i<starTone.length?starTone[i]:starInk[i]*9:i=>starInk[i];
       ctx.save();
-      for(const [from,to] of ranges)for(let i=from;i<to&&starDistance[i]<edge;i++){
+      for(const [from,to,born] of ranges){
+       const arrival=born?ease((now-born)/SHELL_FADE):1;if(arrival<1)wake();
+       for(let i=from;i<to&&starDistance[i]<edge;i++){
         const magnitude=starMagnitude[i];if(magnitude>=faintest)continue;
         const x=sunX+starX[i]*r0+starY[i]*r1+starZ[i]*r2;if(x<-12||x>w+12)continue;
         const y=sunY+starX[i]*d0+starY[i]*d1+starZ[i]*d2;if(y<-12||y>h+12)continue;
         const size=sized(magnitude);
         // A star brightens over a magnitude and a half as the limit passes it, and over half
         // the sphere's radius as the sphere reaches it.
-        const alpha=starlight*Math.min(1,(faintest-magnitude)/1.5)*Math.min(1,(edge-starDistance[i])/soft);
+        const alpha=arrival*starlight*Math.min(1,(faintest-magnitude)/1.5)*Math.min(1,(edge-starDistance[i])/soft);
         // A small star is a square at least three quarters of a pixel wide; once settled it may
         // be as small as the model's, at their strength.
         if(size<1.75){const dot=Math.max(.75-(.75-1/3)*settled,size)*1.6;ctx.globalAlpha=alpha*Math.min(.95,.42+.45*size+.4*settled);ctx.drawImage(set.points[tone(i)],x-dot,y-dot,2*dot,2*dot)}
@@ -1261,6 +1304,7 @@ const cosmicZoom = (() => {
           ctx.globalAlpha=alpha;ctx.drawImage(set.sprites[tone(i)],x-size*2.6,y-size*2.6,size*5.2,size*5.2);
           if(size>3.4){const ray=size*4.5;ctx.globalAlpha=alpha*Math.min(1,(size-3.4)/2.5)*.85;ctx.drawImage(set.rays[tone(i)],x-ray,y-ray,2*ray,2*ray)}
         }
+       }
       }
       // Name the nearest stars first, then the ones that are brightest in our sky.
       const named=[];
@@ -1426,5 +1470,5 @@ const cosmicZoom = (() => {
   // The disc's axis in the pull back's last frame, as screen right, screen down and depth.
   const discAxis=[second[0][2],second[1][2],second[2][2]];
   return {draw,galaxy,axis:discAxis,length,dots:discDots,onFrame(fn){wake=fn},
-    span,finished,auPerLightYear,view:second,centre:centreAt,galaxies:otherGalaxies,picture,ownPicture,prewarm:key=>prewarm(key),beyond(k){beyond=clamp(k)}};
+    span,finished,auPerLightYear,view:second,centre:centreAt,galaxies:otherGalaxies,picture,ownPicture,galaxyPictures,prewarm:key=>prewarm(key),beyond(k){beyond=clamp(k)}};
 })();

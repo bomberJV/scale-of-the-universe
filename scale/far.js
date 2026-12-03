@@ -379,6 +379,7 @@ export function draw(ctx, w, h, W, R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], onSour
   ctx.restore();
 
   // The galaxies. Once a galaxy is within a few pixels of the Milky Way it is part of the same dot.
+  const own = typeof studioCanvas2D !== 'undefined' && studioCanvas2D.full('galaxies');
   for (const g of galaxies) {
     const [x, y] = at(g.at), radius = g.size / 2 * px, merged = ease((Math.hypot(x - mx, y - my) - 3) / 6);
     if (merged < .01 || x < -radius - 4 || x > w + radius + 4 || y < -radius - 4 || y > h + radius + 4) continue;
@@ -392,8 +393,11 @@ export function draw(ctx, w, h, W, R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], onSour
       f.addColorStop(0, g.kind === 'spiral' ? '#fff4dc' : '#eef0ff'); f.addColorStop(.3, g.kind === 'spiral' ? '#ffe2b49a' : '#dde2fa80'); f.addColorStop(1, '#d8dcf000'); ctx.fillStyle = f; ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
       let ux = dot(g.major, right), uy = dot(g.major, down), vx = dot(g.minor, right), vy = dot(g.minor, down);
       if (g.kind !== 'spiral') { const n = Math.hypot(ux, uy) || 1, f = g.kind === 'cloud' ? .72 : 1; [ux, uy] = [ux / n, uy / n]; [vx, vy] = [-uy * f, ux * f]; }
-      ctx.transform(ux * radius, uy * radius, vx * radius, vy * radius, x, y); ctx.drawImage(Z.picture(g.kind, g.name), -1, -1, 2, 2);
-      if (g.kind === 'spiral' && radius < 90) { ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = merged * .55; ctx.drawImage(Z.picture(g.kind, g.name), -1, -1, 2, 2); }
+      // ?full=galaxies (the homepage's row): each galaxy its own picture, at about its size on the screen.
+      const t = ctx.getTransform(), pictures = Z.galaxyPictures(g.name, g.kind, g.name, 2 * radius * Math.hypot(t.a, t.b), own);
+      ctx.transform(ux * radius, uy * radius, vx * radius, vy * radius, x, y);
+      for (const [image, k] of pictures) { ctx.globalAlpha = merged * k; ctx.drawImage(image, -1, -1, 2, 2); }
+      if (g.kind === 'spiral' && radius < 90) { ctx.globalCompositeOperation = 'lighter'; for (const [image, k] of pictures) { ctx.globalAlpha = merged * .55 * k; ctx.drawImage(image, -1, -1, 2, 2); } }
       if (radius > 4) boxes.push([x - radius * .8, y - radius * .8, x + radius * .8, y + radius * .8]);
     }
     ctx.restore();

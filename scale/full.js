@@ -11,3 +11,5 @@ export function parseFull(search) {
 const asked = parseFull(typeof location === 'undefined' ? '' : location.search);
 /** Whether the preview switch `name` is on (`?full=name`, or `?full=all`). */
 export const fullOn = name => asked.has('all') || asked.has(name);
+/** Whether the switch `name` is typed itself (not just through `?full=all`). */
+export const fullNamed = name => asked.has(name);

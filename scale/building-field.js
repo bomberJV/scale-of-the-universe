@@ -18,21 +18,21 @@ const LAMP_MEAN=[0,1,2].map(i=>[1,3,5].map(j=>(MATERIALS.reduce((t,m)=>t+parseIn
 // its place among the wall's windows (windows.js): bays along the wall from its first corner,
 // storeys up from the foot of its setback, then packed whole numbers, the tile's phase across and
 // up, the lot's lamp step and its height; and the wall's bays and the storeys that have windows.
-const vertexSource = `
-attribute vec4 parcel, lot, win;
+const vertexSource = `#version 300 es
+in vec4 parcel, lot, win;
 uniform vec3 U,V,Z,origin;
 uniform vec2 lens, eye;
 uniform float near, focal, horizon, cut;
-varying lowp vec3 tint;
-varying lowp float haze;
-varying highp float height;
-varying mediump float storeyPx, wall;
-varying lowp vec3 albedo, light, shade;
-varying lowp float nearness;
-varying highp vec4 cell;
-varying mediump vec4 lim;
-varying lowp vec4 lamp;
-varying mediump vec2 panes;
+out lowp vec3 tint;
+out lowp float haze;
+out highp float height;
+out mediump float storeyPx, wall;
+out lowp vec3 albedo, light, shade;
+out lowp float nearness;
+out highp vec4 cell;
+out mediump vec4 lim;
+out lowp vec4 lamp;
+out mediump vec2 panes;
 uniform sampler2D palette;
 uniform float hazeRange, hazeShare;
 uniform vec3 faceLight[5], faceShade[5];
@@ -53,10 +53,10 @@ void main() {
   lim=vec4(mod(win.w,256.),floor(win.w/65536.),mod(floor(win.w/256.),256.),.5+.5*mod(floor(win.z/128.),16.)/7.);
   storeyPx=floorPx;
   float row=(material+.5)/${paletteRows}.;
-  tint=texture2D(palette,vec2(tone*25./${COLUMNS}.,row)).rgb;
-  albedo=texture2D(palette,vec2(25.5/${COLUMNS}.,row)).rgb;
-  lamp=texture2D(palette,vec2(${LAMPS}.5/${COLUMNS}.,row));
-  panes=texture2D(palette,vec2(${PANE}.5/${COLUMNS}.,row)).rg;
+  tint=texture(palette,vec2(tone*25./${COLUMNS}.,row)).rgb;
+  albedo=texture(palette,vec2(25.5/${COLUMNS}.,row)).rgb;
+  lamp=texture(palette,vec2(${LAMPS}.5/${COLUMNS}.,row));
+  panes=texture(palette,vec2(${PANE}.5/${COLUMNS}.,row)).rg;
   // The Sun and the sky on this face (daylight.js); a crown's facets take the walls' average.
   light=material<${MATERIALS.length * 5}. ? (side<.5 ? faceLight[0] : side<1.5 ? faceLight[1] : side<2.5 ? faceLight[2] : side<3.5 ? faceLight[3] : faceLight[4])
     : .25*(faceLight[0]+faceLight[1]+faceLight[2]+faceLight[3]);
@@ -79,25 +79,22 @@ void main() {
 // stays the same as the windows shrink. Lit glass far smaller than a pixel outshines its share of
 // it (glare in the eye or the camera), so below a few pixels a storey the light is drawn up to
 // twice its area's worth. glow fades them with the zoom and the twilight (city.js).
-const fragmentSource = derivatives => `${derivatives ? '#extension GL_OES_standard_derivatives : enable' : ''}
-#ifdef GL_FRAGMENT_PRECISION_HIGH
+const fragmentSource = `#version 300 es
 precision highp float;
-#else
-precision mediump float;
-#endif
-varying lowp vec3 tint;
-varying lowp float haze;
-varying float height;
-varying float storeyPx, wall;
-varying lowp vec3 albedo, light, shade;
-varying lowp float nearness;
-varying vec4 cell, lim;
-varying lowp vec4 lamp;
-varying vec2 panes;
+in lowp vec3 tint;
+in lowp float haze;
+in float height;
+in float storeyPx, wall;
+in lowp vec3 albedo, light, shade;
+in lowp float nearness;
+in vec4 cell, lim;
+in lowp vec4 lamp;
+in vec2 panes;
 uniform float glow, day, dpr;
 uniform vec3 nightK, hazeColor, glass;
 uniform vec2 canyon;
 uniform sampler2D windows, cells;
+out vec4 fragColor;
 void main() {
   // The lower floors are out of the Sun in the streets' canyons (daylight.js canyonSun).
   vec3 sun=wall>.5 ? mix(shade,light,smoothstep(canyon.x,canyon.x+canyon.y,height)) : light;
@@ -106,7 +103,7 @@ void main() {
   vec3 color=mix(lit,hazeColor,nearness)+tint*nightK;
   if(glow>0. && wall>.5 && lim.x>.5 && lim.z>lim.y) {
     vec2 c=cell.xy;
-    ${derivatives ? 'vec2 fw=max(fwidth(c),vec2(.001));' : 'vec2 fw=vec2(.9,1.)/max(.01,storeyPx*dpr);'}
+    vec2 fw=max(fwidth(c),vec2(.001));
     // Whole bays along the wall, and the storeys with windows (not the shops'), over the pixel.
     float inside=clamp(min(c.x,lim.x-c.x)/fw.x+.5,0.,1.)*clamp(min(c.y-lim.y,lim.z-c.y)/fw.y+.5,0.,1.);
     if(inside>0.) {
@@ -119,11 +116,11 @@ void main() {
         vec2 a=c-.5*fw, k=floor(a), e=.5-.5*pw;
         vec2 w0=max(min(a+fw,k+e+pw)-max(a,k+e),0.)/fw, w1=max(min(a+fw,k+1.+e+pw)-max(a,k+1.+e),0.)/fw;
         vec2 at=(k+cell.zw+.5)/tile, dx=vec2(1./tile.x,0.), dy=vec2(0.,1./tile.y);
-        share=texture2D(cells,at)*w0.x*w0.y+texture2D(cells,at+dx)*w1.x*w0.y
-          +texture2D(cells,at+dy)*w0.x*w1.y+texture2D(cells,at+dx+dy)*w1.x*w1.y;
+        share=texture(cells,at)*w0.x*w0.y+texture(cells,at+dx)*w1.x*w0.y
+          +texture(cells,at+dy)*w0.x*w1.y+texture(cells,at+dx+dy)*w1.x*w1.y;
       }
       // Smaller: the windows' average over the pixel, from the tile's mipmaps.
-      if(px<1.25) share=mix(texture2D(windows,(c+cell.zw)/tile)*pw.x*pw.y,share,smoothstep(.8,1.25,px));
+      if(px<1.25) share=mix(texture(windows,(c+cell.zw)/tile)*pw.x*pw.y,share,smoothstep(.8,1.25,px));
       // The warm lamp is the material's own (its alpha: lit like a home); the others are much the
       // same in every material (architecture.js MATERIALS lamps), so their average.
       float warm=share.b+lamp.a*share.a;
@@ -132,7 +129,7 @@ void main() {
       color=color*(1.-g*(warm+share.g+share.r))+g*(2.-smoothstep(1.,4.,px))*emit;
     }
   }
-  gl_FragColor=vec4(color*haze,haze);
+  fragColor=vec4(color*haze,haze);
 }
 `;
 const rgb = hex => [1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
@@ -166,23 +163,34 @@ function uploadPalette(gl,texture) {
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,COLUMNS,paletteRows,0,gl.RGBA,gl.UNSIGNED_BYTE,values);
 }
-let state, failed=false;
+let state, failed=false, lostContext=false;
+// The distant blocks are drawn on the graphics card (hub #533): WebGL 2 through the site's shared
+// module (gpu/card.js), which says no where the card is switched off (?gpu=off, ?city=2d), is not
+// there, or would draw in software; the painter draws every lot then (city.js), with its own
+// compromises. Where the phone build has no shared module the context is asked for directly.
+function context(canvas) {
+  const options={alpha:true,antialias:true,depth:true,premultipliedAlpha:true,preserveDrawingBuffer:false,powerPreference:'low-power'};
+  const lost=()=>{lostContext=true;failed=true;state=null;canvas.width=canvas.height=0;release();};
+  const restored=()=>{if(lostContext){lostContext=false;failed=false;}};
+  if(typeof studioCard!=='undefined')return studioCard.context(canvas,{name:'city',options,lost,restored});
+  const gl=canvas.getContext('webgl2',options);
+  if(gl){
+    canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();lost();});
+    canvas.addEventListener('webglcontextrestored',restored);
+  }
+  return gl;
+}
 function make() {
   const canvas=document.createElement('canvas');
-  const gl=canvas.getContext('webgl',{alpha:true,antialias:true,depth:true,premultipliedAlpha:true,
-    preserveDrawingBuffer:false,powerPreference:'low-power'});
+  const gl=context(canvas);
   if (!gl) return null;
-  canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();failed=true;state=null;canvas.width=canvas.height=0;release();});
   function shader(kind,source) {
     const object=gl.createShader(kind); gl.shaderSource(object,source); gl.compileShader(object);
     if (!gl.getShaderParameter(object,gl.COMPILE_STATUS)) throw Error('Building shader did not compile');
     return object;
   }
-  // Pixel footprints for the panes' edges; every phone's WebGL has them, and without them the
-  // storey's size on screen stands in.
-  const derivatives=Boolean(gl.getExtension('OES_standard_derivatives'));
   const program=gl.createProgram();
-  gl.attachShader(program,shader(gl.VERTEX_SHADER,vertexSource)); gl.attachShader(program,shader(gl.FRAGMENT_SHADER,fragmentSource(derivatives)));
+  gl.attachShader(program,shader(gl.VERTEX_SHADER,vertexSource)); gl.attachShader(program,shader(gl.FRAGMENT_SHADER,fragmentSource));
   gl.linkProgram(program); if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error('Building program did not link');
   gl.useProgram(program);
   const attributes=['parcel','lot','win'].map(n=>gl.getAttribLocation(program,n));
@@ -208,7 +216,8 @@ function make() {
   const aniso=gl.getExtension('EXT_texture_filter_anisotropic')||gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic');
   if(aniso)gl.texParameterf(gl.TEXTURE_2D,aniso.TEXTURE_MAX_ANISOTROPY_EXT,Math.min(4,gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
   gl.activeTexture(gl.TEXTURE0);
-  return {canvas,gl,uniforms,attributes,texture:gl.createTexture(),revision:-1,chunks:new Map(),bytes:0};
+  return {canvas,gl,uniforms,attributes,texture:gl.createTexture(),revision:-1,chunks:new Map(),bytes:0,
+    clock:typeof studioCard!=='undefined'&&studioCard.perf?studioCard.timer(gl):null};
 }
 function upload(gl,blocks) {
   const faces=[];
@@ -276,6 +285,16 @@ function upload(gl,blocks) {
 // BUDGET: bytes of meshes kept on the GPU whether or not they are in use (see trim).
 const SLIP=.4, GUARD=4, TONE=1/1024, BUDGET=12e6;
 let kept=null, copy=null, pen=null, needWas=0, used=0, idle=0, drawn=0;
+// A weak card: the steps studioCard.pacer takes (by the gaps between the frames this draws in)
+// are the pixels a CSS pixel the blocks are rendered at, 1.5 at most (see render), then 1, then
+// two thirds. A good card never leaves the first.
+const CAPS=[1.5,1,.66];
+let cap=CAPS[0], lastNeed=0, rebuilt=false;
+const pacing=typeof studioCard!=='undefined'?studioCard.pacer({steps:['1 pixel a pixel','two thirds'],onStep(level){cap=CAPS[level];}}):null;
+if(typeof studioCard!=='undefined')studioCard.surface('city',()=>({on:Boolean(state)&&!failed,why:!studioCard.wanted('city')?'switched off':failed?(lostContext?'context lost':'no card'):'not drawn yet',
+  level:pacing.level,step:pacing.step,typical:pacing.info.typical,ms:state?.clock?.ms,density:lastNeed}));
+/** For tests, or trying a weaker card's steps by hand: fixes the step (0 is the default) and stops the check. */
+export function pinField(level){if(pacing)pacing.pin(level);}
 const plans=new Map(), live=[], shown=[], fit=[1,0,0];
 const pa=new Float64Array(36), pb=new Float64Array(36);
 
@@ -301,15 +320,17 @@ export function drawBuildingField(ctx,w,h,frame,regions,alpha,painted) {
   }
 }
 function drawRegions(ctx,w,h,frame,regions,alpha,painted) {
+  if(pacing)pacing.take();
   // The mesh is drawn at the canvas's own resolution, up to 1.5 pixels a CSS pixel.
-  const scale=ctx.canvas.width/w,need=Math.min(1.5,scale),rising=needWas>0&&need>needWas*1.0001;
-  needWas=need;used=performance.now();
+  const scale=ctx.canvas.width/w,need=Math.min(cap,scale),rising=needWas>0&&need>needWas*1.0001;
+  needWas=lastNeed=need;used=performance.now();rebuilt=false;
   if(!idle)idle=setTimeout(rest,3000);
   const note=globalThis.SCALE_FIELD_LOG;
   const why=kept ? stale(kept,frame,w,h,need,regions,painted) || slip(kept,frame,w,h,scale) : 'first';
   if(!why && globalThis.SCALE_FIELD_CACHE!==false && !(pen.isContextLost && pen.isContextLost())){
     if(note)note('kept',kept.error);
     paint(ctx,w,h,kept,fit,alpha);
+    if(pacing)pacing.frame(false);
     return;
   }
   if(note)note(why||'fresh',kept?kept.error:0);
@@ -323,6 +344,7 @@ function drawRegions(ctx,w,h,frame,regions,alpha,painted) {
     paint(ctx,w,h,direct,fit,alpha,state.canvas);
   }
   else paint(ctx,w,h,kept,fit,alpha);
+  if(pacing)pacing.frame(rebuilt);
 }
 // A picture's rectangle (CSS pixels from the middle of the frame) drawn where the camera has it now.
 function paint(ctx,w,h,p,[a,bx,by],alpha,source=copy) {
@@ -460,7 +482,7 @@ function render(w,h,frame,need,rising) {
   if(ex<=sx||ey<=sy)return null;
   const up=n=>Math.min(Math.ceil(n/64)*64,4096),cw=up(ex-sx),ch=up(ey-sy);
   // (Each of a WebGL canvas's sizes that changes reallocates its buffers: set only those that do.)
-  if(canvas.width<cw||canvas.height<ch||canvas.width*canvas.height>2.2*cw*ch){if(canvas.width!==cw)canvas.width=cw;if(canvas.height!==ch)canvas.height=ch;}
+  if(canvas.width<cw||canvas.height<ch||canvas.width*canvas.height>2.2*cw*ch){if(canvas.width!==cw)canvas.width=cw;if(canvas.height!==ch)canvas.height=ch;rebuilt=true;}
   if(state.revision!==themeRevision){ uploadPalette(gl,texture);state.revision=themeRevision; }
   gl.viewport(-sx,canvas.height-(H-sy),W,H);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   gl.uniform3fv(uniforms.U,frame.gridU); gl.uniform3fv(uniforms.V,frame.gridV); gl.uniform3fv(uniforms.Z,frame.gridZ); gl.uniform3fv(uniforms.origin,frame.origin);
@@ -474,15 +496,17 @@ function render(w,h,frame,need,rising) {
   // Nearest first, so a GPU that tests depth before it shades skips most of what is hidden.
   shown.sort((a,b)=>a.front-b.front);
   drawn++;
+  state.clock?.begin();
   for(const plan of shown){
     let mesh=chunks.get(plan.key);
-    if(!mesh){mesh=upload(gl,plan.blocks);chunks.set(plan.key,mesh);state.bytes+=mesh.bytes;}
+    if(!mesh){mesh=upload(gl,plan.blocks);chunks.set(plan.key,mesh);state.bytes+=mesh.bytes;rebuilt=true;}
     mesh.drawn=drawn;mesh.used=used;
     gl.bindBuffer(gl.ARRAY_BUFFER,mesh.buffer);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,mesh.index);
     attributes.forEach((a,i)=>{if(a>=0)gl.vertexAttribPointer(a,4,gl.FLOAT,false,48,16*i);});
     gl.drawElements(gl.TRIANGLES,mesh.count,gl.UNSIGNED_SHORT,0);
   }
+  state.clock?.end();
   const light=new Float32Array(38);
   light.set(L.nightK,0);light.set(L.haze,3);light.set(L.faces,6);light.set(L.shadeFaces,21);light.set(L.canyon,36);
   const picture={w,h,res,revision:themeRevision,glow:frame.glow??0,hazeShare:frame.hazeShare??1,eye:[frame.eye[0],frame.eye[1]],horizon:frame.horizon,light,seen:L,

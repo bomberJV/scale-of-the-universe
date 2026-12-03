@@ -185,7 +185,7 @@ test('chromosome 2 and the spindle stay inside the dividing cell through zoom an
         // The cell's outline (a circle stroked in the membrane's colour), the discs of every
         // chromatid's outline (filled in the chromatids' rim tones: chromosome 2's sisters and
         // the others) and the two round ends of every rod drawn (the centrioles).
-        const RIMS = ['#141b4a','#4a2f1f','#5b3313'];
+        const RIMS = ['#24121f','#2c1626','#4a2f1f','#5b3313'];
         const ctx = new Proxy({}, {
           get:(obj,k)=>{
             if (k==='beginPath') return ()=>{caps=[];};

@@ -1,6 +1,6 @@
 // The vehicles on red's street (red/place.js) and in the scale app's Times Square
 // (projects/play/scale/city.js), so both draw the same ones at the same sizes. Each is at one
-// real model's size: [length, width, height] in metres, then its shape as
+// real model's size: [length, width, height] in meters, then its shape as
 // boxes along it, rear (0) to front (1): [from, to, inset (share of the width), bottom, top (shares
 // of the height), side ink, top ink], and bands painted on the sides: [from, to, bottom, top, ink].
 // Sizes, looked up on 2026-11-19 (sources in the scale app's notes): a 2025 Toyota Camry (4.92 × 1.84 × 1.445 m,

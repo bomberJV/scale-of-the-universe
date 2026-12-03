@@ -42,7 +42,7 @@ function photosphere(g) {
   }
   ctx.putImageData(pixels, 0, 0); textures.set(g, canvas); return canvas;
 }
-// For a frame W metres wide in which the Sun is at the middle (from about 6 AU up).
+// For a frame W meters wide in which the Sun is at the middle (from about 6 AU up).
 export function giants(ctx, w, h, W) {
   const centred = ease((W / AU - 6.5) / 3); if (centred < .01) return;
   const cx = w / 2, cy = h / 2, shown = [];

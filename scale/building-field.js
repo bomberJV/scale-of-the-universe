@@ -1,57 +1,170 @@
 import { MATERIALS, storeyVertices, solidTones, crownGeometry, crownInks } from './architecture.js';
+import { albedoOf, GLASS_DAY, HAZE_M, hexRgb } from './daylight.js';
+import { BAYS, ROWS, LIT_CUT, wallPhase, lampStep, windowTexels } from './windows.js';
 
 const wallRows=MATERIALS.length*5, paletteRows=wallRows+crownInks.length;
+// The palette's columns: 25 distance tones of the night palette, then the material's daylight
+// color (daylight.js), with the share of the wall its windows take in the alpha; then its three
+// lamps (architecture.js MATERIALS lamps; the first one's alpha says whether it is lit like a home,
+// windows.js LIT_CUT), and the size of its panes in a bay and a storey.
+const COLUMNS=30, LAMPS=26, PANE=29;
+const LAMP_MEAN=[0,1,2].map(i=>[1,3,5].map(j=>(MATERIALS.reduce((t,m)=>t+parseInt(m.lamps[i].slice(j,j+2),16),0)/MATERIALS.length/255).toFixed(3)).join(','));
 
 // Regional views contain thousands of visible masonry and glass lots. A single
 // depth-tested mesh draws their positions, heights and setbacks on the city grid.
 // Near lots are left to the detailed painter, while distant walls keep the
 // same silhouette and material. The CPU painter takes over after context loss.
+// Each vertex also carries its lot (its footprint, to leave the lots the painter draws to it) and
+// its place among the wall's windows (windows.js): bays along the wall from its first corner,
+// storeys up from the foot of its setback, then packed whole numbers, the tile's phase across and
+// up, the lot's lamp step and its height; and the wall's bays and the storeys that have windows.
 const vertexSource = `
-attribute vec4 parcel;
+attribute vec4 parcel, lot, win;
 uniform vec3 U,V,Z,origin;
 uniform vec2 lens, eye;
-uniform float near, focal, horizon;
+uniform float near, focal, horizon, cut;
 varying lowp vec3 tint;
 varying lowp float haze;
+varying highp float height;
+varying mediump float storeyPx, wall;
+varying lowp vec3 albedo, light, shade;
+varying lowp float nearness;
+varying highp vec4 cell;
+varying mediump vec4 lim;
+varying lowp vec4 lamp;
+varying mediump vec2 panes;
 uniform sampler2D palette;
+uniform float hazeRange, hazeShare;
+uniform vec3 faceLight[5], faceShade[5];
 void main() {
+  float top=floor(win.z/2048.);
+  // The lot's nearest corner: nearer than the cut, the painter draws it (city.js).
+  float closest=origin.z+U.z*lot.x+V.z*lot.y+min(0.,U.z*lot.z)+min(0.,V.z*lot.w)+min(0.,Z.z*top);
+  if(closest<=cut){gl_Position=vec4(2.,2.,2.,1.);return;}
   vec3 p=origin + U*parcel.x + V*parcel.y + Z*parcel.z;
   gl_Position=vec4(p.x*lens.x,p.y*-lens.y,p.z-2.*near,p.z);
   float floorPx=3.6*focal/max(near,p.z);
   float tone=(min(24.,floor(floorPx*(24./3.6)+.5))+.5)/25.;
   float material=parcel.w<0. ? -1.-parcel.w : parcel.w;
-  tint=texture2D(palette,vec2(tone,(material+.5)/${paletteRows}.)).rgb;
+  float side=mod(material,5.);
+  wall=material<${MATERIALS.length * 5}. && side<3.5 ? 1. : 0.;
+  height=parcel.z;
+  cell=vec4(win.xy,mod(win.z,8.),mod(floor(win.z/8.),16.));
+  lim=vec4(mod(win.w,256.),floor(win.w/65536.),mod(floor(win.w/256.),256.),.5+.5*mod(floor(win.z/128.),16.)/7.);
+  storeyPx=floorPx;
+  float row=(material+.5)/${paletteRows}.;
+  tint=texture2D(palette,vec2(tone*25./${COLUMNS}.,row)).rgb;
+  albedo=texture2D(palette,vec2(25.5/${COLUMNS}.,row)).rgb;
+  lamp=texture2D(palette,vec2(${LAMPS}.5/${COLUMNS}.,row));
+  panes=texture2D(palette,vec2(${PANE}.5/${COLUMNS}.,row)).rg;
+  // The Sun and the sky on this face (daylight.js); a crown's facets take the walls' average.
+  light=material<${MATERIALS.length * 5}. ? (side<.5 ? faceLight[0] : side<1.5 ? faceLight[1] : side<2.5 ? faceLight[2] : side<3.5 ? faceLight[3] : faceLight[4])
+    : .25*(faceLight[0]+faceLight[1]+faceLight[2]+faceLight[3]);
+  shade=material<${MATERIALS.length * 5}. ? (side<.5 ? faceShade[0] : side<1.5 ? faceShade[1] : side<2.5 ? faceShade[2] : side<3.5 ? faceShade[3] : faceShade[4]) : light;
+  // How much of the material shows against the haze, as the painter's palette has it (36 m in pixels).
+  // The air's haze by distance (daylight.js haze).
+  nearness=.85*(1.-exp(-length(p)*hazeShare/hazeRange));
   haze=parcel.w<0. ? 1. : 1.-smoothstep(.80,1.04,distance(parcel.xy,eye)/horizon);
 }`;
-const fragmentSource = `
+// By day each face is its material lit by the Sun and the sky (daylight.js, faceLight), its windows
+// dark glass holding the sky, with the air's haze over the far ones; at night the walls darken to
+// about two-fifths of the palette and the windows carry the light; in twilight the two add.
+//
+// The city's own lights are the painter's (windows.js): the same windows lit, in the same lamps
+// and panes, so a lot looks the same when it passes between this mesh and the painter (at 5.5 px a
+// storey). Each pane is covered over the pixel (a box filter over the windows it touches), so its
+// edges do not crawl. Where a window is under a pixel its light is the mipmapped tile's average over the pixel, the
+// share of each lamp there: still each lot and patch of wall its own, so the field of windows
+// sparkles a little out to the horizon instead of turning to a flat tint, and the total light
+// stays the same as the windows shrink. Lit glass far smaller than a pixel outshines its share of
+// it (glare in the eye or the camera), so below a few pixels a storey the light is drawn up to
+// twice its area's worth. glow fades them with the zoom and the twilight (city.js).
+const fragmentSource = derivatives => `${derivatives ? '#extension GL_OES_standard_derivatives : enable' : ''}
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
 precision mediump float;
+#endif
 varying lowp vec3 tint;
 varying lowp float haze;
-void main() {gl_FragColor=vec4(tint*haze,haze);}
+varying float height;
+varying float storeyPx, wall;
+varying lowp vec3 albedo, light, shade;
+varying lowp float nearness;
+varying vec4 cell, lim;
+varying lowp vec4 lamp;
+varying vec2 panes;
+uniform float glow, day, dpr;
+uniform vec3 nightK, hazeColor, glass;
+uniform vec2 canyon;
+uniform sampler2D windows, cells;
+void main() {
+  // The lower floors are out of the Sun in the streets' canyons (daylight.js canyonSun).
+  vec3 sun=wall>.5 ? mix(shade,light,smoothstep(canyon.x,canyon.x+canyon.y,height)) : light;
+  vec3 lit=albedo*sun;
+  if(wall>.5) lit=mix(lit,glass*sun,.75*panes.x*panes.y*smoothstep(1.2,3.6,storeyPx));
+  vec3 color=mix(lit,hazeColor,nearness)+tint*nightK;
+  if(glow>0. && wall>.5 && lim.x>.5 && lim.z>lim.y) {
+    vec2 c=cell.xy;
+    ${derivatives ? 'vec2 fw=max(fwidth(c),vec2(.001));' : 'vec2 fw=vec2(.9,1.)/max(.01,storeyPx*dpr);'}
+    // Whole bays along the wall, and the storeys with windows (not the shops'), over the pixel.
+    float inside=clamp(min(c.x,lim.x-c.x)/fw.x+.5,0.,1.)*clamp(min(c.y-lim.y,lim.z-c.y)/fw.y+.5,0.,1.);
+    if(inside>0.) {
+      vec2 pw=panes, tile=vec2(${BAYS}.,${ROWS}.);
+      float px=1./max(fw.x,fw.y);
+      // Down to a pixel a window: the panes of the (at most) two by two windows the pixel touches,
+      // each its own lamp, by how much of the pixel each pane covers.
+      vec4 share=vec4(0.);
+      if(px>.8) {
+        vec2 a=c-.5*fw, k=floor(a), e=.5-.5*pw;
+        vec2 w0=max(min(a+fw,k+e+pw)-max(a,k+e),0.)/fw, w1=max(min(a+fw,k+1.+e+pw)-max(a,k+1.+e),0.)/fw;
+        vec2 at=(k+cell.zw+.5)/tile, dx=vec2(1./tile.x,0.), dy=vec2(0.,1./tile.y);
+        share=texture2D(cells,at)*w0.x*w0.y+texture2D(cells,at+dx)*w1.x*w0.y
+          +texture2D(cells,at+dy)*w0.x*w1.y+texture2D(cells,at+dx+dy)*w1.x*w1.y;
+      }
+      // Smaller: the windows' average over the pixel, from the tile's mipmaps.
+      if(px<1.25) share=mix(texture2D(windows,(c+cell.zw)/tile)*pw.x*pw.y,share,smoothstep(.8,1.25,px));
+      // The warm lamp is the material's own (its alpha: lit like a home); the others are much the
+      // same in every material (architecture.js MATERIALS lamps), so their average.
+      float warm=share.b+lamp.a*share.a;
+      vec3 emit=lamp.rgb*warm+vec3(${LAMP_MEAN[1]})*share.g+vec3(${LAMP_MEAN[2]})*share.r;
+      float g=glow*lim.w*inside*(1.-.6*nearness);
+      color=color*(1.-g*(warm+share.g+share.r))+g*(2.-smoothstep(1.,4.,px))*emit;
+    }
+  }
+  gl_FragColor=vec4(color*haze,haze);
+}
 `;
 const rgb = hex => [1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
+const GLASS = new Float32Array(hexRgb(GLASS_DAY));
 // A small color table preserves the exact CPU material and the site's active
 // theme without rebuilding any geometry when the palette changes.
 let themeRevision=0;
 if(typeof pageTheme!=='undefined')pageTheme.onChange(()=>themeRevision++);
 function uploadPalette(gl,texture) {
-  const values=new Uint8Array(25*paletteRows*4);
+  const values=new Uint8Array(COLUMNS*paletteRows*4);
   for(let style=0;style<MATERIALS.length;style++)for(let bin=0;bin<25;bin++){
     const tones=solidTones({style},36*bin/24);
     for(let face=0;face<5;face++){
-      const offset=4*((style*5+face)*25+bin);
+      const offset=4*((style*5+face)*COLUMNS+bin);
       const ink=typeof pageTheme==='undefined'?tones[face]:pageTheme.tint(tones[face]);
       values.set(rgb(ink),offset);values[offset+3]=255;
+      if(bin===0){
+        const day=4*((style*5+face)*COLUMNS+25), pane=MATERIALS[style].pane;
+        values.set(albedoOf(style,face).map(c=>Math.round(c*255)),day);values[day+3]=Math.round(255*pane[0]*pane[1]);
+        MATERIALS[style].lamps.forEach((lamp,i)=>{const at=4*((style*5+face)*COLUMNS+LAMPS+i);values.set(rgb(lamp),at);values[at+3]=i||LIT_CUT[style]>.5?0:255;});
+        const at=4*((style*5+face)*COLUMNS+PANE);values.set([Math.round(255*pane[0]),Math.round(255*pane[1]),0,255],at);
+      }
     }
   }
   crownInks.forEach((ink,i)=>{
     const color=rgb(typeof pageTheme==='undefined'?ink:pageTheme.tint(ink));
-    for(let bin=0;bin<25;bin++)values.set([...color,255],4*((wallRows+i)*25+bin));
+    for(let bin=0;bin<COLUMNS;bin++)values.set([...color,bin===25?0:255],4*((wallRows+i)*COLUMNS+bin));
   });
   gl.bindTexture(gl.TEXTURE_2D,texture);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
-  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,25,paletteRows,0,gl.RGBA,gl.UNSIGNED_BYTE,values);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,COLUMNS,paletteRows,0,gl.RGBA,gl.UNSIGNED_BYTE,values);
 }
 let state, failed=false;
 function make() {
@@ -59,30 +172,66 @@ function make() {
   const gl=canvas.getContext('webgl',{alpha:true,antialias:true,depth:true,premultipliedAlpha:true,
     preserveDrawingBuffer:false,powerPreference:'low-power'});
   if (!gl) return null;
-  canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();failed=true;state=null;canvas.width=canvas.height=0;});
+  canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();failed=true;state=null;canvas.width=canvas.height=0;release();});
   function shader(kind,source) {
     const object=gl.createShader(kind); gl.shaderSource(object,source); gl.compileShader(object);
     if (!gl.getShaderParameter(object,gl.COMPILE_STATUS)) throw Error('Building shader did not compile');
     return object;
   }
+  // Pixel footprints for the panes' edges; every phone's WebGL has them, and without them the
+  // storey's size on screen stands in.
+  const derivatives=Boolean(gl.getExtension('OES_standard_derivatives'));
   const program=gl.createProgram();
-  gl.attachShader(program,shader(gl.VERTEX_SHADER,vertexSource)); gl.attachShader(program,shader(gl.FRAGMENT_SHADER,fragmentSource));
+  gl.attachShader(program,shader(gl.VERTEX_SHADER,vertexSource)); gl.attachShader(program,shader(gl.FRAGMENT_SHADER,fragmentSource(derivatives)));
   gl.linkProgram(program); if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error('Building program did not link');
   gl.useProgram(program);
-  const pos=gl.getAttribLocation(program,'parcel');gl.enableVertexAttribArray(pos);
+  const attributes=['parcel','lot','win'].map(n=>gl.getAttribLocation(program,n));
+  for(const a of attributes)if(a>=0)gl.enableVertexAttribArray(a);
   gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.clearColor(0,0,0,0);
-  const uniforms=Object.fromEntries(['U','V','Z','origin','near','focal','lens','eye','horizon'].map(n=>[n,gl.getUniformLocation(program,n)]));
+  const uniforms=Object.fromEntries(['U','V','Z','origin','near','focal','lens','eye','horizon','cut','dpr','glow','day','nightK','hazeColor','glass','faceLight','faceShade','canyon','hazeRange','hazeShare'].map(n=>[n,gl.getUniformLocation(program,n)]));
   gl.uniform1i(gl.getUniformLocation(program,'palette'),0);
-  return {canvas,gl,uniforms,pos,texture:gl.createTexture(),revision:-1,chunks:new Map()};
+  gl.uniform1i(gl.getUniformLocation(program,'windows'),1);
+  gl.uniform1i(gl.getUniformLocation(program,'cells'),2);
+  // The window tile (windows.js), 8 by 16 texels: once with its mipmaps, for the average, and
+  // once read texel by texel, for each window. Under 2 kB in all.
+  const tile=(unit,filter)=>{
+    gl.activeTexture(unit);gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,BAYS,ROWS,0,gl.RGBA,gl.UNSIGNED_BYTE,windowTexels());
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.REPEAT);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,filter?gl.LINEAR:gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,filter?gl.LINEAR_MIPMAP_LINEAR:gl.NEAREST);
+  };
+  tile(gl.TEXTURE2,false);
+  tile(gl.TEXTURE1,true);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  // Walls are mostly seen at a slant: average along the slant, not over a square as wide, so the
+  // far windows keep their sparkle where the device can (most can, phones included).
+  const aniso=gl.getExtension('EXT_texture_filter_anisotropic')||gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic');
+  if(aniso)gl.texParameterf(gl.TEXTURE_2D,aniso.TEXTURE_MAX_ANISOTROPY_EXT,Math.min(4,gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+  gl.activeTexture(gl.TEXTURE0);
+  return {canvas,gl,uniforms,attributes,texture:gl.createTexture(),revision:-1,chunks:new Map(),bytes:0};
 }
 function upload(gl,blocks) {
   const faces=[];
   for(const block of blocks)for(const lot of block.plots) {
-    function face(points,material) {
+    const height=Math.ceil(lot.tip||lot.top), box=[lot.u,lot.v,lot.bw,lot.bh], step=lampStep(lot.key);
+    // win for a face without windows: only the lot's height, for the cut.
+    const bare=Array.from({length:16},(_,i)=>i%4===2?2048*height:0);
+    function face(points,material,windows=bare) {
       if(points.length===3)points=[...points,points[2]];
-      faces.push({points,ink:lot.name ? -1-material : material});
+      faces.push({points,ink:lot.name ? -1-material : material,box,windows});
     }
-    storeyVertices(lot,(side,...points)=>face(points,lot.style*5+side));
+    // Each wall's windows as the painter lays them (city.js facade and upperWindows).
+    let tier=0;
+    storeyVertices(lot,(side,...points)=>{
+      if(side===4){face(points,lot.style*5+side);tier++;return;}
+      const z0=points[0][2], z1=points[2][2], length=Math.hypot(points[1][0]-points[0][0],points[1][1]-points[0][1]);
+      const [across,up]=wallPhase(lot.key,side), storeys=(z1-z0)/3.6;
+      const bays=tier ? Math.floor(length/4) : Math.max(1,Math.floor(length/4));
+      const first=tier ? 0 : 1, last=tier ? (z1-z0>4 ? Math.floor(storeys) : 0) : Math.floor(z1/3.6);
+      const packed=across+8*((up+(tier ? Math.floor(z0/3.6) : 0))%16)+128*step+2048*height, limits=bays+256*last+65536*first;
+      const along=[0,length/4,length/4,0], rise=[0,0,storeys,storeys];
+      face(points,lot.style*5+side,along.flatMap((s,i)=>[s,rise[i],packed,limits]));
+    });
     if(!lot.name)continue;
     const antenna=crownGeometry(lot,(u,v,z)=>[u,v,z],(points,ink)=>face(points,wallRows+crownInks.indexOf(ink)));
     if(lot.tip>antenna) {
@@ -94,52 +243,323 @@ function upload(gl,blocks) {
       }
     }
   }
-  const vertices=new Float32Array(faces.length*4*4),indices=new Uint16Array(faces.length*6);
+  const vertices=new Float32Array(faces.length*4*12),indices=new Uint16Array(faces.length*6);
   for(let i=0;i<faces.length;i++){
-    const {points,ink}=faces[i], first=i*4;
+    const {points,ink,box,windows}=faces[i], first=i*4;
     for(let j=0;j<4;j++){
-      const offset=(first+j)*4;
+      const offset=(first+j)*12;
       vertices.set(points[j],offset);vertices[offset+3]=ink;
+      vertices.set(box,offset+4);vertices.set(windows.slice(4*j,4*j+4),offset+8);
     }
     indices.set([first,first+1,first+2,first,first+2,first+3],i*6);
   }
   const buffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.STATIC_DRAW);
   const index=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,index);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,indices,gl.STATIC_DRAW);
-  return {buffer,index,count:indices.length};
+  return {buffer,index,count:indices.length,bytes:vertices.byteLength+indices.byteLength,drawn:0,used:0};
 }
+
+// The picture is kept between frames. Rendering it and copying it out of WebGL on every frame was
+// the street's stutter on a phone: in Safari a 2D canvas that draws a WebGL canvas waits for the
+// GPU to finish everything queued and hand the pixels over. The mesh's blocks are 250 m and more
+// away, so while the camera is still, or closing on the walker's hand, they hardly move on
+// screen. The last picture is drawn again from a 2D canvas the size of the part of the frame the
+// blocks cover (a plain copy on the GPU), shifted and scaled to where the camera sees it now, and
+// rendered again only when that would be off by about half a pixel somewhere, or the light, the
+// windows' glow, the palette, the size or the set of lots drawn has changed. A drag that turns
+// the view changes it every frame, and renders every frame.
+//
+// SLIP: how far the kept picture may be from a fresh one at the points it is checked at, in
+// pixels of the canvas it is drawn into (between those points a turn can add a quarter more).
+// GUARD: pixels rendered past the frame's edges, so a picture shifted that far still covers it.
+// TONE: how far a color of the light may drift before it is rendered again (a quarter of a step
+// of the screen's 256).
+// BUDGET: bytes of meshes kept on the GPU whether or not they are in use (see trim).
+const SLIP=.4, GUARD=4, TONE=1/1024, BUDGET=12e6;
+let kept=null, copy=null, pen=null, needWas=0, used=0, idle=0, drawn=0;
+const plans=new Map(), live=[], shown=[], fit=[1,0,0];
+const pa=new Float64Array(36), pb=new Float64Array(36);
 
 // Each section holds four by four blocks. A section is uploaded once; chunks
 // at a shoreline have the same reserved footprints as their near counterparts.
-export function drawBuildingField(ctx,w,h,frame,regions,alpha) {
+// painted: the depth out to which the painter draws each lot itself (city.js meshCut; the mesh's
+// own cut, frame.cut, is a little nearer, so both draw the lots between).
+// For tests: globalThis.SCALE_FIELD_CACHE = false renders on every frame, and
+// globalThis.SCALE_FIELD_LOG(why, pixels) is told each frame why it rendered, or 'kept'.
+export function drawBuildingField(ctx,w,h,frame,regions,alpha,painted) {
   if(failed || !regions.length || alpha<.001)return false;
+  // The pass that draws only the walker and his dog (city.js, layer 'pair') inks nothing else:
+  // its context has no canvas, and the picture in the WebGL canvas is left as it is.
+  if(!(ctx.canvas && ctx.canvas.width>0))return true;
   try {
     state ??= make();
-    if(!state || state.gl.isContextLost()){failed=true;return false;}
-    drawRegions(ctx,w,h,frame,regions,alpha);
+    if(!state || state.gl.isContextLost()){failed=true;release();return false;}
+    drawRegions(ctx,w,h,frame,regions,alpha,painted);
     return true;
   } catch {
-    failed=true;
+    failed=true;release();
     return false;
   }
 }
-function drawRegions(ctx,w,h,frame,regions,alpha) {
-  const {canvas,gl,uniforms,pos,texture,chunks}=state;
-  const dpr=Math.min(1.5,ctx.canvas.width/w),width=Math.max(1,Math.round(w*dpr)),height=Math.max(1,Math.round(h*dpr));
-  if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height;}
-  if(state.revision!==themeRevision){ uploadPalette(gl,texture);state.revision=themeRevision; }
-  gl.viewport(0,0,width,height);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
-  gl.uniform3fv(uniforms.U,frame.gridU); gl.uniform3fv(uniforms.V,frame.gridV); gl.uniform3fv(uniforms.Z,frame.gridZ); gl.uniform3fv(uniforms.origin,frame.origin);
-  gl.uniform2f(uniforms.lens,2*frame.focal/w,2*frame.focal/h); gl.uniform1f(uniforms.near,frame.near);
-  gl.uniform1f(uniforms.focal,frame.focal);gl.uniform1f(uniforms.horizon,frame.horizon);gl.uniform2f(uniforms.eye,frame.eye[0],frame.eye[1]);
+function drawRegions(ctx,w,h,frame,regions,alpha,painted) {
+  // The mesh is drawn at the canvas's own resolution, up to 1.5 pixels a CSS pixel.
+  const scale=ctx.canvas.width/w,need=Math.min(1.5,scale),rising=needWas>0&&need>needWas*1.0001;
+  needWas=need;used=performance.now();
+  if(!idle)idle=setTimeout(rest,3000);
+  const note=globalThis.SCALE_FIELD_LOG;
+  const why=kept ? stale(kept,frame,w,h,need,regions,painted) || slip(kept,frame,w,h,scale) : 'first';
+  if(!why && globalThis.SCALE_FIELD_CACHE!==false && !(pen.isContextLost && pen.isContextLost())){
+    if(note)note('kept',kept.error);
+    paint(ctx,w,h,kept,fit,alpha);
+    return;
+  }
+  if(note)note(why||'fresh',kept?kept.error:0);
+  survey(frame,regions);
+  kept=live.length?render(w,h,frame,need,rising):null;
+  if(!kept)return;
+  fit[0]=1;fit[1]=fit[2]=0;
+  if(kept.direct){
+    // No 2D canvas to keep it in: the WebGL canvas is drawn straight into the frame, as before.
+    const direct=kept;kept=null;
+    paint(ctx,w,h,direct,fit,alpha,state.canvas);
+  }
+  else paint(ctx,w,h,kept,fit,alpha);
+}
+// A picture's rectangle (CSS pixels from the middle of the frame) drawn where the camera has it now.
+function paint(ctx,w,h,p,[a,bx,by],alpha,source=copy) {
+  ctx.save();
+  try {ctx.globalAlpha=alpha;ctx.drawImage(source,0,0,p.sw,p.sh,w/2+a*p.x0+bx,h/2+a*p.y0+by,a*(p.x1-p.x0),a*(p.y1-p.y0));}
+  finally {ctx.restore();}
+}
+// A region's lots as the cut reads them: corner, footprint and height, five numbers a lot.
+function planOf(region) {
+  let plan=plans.get(region.key);
+  if(!plan){
+    const lots=[];
+    for(const block of region.blocks)for(const q of block.plots)lots.push(q.u,q.v,q.bw??0,q.bh??0,Math.ceil(q.tip||q.top||0));
+    plan={key:region.key,lots:new Float64Array(lots),blocks:region.blocks,front:0};
+    plans.set(region.key,plan);
+  }
+  plan.blocks=region.blocks;
+  return plan;
+}
+// A lot's nearest depth in a camera (its axes' depths: along the grid's u, v and up, and the
+// origin's), the test the vertex shader and the painter make against the cut.
+const nearest=(a,k,uz,vz,zz,oz)=>{
+  const du=uz*a[k+2],dv=vz*a[k+3],dz=zz*a[k+4];
+  return oz+uz*a[k]+vz*a[k+1]+(du<0?du:0)+(dv<0?dv:0)+(dz<0?dz:0);
+};
+// The regions with a lot beyond the cut are left in `live`; the others are not drawn at all.
+function survey(frame,regions) {
+  const uz=frame.gridU[2],vz=frame.gridV[2],zz=frame.gridZ[2],oz=frame.origin[2],cut=frame.cut??0;
+  live.length=0;
   for(const region of regions){
-    let mesh=chunks.get(region.key);
-    if(!mesh){mesh=upload(gl,region.blocks);chunks.set(region.key,mesh);}
+    const plan=planOf(region),a=plan.lots;
+    for(let k=0;k<a.length;k+=5)if(nearest(a,k,uz,vz,zz,oz)>cut){live.push(plan);break;}
+  }
+}
+// Whether a lot the painter now leaves to the mesh is not in the kept picture: one that was
+// within the cut when the picture was rendered and has since moved out past the painter's own
+// cut (`painted`, less a thousandth so rounding leaves nothing out; a caller that does not give
+// it is taken to paint 2% past the mesh's cut, where city.js paints 3%). The other way round is
+// no loss: a lot still in the picture that has come within the cut is painted over, as the lots
+// between the two cuts always are.
+function missing(k,frame,regions,painted) {
+  const cut=frame.cut??0,out=painted>cut ? Math.max(cut,painted*.999) : cut*1.02;
+  const uz=frame.gridU[2],vz=frame.gridV[2],zz=frame.gridZ[2],oz=frame.origin[2],c=k.camera;
+  for(const region of regions){
+    const a=planOf(region).lots;
+    for(let i=0;i<a.length;i+=5)if(nearest(a,i,uz,vz,zz,oz)>out && nearest(a,i,c[2],c[5],c[8],c[11])<=k.cut)return true;
+  }
+  return false;
+}
+// Why the kept picture cannot stand for this frame whatever the camera does, or '' when it can:
+// a lot missing, another size or palette, or light that has moved on by more than TONE. (Nothing
+// the shader draws depends on the clock: the lit windows do not animate.) A picture kept at up
+// to 1.6 times the resolution needed is drawn smaller: the street going out of focus behind the
+// walker's hand is drawn into an ever smaller canvas (app.js), and the picture serves several
+// of its sizes. The far blocks fade toward the horizon round the eye: the eye and the horizon
+// may move by a fifteen-hundredth of it, under a step of the screen's 256 at the fade's steepest.
+function stale(k,frame,w,h,need,regions,painted) {
+  if(k.w!==w||k.h!==h||k.res<need*.999||k.res>need*1.6)return 'size';
+  if(k.revision!==themeRevision)return 'palette';
+  if(Math.abs((frame.glow??0)-k.glow)>TONE/2)return 'glow';
+  if(Math.abs((frame.hazeShare??1)-k.hazeShare)>k.hazeShare/400)return 'haze';
+  if(Math.hypot(frame.eye[0]-k.eye[0],frame.eye[1]-k.eye[1])+Math.abs(frame.horizon-k.horizon)>k.horizon/1500)return 'horizon';
+  const L=frame.light,v=k.light;
+  if(L!==k.seen){
+    const near=(a,at,tol)=>{for(let i=0;i<a.length;i++)if(Math.abs(a[i]-v[at+i])>tol)return false;return true;};
+    // The canyon's shade line is in meters; a storey of the nearest lots is 5.5 pixels.
+    if(!(near(L.nightK,0,TONE)&&near(L.haze,3,TONE)&&near(L.faces,6,TONE)&&near(L.shadeFaces,21,TONE)&&near(L.canyon,36,.05)))return 'light';
+    k.seen=L;
+  }
+  if(missing(k,frame,regions,painted))return 'lots';
+  return '';
+}
+// Where the kept picture belongs in the camera now, left in `fit` as a scale and a shift: the
+// ones that best carry nine points across the picture, each at the nearest depth in the mesh
+// (the cut, where a move of the camera shows most) and at the farthest, from where the old
+// camera saw them to where the new one does. Along a line of sight every depth between lands
+// between those two, so the two ends are the worst. Returns why it cannot be used ('' when it
+// can): one of the eighteen would be off by more than SLIP, the scale is more than a hundredth
+// from one, or what was rendered (the frame and its guard) no longer covers the frame, so that
+// a block which was off the frame then might be on it now.
+function slip(k,frame,w,h,scale) {
+  const U=frame.gridU,V=frame.gridV,Z=frame.gridZ,O=frame.origin,F=frame.focal,c=k.camera;
+  fit[0]=1;fit[1]=fit[2]=0;k.error=0;
+  let same=F===c[12];
+  for(let i=0;same&&i<3;i++)same=U[i]===c[i]&&V[i]===c[3+i]&&Z[i]===c[6+i]&&O[i]===c[9+i];
+  if(same)return '';
+  // The old camera's axes to the new one's: a turn (the grid's axes are perpendicular unit
+  // vectors in both) and the move.
+  const R=[0,0,0,0,0,0,0,0,0],T=[0,0,0];
+  for(let i=0;i<3;i++){
+    for(let j=0;j<3;j++)R[3*i+j]=U[i]*c[j]+V[i]*c[3+j]+Z[i]*c[6+j];
+    T[i]=O[i]-(R[3*i]*c[9]+R[3*i+1]*c[10]+R[3*i+2]*c[11]);
+  }
+  let n=0,ax=0,ay=0,bx=0,by=0;
+  for(let i=0;i<3;i++)for(let j=0;j<3;j++)for(let far=0;far<2;far++){
+    const x=k.x0+(k.x1-k.x0)*i/2,y=k.y0+(k.y1-k.y0)*j/2,z=far?k.far:k.near;
+    const X=x*z/c[12],Y=y*z/c[12],d=R[6]*X+R[7]*Y+R[8]*z+T[2];
+    if(!(d>z*1e-3))return 'behind';
+    pa[n]=x;pa[n+1]=y;pb[n]=F*(R[0]*X+R[1]*Y+R[2]*z+T[0])/d;pb[n+1]=F*(R[3]*X+R[4]*Y+R[5]*z+T[1])/d;
+    ax+=x;ay+=y;bx+=pb[n];by+=pb[n+1];n+=2;
+  }
+  ax/=18;ay/=18;bx/=18;by/=18;
+  let grown=0,spread=0;
+  for(let i=0;i<36;i+=2){
+    grown+=(pa[i]-ax)*(pb[i]-bx)+(pa[i+1]-ay)*(pb[i+1]-by);
+    spread+=(pa[i]-ax)**2+(pa[i+1]-ay)**2;
+  }
+  const a=grown/spread,sx=bx-a*ax,sy=by-a*ay;
+  let worst=0;
+  for(let i=0;i<36;i+=2)worst=Math.max(worst,Math.hypot(a*pa[i]+sx-pb[i],a*pa[i+1]+sy-pb[i+1]));
+  k.error=worst*scale;
+  if(!(k.error<=SLIP))return 'moved';
+  if(!(Math.abs(a-1)<=.01))return 'scale';
+  if(sx-a*k.rx>-w/2||sx+a*k.rx<w/2||sy-a*k.ry>-h/2||sy+a*k.ry<h/2)return 'edge';
+  fit[0]=a;fit[1]=sx;fit[2]=sy;
+  return '';
+}
+// Renders the lots beyond the cut and copies the picture into the 2D canvas it is kept in.
+// Returns what was rendered and how: the camera, the light, and the picture's rectangle.
+function render(w,h,frame,need,rising) {
+  const {canvas,gl,uniforms,attributes,texture,chunks}=state;
+  // While the canvas it is drawn into is growing (the street coming back into focus), render with
+  // room to spare, so the picture serves the next sizes too.
+  const res=rising?Math.min(1.5,need*1.3):need;
+  const fw=Math.max(1,Math.round(w*res)),fh=Math.max(1,Math.round(h*res)),kx=fw/w,ky=fh/h,gx=GUARD/kx,gy=GUARD/ky;
+  // Render and copy only the part of the frame the mesh's lots cover. Copying a whole frame of
+  // WebGL into the 2D canvas was half the street's frame time, and a browser reads back the
+  // whole WebGL canvas however little of it is drawn, so the canvas itself is cut to that part
+  // (sizes rounded up to 64 pixels, so it is rarely reallocated) and the frame's viewport, with
+  // its guard, is shifted onto it.
+  const box=coverage(frame,w,h,gx,gy);
+  if(!box)return null;
+  const W=fw+2*GUARD,H=fh+2*GUARD;
+  const sx=Math.max(0,Math.floor((box[0]+gx)*kx)),sy=Math.max(0,Math.floor((box[1]+gy)*ky)),ex=Math.min(W,Math.ceil((box[2]+gx)*kx)),ey=Math.min(H,Math.ceil((box[3]+gy)*ky));
+  if(ex<=sx||ey<=sy)return null;
+  const up=n=>Math.min(Math.ceil(n/64)*64,4096),cw=up(ex-sx),ch=up(ey-sy);
+  // (Each of a WebGL canvas's sizes that changes reallocates its buffers: set only those that do.)
+  if(canvas.width<cw||canvas.height<ch||canvas.width*canvas.height>2.2*cw*ch){if(canvas.width!==cw)canvas.width=cw;if(canvas.height!==ch)canvas.height=ch;}
+  if(state.revision!==themeRevision){ uploadPalette(gl,texture);state.revision=themeRevision; }
+  gl.viewport(-sx,canvas.height-(H-sy),W,H);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  gl.uniform3fv(uniforms.U,frame.gridU); gl.uniform3fv(uniforms.V,frame.gridV); gl.uniform3fv(uniforms.Z,frame.gridZ); gl.uniform3fv(uniforms.origin,frame.origin);
+  gl.uniform2f(uniforms.lens,2*frame.focal/(w+2*gx),2*frame.focal/(h+2*gy)); gl.uniform1f(uniforms.near,frame.near);
+  gl.uniform1f(uniforms.cut,frame.cut??0);gl.uniform1f(uniforms.dpr,kx);
+  gl.uniform1f(uniforms.focal,frame.focal);gl.uniform1f(uniforms.horizon,frame.horizon);gl.uniform1f(uniforms.glow,frame.glow??0);gl.uniform2f(uniforms.eye,frame.eye[0],frame.eye[1]);
+  // The light now (daylight.js), as city.js passes it.
+  const L=frame.light;
+  gl.uniform1f(uniforms.day,L.day);gl.uniform3fv(uniforms.nightK,L.nightK);gl.uniform3fv(uniforms.hazeColor,L.haze);
+  gl.uniform3fv(uniforms.glass,GLASS);gl.uniform3fv(uniforms.faceLight,L.faces);gl.uniform3fv(uniforms.faceShade,L.shadeFaces);gl.uniform2f(uniforms.canyon,L.canyon[0],L.canyon[1]);gl.uniform1f(uniforms.hazeRange,HAZE_M);gl.uniform1f(uniforms.hazeShare,frame.hazeShare??1);
+  // Nearest first, so a GPU that tests depth before it shades skips most of what is hidden.
+  shown.sort((a,b)=>a.front-b.front);
+  drawn++;
+  for(const plan of shown){
+    let mesh=chunks.get(plan.key);
+    if(!mesh){mesh=upload(gl,plan.blocks);chunks.set(plan.key,mesh);state.bytes+=mesh.bytes;}
+    mesh.drawn=drawn;mesh.used=used;
     gl.bindBuffer(gl.ARRAY_BUFFER,mesh.buffer);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,mesh.index);
-    gl.vertexAttribPointer(pos,4,gl.FLOAT,false,16,0);
+    attributes.forEach((a,i)=>{if(a>=0)gl.vertexAttribPointer(a,4,gl.FLOAT,false,48,16*i);});
     gl.drawElements(gl.TRIANGLES,mesh.count,gl.UNSIGNED_SHORT,0);
   }
-  ctx.save();
-  try {ctx.globalAlpha=alpha;ctx.drawImage(canvas,0,0,w,h);}
-  finally {ctx.restore();}
+  const light=new Float32Array(38);
+  light.set(L.nightK,0);light.set(L.haze,3);light.set(L.faces,6);light.set(L.shadeFaces,21);light.set(L.canyon,36);
+  const picture={w,h,res,revision:themeRevision,glow:frame.glow??0,hazeShare:frame.hazeShare??1,eye:[frame.eye[0],frame.eye[1]],horizon:frame.horizon,light,seen:L,
+    camera:Float64Array.of(...frame.gridU,...frame.gridV,...frame.gridZ,...frame.origin,frame.focal),cut:frame.cut??0,near:box[4],far:box[5],error:0,rx:w/2+gx,ry:h/2+gy,
+    x0:(sx-GUARD)/kx-w/2,y0:(sy-GUARD)/ky-h/2,x1:(ex-GUARD)/kx-w/2,y1:(ey-GUARD)/ky-h/2,sw:ex-sx,sh:ey-sy,
+    direct:false};
+  // One copy out of WebGL (the read that waits for the GPU), into a canvas of the same size.
+  if(pen && pen.isContextLost && pen.isContextLost())release();
+  if(!copy){copy=document.createElement('canvas');copy.width=canvas.width;copy.height=canvas.height;pen=copy.getContext('2d');}
+  if(!pen){copy=null;picture.direct=true;return picture;}
+  if(copy.width!==canvas.width)copy.width=canvas.width;
+  if(copy.height!==canvas.height)copy.height=canvas.height;
+  pen.clearRect(0,0,copy.width,copy.height);pen.drawImage(canvas,0,0);
+  return picture;
+}
+// The screen rectangle (CSS pixels, with a margin) that the lots beyond the cut project into, the
+// same test the vertex shader makes, kept to the frame and its guard (gx, gy); then the nearest
+// depth in the mesh and the farthest. Null when nothing is in front. A lot reaching the near
+// plane widens the box to the whole frame. The regions with a lot in the frame are left in
+// `shown`, each with its nearest depth; a region wholly off the frame is not drawn.
+function coverage(frame,w,h,gx,gy) {
+  const {gridU:U,gridV:V,gridZ:Z,origin:O,focal:F,near}=frame,cut=frame.cut??0,m=3;
+  let X0=Infinity,Y0=Infinity,X1=-Infinity,Y1=-Infinity,first=Infinity,last=0;
+  shown.length=0;
+  for(const plan of live){
+    const a=plan.lots;
+    let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity,full=false,front=Infinity;
+    for(let k=0;k<a.length;k+=5){
+      const u=a[k],v=a[k+1],bw=a[k+2],bh=a[k+3],top=a[k+4];
+      const closest=O[2]+U[2]*u+V[2]*v+Math.min(0,U[2]*bw)+Math.min(0,V[2]*bh)+Math.min(0,Z[2]*top);
+      if(closest<=cut)continue;
+      if(closest<front)front=closest;
+      for(let c=0;c<8;c++){
+        const pu=u+(c&1?bw:0),pv=v+(c&2?bh:0),pt=c&4?top:0;
+        const pz=O[2]+U[2]*pu+V[2]*pv+Z[2]*pt;
+        if(pz>last)last=pz;
+        if(pz<=near){full=true;continue;}
+        const x=w/2+(O[0]+U[0]*pu+V[0]*pv+Z[0]*pt)*F/pz,y=h/2+(O[1]+U[1]*pu+V[1]*pv+Z[1]*pt)*F/pz;
+        if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;
+      }
+    }
+    if(full){x0=-gx;y0=-gy;x1=w+gx;y1=h+gy;}
+    else if(x1+m<-gx||x0-m>w+gx||y1+m<-gy||y0-m>h+gy)continue;
+    plan.front=front;shown.push(plan);
+    if(front<first)first=front;
+    if(x0<X0)X0=x0;if(x1>X1)X1=x1;if(y0<Y0)Y0=y0;if(y1>Y1)Y1=y1;
+  }
+  if(!shown.length)return null;
+  return [Math.max(-gx,X0-m),Math.max(-gy,Y0-m),Math.min(w+gx,X1+m),Math.min(h+gy,Y1+m),cut>0?cut:first,Math.max(last,first)];
+}
+// Safari keeps a canvas's memory until the canvas is resized. Once the mesh has not been drawn
+// for a few seconds (the frame is elsewhere, or the page is hidden) the kept picture is given up and
+// the WebGL canvas's buffers with it; the next frame that needs them renders again.
+function rest() {
+  idle=0;
+  const now=performance.now();
+  trim(now);
+  if(now-used<2500){idle=setTimeout(rest,3000);return;}
+  release();
+  if(state && state.canvas.width>1)state.canvas.width=state.canvas.height=1;
+  if(state && state.bytes>BUDGET)idle=setTimeout(rest,5000);
+}
+// A region's mesh is uploaded when it first comes into a picture, and all of Manhattan's (a
+// frame 20 km across shows them) are 65 MB. Past the budget, a mesh that is not in the kept
+// picture and has been in none for 20 seconds is deleted; it is uploaded again if the frame comes
+// back to it. What the street and the dive into the walker's hand use (about 4 MB) is under the
+// budget and stays, so coming back out of his skin uploads nothing.
+function trim(now) {
+  if(!state || state.bytes<=BUDGET)return;
+  const {gl,chunks}=state;
+  for(const [key,mesh] of chunks){
+    if((kept && mesh.drawn===drawn) || now-mesh.used<20000)continue;
+    gl.deleteBuffer(mesh.buffer);gl.deleteBuffer(mesh.index);
+    chunks.delete(key);state.bytes-=mesh.bytes;
+  }
+}
+function release() {
+  kept=null;
+  if(copy){copy.width=copy.height=0;copy=null;pen=null;}
 }

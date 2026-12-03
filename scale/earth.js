@@ -1,5 +1,8 @@
 // The Earth as a globe centred on New York, and the label style every scene uses. The city itself
-// is in city.js. Measured: the coastlines (Natural Earth 1:110m).
+// is in city.js. Measured: the coastlines (Natural Earth 1:110m), and the night side and its lights
+// (the real Sun, sun.js; NASA's Black Marble, night-lights.js).
+import { drawNightSide } from "./night-lights.js";
+import { now, sunDirection, earthVector } from "./sun.js";
 const RAD = Math.PI / 180, TAU = Math.PI * 2, IDENTITY = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
 const ease = x => { x = clamp(x); return x * x * (3 - 2 * x); };
@@ -23,6 +26,14 @@ export { tag };
 // Every coastline point as a unit vector, turned so that Times Square faces the viewer:
 // x east, y north, z toward the viewer.
 const sin0 = Math.sin(HERE.lat * RAD), cos0 = Math.cos(HERE.lat * RAD);
+// The same turn as a matrix from the Earth's own axes (sun.js: x toward 0° 0°, y toward 90° E, z north).
+const sinL = Math.sin(HERE.lon * RAD), cosL = Math.cos(HERE.lon * RAD);
+export const TURN = [[-sinL, cosL, 0], [-sin0 * cosL, -sin0 * sinL, cos0], [cos0 * cosL, cos0 * sinL, sin0]];
+const product = (a, b) => a.map(row => [0, 1, 2].map(j => row[0] * b[0][j] + row[1] * b[1][j] + row[2] * b[2][j]));
+/** The globe's turn for a camera view R: from the turned axes to the frame's (right, down, away). */
+export const globeTurn = R => [[R[0][0], -R[0][1], -R[0][2]], [R[1][0], -R[1][1], -R[1][2]], [R[2][0], -R[2][1], -R[2][2]]];
+/** The globe's turn that shows the Earth's axes P (Earth to frame) as they are. */
+export const turnFor = P => product(P, [[TURN[0][0], TURN[1][0], TURN[2][0]], [TURN[0][1], TURN[1][1], TURN[2][1]], [TURN[0][2], TURN[1][2], TURN[2][2]]]);
 const turned = (lon, lat) => {
   const p = lat * RAD, l = (lon - HERE.lon) * RAD, x = Math.cos(p) * Math.sin(l), y = Math.sin(p), z = Math.cos(p) * Math.cos(l);
   return [x, y * cos0 - z * sin0, y * sin0 + z * cos0];
@@ -38,6 +49,37 @@ const LAND = atlasLand.map(polygon => polygon.map(ring => {
   return { pts, centre: [cx, cy, cz], radius: Math.acos(clamp(far, -1, 1)), sense: Math.sign(ax * cx + ay * cy + az * cz) };
 }));
 const FLIP = 1;
+// Where "Lights at night" points: one of the large cities that shine brightest on NASA's Black
+// Marble, the one on the night side (the Sun 10° or more below its horizon) nearest the middle of
+// the disc. New York has its own name. The choice is kept until that city leaves the night or the
+// near side, or another is much nearer the middle, and the leader slides between cities.
+const NIGHT_CITIES = [
+  [41.88, -87.63], [34.05, -118.24], [29.76, -95.37], [32.78, -96.8], [33.75, -84.39], [25.76, -80.19], [38.91, -77.04],
+  [42.36, -71.06], [39.95, -75.17], [43.65, -79.38], [45.5, -73.57], [42.33, -83.05], [37.77, -122.42], [47.61, -122.33],
+  [33.45, -112.07], [39.74, -104.99], [19.43, -99.13], [4.71, -74.07], [-12.05, -77.04], [-23.55, -46.63], [-22.91, -43.17],
+  [-34.6, -58.38], [-33.45, -70.67], [51.51, -.13], [48.86, 2.35], [40.42, -3.7], [52.52, 13.4], [45.46, 9.19], [55.76, 37.62],
+  [41.01, 28.98], [30.04, 31.24], [6.52, 3.38], [-26.2, 28.05], [24.71, 46.68], [25.2, 55.27], [35.69, 51.39], [24.86, 67.01],
+  [28.61, 77.21], [19.08, 72.88], [22.57, 88.36], [23.81, 90.41], [13.76, 100.5], [39.9, 116.41], [31.23, 121.47],
+  [23.13, 113.26], [37.57, 126.98], [35.68, 139.69], [34.69, 135.5], [14.6, 120.98], [-6.21, 106.85], [-33.87, 151.21], [-37.81, 144.96],
+].map(([lat, lon]) => earthVector(lat, lon));
+const NIGHT_SIN = Math.sin(-10 * RAD);
+let nightPick = -1, nightAt = null;
+function nightCity(P, u) {
+  const facing = v => P[2][0] * v[0] + P[2][1] * v[1] + P[2][2] * v[2];
+  const off = v => Math.hypot(P[0][0] * v[0] + P[0][1] * v[1] + P[0][2] * v[2], P[1][0] * v[0] + P[1][1] * v[1] + P[1][2] * v[2]);
+  const ok = v => v[0] * u[0] + v[1] * u[1] + v[2] * u[2] < NIGHT_SIN && facing(v) < -.35;
+  let best = -1, bestOff = Infinity;
+  NIGHT_CITIES.forEach((v, i) => { if (ok(v) && off(v) < bestOff) { best = i; bestOff = off(v); } });
+  if (best < 0) return null;
+  if (!(nightPick >= 0 && ok(NIGHT_CITIES[nightPick]) && off(NIGHT_CITIES[nightPick]) < bestOff + .25)) nightPick = best;
+  const target = NIGHT_CITIES[nightPick];
+  if (!nightAt) nightAt = target.slice();
+  else {
+    const m = nightAt.map((a, k) => a + (target[k] - a) * .25), n = Math.hypot(...m) || 1;
+    nightAt = m.map(a => a / n);
+  }
+  return nightAt;
+}
 const GRATICULE = (() => {
   const lines = [];
   for (let lon = -180; lon < 180; lon += 30) lines.push(Array.from({ length: 61 }, (_, i) => turned(lon, -90 + i * 3)));
@@ -45,16 +87,22 @@ const GRATICULE = (() => {
   return lines;
 })();
 
-/** The Earth as a disc of radius r pixels at x, y. */
-export function globe(ctx, w, h, x, y, r, alpha = 1, R = IDENTITY) {
+/** The Earth as a disc of radius r pixels at x, y. opts.A replaces the turn the view R gives
+ * (the pull back shows the Earth as it really stands toward the Sun); opts.night: false leaves out
+ * the night side, for a globe hidden under the regional chart. */
+export function globe(ctx, w, h, x, y, r, alpha = 1, R = IDENTITY, opts = {}) {
   // A point of the sphere (east, north, toward the viewer) in the frame's axes (right, down, away), turned by R.
-  const A = [[R[0][0], -R[0][1], -R[0][2]], [R[1][0], -R[1][1], -R[1][2]], [R[2][0], -R[2][1], -R[2][2]]];
+  const A = opts.A || globeTurn(R);
   if (alpha < .01 || r < .5) return;
   ctx.save(); ctx.globalAlpha = alpha;
   if (r < 3) { ctx.fillStyle = '#7fb48a'; ctx.beginPath(); ctx.arc(x, y, Math.max(1, r), 0, TAU); ctx.fill(); ctx.restore(); return; }
   // The part of the sphere on screen, as an angle from its middle, when the globe is larger than the frame.
   const reach = Math.hypot(Math.max(x, w - x), Math.max(y, h - y)), cap = reach < r ? Math.asin(reach / r) + .02 : Math.PI;
-  if (reach > r) { const halo = ctx.createRadialGradient(x, y, r * .96, x, y, r * 1.16); halo.addColorStop(0, '#7fc79a55'); halo.addColorStop(1, '#7fc79a00'); ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(x, y, r * 1.16, 0, TAU); ctx.fill(); }
+  // The air glows where the Sun lights it: the halo leans toward the Sun and dims with the share
+  // of the disc that is night.
+  const P = product(A, TURN), u = sunDirection(now()), sun = P.map(row => row[0] * u[0] + row[1] * u[1] + row[2] * u[2]);
+  const lit = opts.night === false ? 1 : .25 + .75 * (1 - sun[2]) / 2, lean = opts.night === false ? 0 : .07 * r;
+  if (reach > r) { const hx = x + sun[0] * lean, hy = y + sun[1] * lean, halo = ctx.createRadialGradient(hx, hy, r * .96, hx, hy, r * 1.16); halo.addColorStop(0, '#7fc79a55'); halo.addColorStop(1, '#7fc79a00'); ctx.save(); ctx.globalAlpha = alpha * lit; ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(hx, hy, r * 1.16, 0, TAU); ctx.fill(); ctx.restore(); }
   ctx.fillStyle = '#0f2a24'; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
   ctx.save(); ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.clip();
   if (r > 28) {
@@ -91,12 +139,17 @@ export function globe(ctx, w, h, x, y, r, alpha = 1, R = IDENTITY) {
     if (Math.round(swept / TAU) * ring.sense === FLIP) { ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, TAU); ctx.closePath(); }
   }
   ctx.fill('evenodd'); if (r > 90) { ctx.globalAlpha = alpha * .5 * ease((r - 90) / 45); ctx.stroke(); ctx.globalAlpha = alpha; }
-  // Daylight from the upper left. Ease into the flat regional chart on descent.
-  const daylight = 1 - ease((r / Math.hypot(w, h) - .78) / .52);
-  if (daylight > 0) {
-    const light = ctx.createRadialGradient(x - r * .45, y - r * .5, r * .1, x, y, r * 1.02);
-    light.addColorStop(0, '#ffffff22'); light.addColorStop(.55, '#00000000'); light.addColorStop(1, '#000000a0');
-    ctx.globalAlpha = alpha * daylight; ctx.fillStyle = light; ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
-  }
+  // Lit by the Sun where it is now: day, twilight and night, and the night side's lights.
+  if (opts.night !== false) drawNightSide(ctx, w, h, x, y, r, P, alpha);
   ctx.restore(); ctx.restore();
+  // The night side's name, on it, while the globe is whole in the frame and night is a good part of it.
+  const share = ease((sun[2] + .25) / .5), size = ease((r - 50) / 30) * (1 - ease((r - .42 * Math.min(w, h)) / (.12 * Math.min(w, h))));
+  if (opts.night !== false && share * size > .03) {
+    const c = nightCity(P, u);
+    if (c) tag(ctx, x + (P[0][0] * c[0] + P[0][1] * c[1] + P[0][2] * c[2]) * r, y + (P[1][0] * c[0] + P[1][1] * c[1] + P[1][2] * c[2]) * r, 'Lights at night', alpha * share * size, w);
+    else {
+      const n = Math.hypot(sun[0], sun[1]), k = sun[2] > 0 ? Math.min(.55, n) / Math.max(n, 1e-6) : .55 / Math.max(n, 1e-6);
+      tag(ctx, x - sun[0] * r * k, y - sun[1] * r * k, 'Lights at night', alpha * share * size, w);
+    }
+  }
 }

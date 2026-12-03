@@ -1,5 +1,5 @@
 // A temporary steel crowd barrier at the south crosswalk. Coordinates match city.js:
-// u across the avenue, v up it, and z above the pavement, all in metres.
+// u across the avenue, v up it, and z above the pavement, all in meters.
 export const PERCH = Object.freeze({ left: -1.06, right: .76, u: .5, v: -9.28, top: 1.235, tube: .024 });
 export const REFUGE = Object.freeze({ front: PERCH.v - .84, back: PERCH.v + 3.2, height: .105 });
 const TAU = Math.PI * 2, REST = .104;
@@ -30,7 +30,7 @@ export function createPigeon() {
 
 // Draw the pavement before the figures who stand on it. The handrail is a
 // separate object, so it can pass in front of a figure when the visitor turns.
-export function drawRefuge(ctx, at, path) {
+export function drawRefuge(ctx, at, path, tone = ink => ink) {
   const {left, right, v} = PERCH;
   const sill = REFUGE.height;
   ctx.save();
@@ -41,7 +41,7 @@ export function drawRefuge(ctx, at, path) {
     [right + .67, back], [left - .07, back], [left - .24, back - .16], [left - .24, front + .30]];
   const surface = (points, ink) => {
     ctx.beginPath();
-    if (path(points)) { ctx.fillStyle = ink; ctx.fill(); }
+    if (path(points)) { ctx.fillStyle = tone(ink); ctx.fill(); }
   };
   const base = island.map(([x, y]) => at(x, y, 0)), rim = island.map(([x, y]) => at(x, y, sill));
   const sides = island.map((_, i) => {
@@ -66,7 +66,7 @@ export function drawRefuge(ctx, at, path) {
 
 // Pipework in the same camera as the street, so a close crop shows just the part
 // of the rail it actually intersects. Its upper surface is exactly PERCH.top.
-export function drawPerch(ctx, at, scr, near, F, w, h) {
+export function drawPerch(ctx, at, scr, near, F, w, h, tone = ink => ink) {
   const {left, right, v, top, tube} = PERCH, sill = REFUGE.height;
   ctx.save();
   function pipe(a, b, radius, shade, glint) {
@@ -78,14 +78,14 @@ export function drawPerch(ctx, at, scr, near, F, w, h) {
     const [x, y] = scr(p), [xx, yy] = scr(q);
     const thick = Math.max(.15, 4 * radius * F / (p[2] + q[2]));
     if (Math.max(x, xx) < -thick || Math.min(x, xx) > w + thick || Math.max(y, yy) < -thick || Math.min(y, yy) > h + thick) return;
-    ctx.strokeStyle = shade; ctx.lineWidth = thick;
+    ctx.strokeStyle = tone(shade); ctx.lineWidth = thick;
     ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(xx, yy); ctx.stroke();
     if (thick > 1.8) {
       const d = Math.hypot(xx - x, yy - y) || 1;
       let nx = -(yy - y) / d, ny = (xx - x) / d;
       if (nx * .48 + ny * .88 > 0) { nx = -nx; ny = -ny; }
       const dx = nx * thick * .23, dy = ny * thick * .23;
-      ctx.lineWidth = thick * .23; ctx.strokeStyle = glint;
+      ctx.lineWidth = thick * .23; ctx.strokeStyle = tone(glint);
       ctx.beginPath(); ctx.moveTo(x + dx, y + dy); ctx.lineTo(xx + dx, yy + dy); ctx.stroke();
     }
   }
@@ -105,9 +105,9 @@ export function drawPerch(ctx, at, scr, near, F, w, h) {
   ctx.restore();
 }
 
-// One bird, drawn in physical metres. Local x is forward, y is up and s is to
+// One bird, drawn in physical meters. Local x is forward, y is up and s is to
 // the bird's left. The painter sorts its feathers, wings, body and feet in depth.
-export function drawPigeon(ctx, pose, at, scr, near, F, w, h) {
+export function drawPigeon(ctx, pose, at, scr, near, F, w, h, tone = ink => ink) {
   const centre = at(pose.u, pose.v, pose.z);
   if (centre[2] < near) return null;
   const scale = F / centre[2], radius = .32 * scale;
@@ -132,7 +132,7 @@ export function drawPigeon(ctx, pose, at, scr, near, F, w, h) {
     const z = points.reduce((d, p) => d + p[2], 0) / points.length;
     for (const p of points) bound(p[0], p[1]);
     parts.push([z, () => {
-      ctx.globalAlpha = alpha * strength; ctx.fillStyle = ink;
+      ctx.globalAlpha = alpha * strength; ctx.fillStyle = tone(ink);
       ctx.beginPath(); points.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath(); ctx.fill();
     }]);
   }
@@ -140,7 +140,7 @@ export function drawPigeon(ctx, pose, at, scr, near, F, w, h) {
     const s = points.map(screen); if (s.some(p => !p)) return;
     const z = s.reduce((d, p) => d + p[2], 0) / s.length;
     parts.push([z, () => {
-      ctx.globalAlpha = alpha * strength; ctx.strokeStyle = ink; ctx.lineWidth = Math.max(.26, width * F / z);
+      ctx.globalAlpha = alpha * strength; ctx.strokeStyle = tone(ink); ctx.lineWidth = Math.max(.26, width * F / z);
       ctx.beginPath(); s.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke();
     }]);
   }
@@ -158,10 +158,10 @@ export function drawPigeon(ctx, pose, at, scr, near, F, w, h) {
     bound(c[0], c[1], a);
     parts.push([c[2], () => {
       ctx.globalAlpha = alpha; ctx.save(); ctx.translate(c[0], c[1]); ctx.rotate(angle); ctx.scale(a, b);
-      if (a < 2 || palette.length === 1) ctx.fillStyle = palette[0];
+      if (a < 2 || palette.length === 1) ctx.fillStyle = tone(palette[0]);
       else {
         const g = ctx.createRadialGradient(-.27,-.36,.04,0,0,1);
-        g.addColorStop(0, palette[0]); g.addColorStop(.53, palette[1]); g.addColorStop(1, palette[2]); ctx.fillStyle = g;
+        g.addColorStop(0, tone(palette[0])); g.addColorStop(.53, tone(palette[1])); g.addColorStop(1, tone(palette[2])); ctx.fillStyle = g;
       }
       ctx.beginPath(); ctx.arc(0,0,1,0,TAU); ctx.fill(); ctx.restore();
     }]);

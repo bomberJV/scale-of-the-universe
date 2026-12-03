@@ -20,11 +20,19 @@ export const averageWindows = MATERIALS.map(m=>m.faces.map((ink,i)=>i===4?ink:
   blendInk(ink,blendInk(m.dim,m.lamps[0],.3),.75*m.pane[0]*m.pane[1])));
 const tones = Array.from({length:65}, (_,step) => MATERIALS.map(m =>
   m.faces.map((ink, i) => blendInk(distanceInk[i],ink,.44+.56*step/64))));
+// What each palette entry stands for, so daylight.js can light the same lot in the same place:
+// its material, how much of the material shows against the distance's tone, and how much of the
+// wall is its windows' average.
+export const inkInfo = new WeakMap();
+tones.forEach((row,step)=>row.forEach((inks,style)=>inkInfo.set(inks,{style,near:(.44+.56*step/64-.44)/.56,windows:0})));
 export const wallTones = (t, pixels) => tones[Math.round(64*ease((pixels-1)/28))][t.style];
 const lowTones=Array.from({length:25},(_,step)=>MATERIALS.map((m,style)=>m.faces.map((ink,side)=>{
   const pixels=36*step/24, material=blendInk(ink,averageWindows[style][side],ease((pixels/10-1.2)/2.4));
   return blendInk(distanceInk[side],material,.44+.56*ease((pixels-1)/28));
 })));
+lowTones.forEach((row,step)=>row.forEach((inks,style)=>{const pixels=36*step/24;
+  inkInfo.set(inks,{style,near:ease((pixels-1)/28),windows:.75*MATERIALS[style].pane[0]*MATERIALS[style].pane[1]*ease((pixels/10-1.2)/2.4)});}));
+averageWindows.forEach((inks,style)=>inkInfo.set(inks,{style,near:1,windows:.75*MATERIALS[style].pane[0]*MATERIALS[style].pane[1]}));
 export function solidTones(t,pixels) {
   return pixels < 36 ? lowTones[Math.max(0,Math.min(24,Math.round(24*pixels/36)))][t.style] : averageWindows[t.style];
 }
@@ -202,7 +210,7 @@ export function crownGeometry(t,at,face) {
   return antenna;
 }
 
-export function drawCrown(ctx,t,at,path,shade) {
+export function drawCrown(ctx,t,at,path,shade,tone=ink=>ink) {
   const faces=[];
   const antenna = crownGeometry(t, at, (points,ink) => {
     faces.push({points,ink,z:points.reduce((v,p)=>v+p[2],0)/points.length});
@@ -210,7 +218,7 @@ export function drawCrown(ctx,t,at,path,shade) {
   if (!faces.length) return antenna;
   ctx.globalAlpha=shade;
   faces.sort((a,b)=>b.z-a.z);
-  for(const f of faces){ctx.beginPath();if(path(f.points)){ctx.fillStyle=f.ink;ctx.fill();}}
+  for(const f of faces){ctx.beginPath();if(path(f.points)){ctx.fillStyle=tone(f.ink);ctx.fill();}}
   return antenna;
 }
 

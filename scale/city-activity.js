@@ -1,3 +1,4 @@
+import { now } from './sun.js';
 // Typical conditions for the local hour. The vehicle profiles are scaled to their own
 // peaks: they describe daily variation, not a count of vehicles at a particular corner.
 // Midtown: MTA, Congestion Relief Zone Tolling First Evaluation Report (Jan 2026),
@@ -25,7 +26,8 @@ function outerLevel(day, hour, profile, peak) {
   return offDay(day) ? .33 * local + .67 * weekend[hour] / 36.5 : local;
 }
 let cachedMinute, cached;
-export function cityActivity(date = Date.now()) {
+// The clock is the page's (sun.js now: the real time, or the debug `?time=` the light also follows).
+export function cityActivity(date = now()) {
   const minuteKey = Math.floor(Number(date) / 60000);
   if (minuteKey === cachedMinute) return cached;
   const parts = Object.fromEntries(clock.formatToParts(date).map(p => [p.type, p.value]));

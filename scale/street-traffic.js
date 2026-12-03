@@ -89,10 +89,14 @@ function metrics(route) {
 }
 // At borough scale each light represents a small stream of vehicles. Their
 // spacing stays fixed on the map and routes fade out at their physical ends.
-export function drawRouteTraffic(ctx,routes,view,scr,near,F,w,h,W,time,alpha) {
+// lights: the city's lights' share now (daylight.js); by day the streams are the cars themselves,
+// grey and fainter, not their headlights and tail lights.
+export function drawRouteTraffic(ctx,routes,view,scr,near,F,w,h,W,time,alpha,lights=1) {
   const blend = ease((W - 1200)/2400) * (1-ease((W-75000)/60000)) * alpha;
   if (blend < .003) return;
   const {boroughs} = cityActivity();
+  const tween=(a,b)=>'#'+[1,3,5].map(i=>Math.round(parseInt(a.slice(i,i+2),16)*(1-lights)+parseInt(b.slice(i,i+2),16)*lights).toString(16).padStart(2,'0')).join('');
+  const inks=[tween('#b9b6aa','#ffe4a0'),tween('#a89a92','#ed806c')];
   ctx.save(); ctx.lineCap='round'; ctx.lineWidth = Math.min(1.8,Math.max(.8,w/850));
   for (const [index,route] of routes.entries()) {
     if (!route.points || route.points.length < 2) continue;
@@ -102,7 +106,7 @@ export function drawRouteTraffic(ctx,routes,view,scr,near,F,w,h,W,time,alpha) {
     const activity = boroughs[route.borough] ?? boroughs.Manhattan;
     const spacing = 440, speed = 12+seed(index,13)*9;
     for (const dir of [-1,1]) {
-      ctx.strokeStyle=dir>0?'#ffe4a0':'#ed806c';
+      ctx.strokeStyle=dir>0?inks[0]:inks[1];
       const offset=seed(index,dir*109)*spacing+dir*time*speed;
       const first=Math.ceil(-offset/spacing), last=Math.floor((length-offset)/spacing);
       let segment=0;
@@ -120,7 +124,7 @@ export function drawRouteTraffic(ctx,routes,view,scr,near,F,w,h,W,time,alpha) {
         const tail=Math.min(65,Math.max(5,1.8*p[2]/F));
         const q=view(east-dx*dir*tail,north-dy*dir*tail,1); if(q[2]<=near) continue;
         const [ex,ey]=scr(q);
-        ctx.globalAlpha=blend*opacity*.68;
+        ctx.globalAlpha=blend*opacity*.68*(.4+.6*lights);
         ctx.beginPath();ctx.moveTo(ex,ey);ctx.lineTo(x,y);ctx.stroke();
       }
     }

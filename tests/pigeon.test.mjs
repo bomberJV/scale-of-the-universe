@@ -20,7 +20,7 @@ test('the pigeon stays perched on the rail at every moment and every zoom, its f
 
 test('the perch is well off the line from the street camera to the walker\'s hand', () => {
   // The camera closes on the hand from the south (the rail lies between them). The bird sits more
-  // than a metre to the side of that line, so it leaves the frame while it is still small in it.
+  // than a meter to the side of that line, so it leaves the frame while it is still small in it.
   for (const time of [0, 5, 17]) {
     const hand = handPoint(dogWalk(time).walker);
     assert.ok(Math.abs(PERCH.u - hand[0]) > 1, 'pigeon beside the camera\'s path');

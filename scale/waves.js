@@ -19,7 +19,7 @@ const INK = { gamma: '#d9b3ff', xray: '#b9c6ff', uv: '#a78bfa', violet: '#9b6bff
   q: '#f0a070', l: '#8fd0ff', b: '#c4fa79', h: '#ffd86a', moving: '#f2f1e7', sound: '#e6e0c8', water: '#7fb6e6', gravity: '#c9d2e0' };
 const wiki = t => ['Wikipedia: ' + t.replace(/_/g, ' '), 'https://en.wikipedia.org/wiki/' + t];
 const COMPTON = 'The Compton wavelength, h / (m c): the heavier a particle, the shorter it is. Squeeze a particle into less room than this and the energy needed is enough to make new particles, so below it “one particle” stops meaning much.';
-// [name, wavelength in metres, the figure as written, family, ink, note, where to read more]
+// [name, wavelength in meters, the figure as written, family, ink, note, where to read more]
 const WAVES = [
   // ——— light ———
   ['Most energetic light seen', 8.9e-22, '9 × 10⁻²² m', 'light', 'gamma', 'In 2021 the LHAASO observatory in Sichuan recorded a gamma ray of 1.4 PeV from the direction of Cygnus: the most energetic light then seen. Its wavelength, h c / E, is about 9 × 10⁻²² m, a millionth of a proton’s width.', wiki('Large_High_Altitude_Air_Shower_Observatory')],
@@ -94,7 +94,7 @@ export function waveRoom(w) {
 let rows = [];
 /** The name of the wave in the lane at a point of the strip, or null. */
 export function waveAt(x, y) { const r = rows.find(r => y >= r.top && y < r.top + r.tall); return r ? r.text : null; }
-// Draws the strip (w by h pixels) for a frame W metres wide; says whether any of the waves moves.
+// Draws the strip (w by h pixels) for a frame W meters wide; says whether any of the waves moves.
 export function waves(ctx, w, h, W, time) {
   const I = redInk, px = w / W, { narrow, count, amp, pitch, head } = waveRoom(w), edge = narrow ? 14 : 24;
   const strength = v => { const l = v.length * px; return ease((l - 16) / 16) * (1 - ease((l - .68 * w) / (.2 * w))); };

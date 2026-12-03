@@ -1,7 +1,11 @@
-// Orthographic map coordinates are metres east and north of Times Square. The street
+// Orthographic map coordinates are meters east and north of Times Square. The street
 // camera projects this same ground plane during the transition to the regional map.
 export { BOROUGH_ROUTES } from './borough-roads.js';
 const WEST = -26000, NORTH = 20000, WIDTH = 52000, HEIGHT = 51000;
+// The map's extent and, once loaded, the map itself: its alpha is the land (night-lights.js keeps
+// the city's lights off the rivers with it).
+export const BOROUGH_MAP_EXTENT = { WEST, NORTH, WIDTH, HEIGHT };
+export const boroughMapImage = () => map;
 let map = null, started = false;
 let retryAfter = 0;
 let projection = null, previousKey = '';

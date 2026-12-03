@@ -15,7 +15,10 @@ const cosmicZoom = (() => {
   const fromEquatorial=v=>toGalactic.map(row=>dot(row,v));
   const fromEcliptic=([x,y,z])=>fromEquatorial([x,y*cosTilt-z*sinTilt,y*sinTilt+z*cosTilt]);
   const pointing=(longitude,latitude,r=1)=>[r*Math.cos(latitude*rad)*Math.cos(longitude*rad),r*Math.cos(latitude*rad)*Math.sin(longitude*rad),r*Math.sin(latitude*rad)];
-  const days=Date.now()/86400000+2440587.5-2451545,centuries=days/36525,year=2000+days/365.25;
+  // The clock. Debug only: `?time=2026-12-01T05:00:00Z` on the address holds it at that moment
+  // (scale/sun.js reads the same parameter, so the Sun, the Earth's turn and the planets agree).
+  const clock=(()=>{try{const t=new URLSearchParams(location.search).get('time'),ms=t&&Date.parse(t);return Number.isFinite(ms)?ms:Date.now()}catch{return Date.now()}})();
+  const days=clock/86400000+2440587.5-2451545,centuries=days/36525,year=2000+days/365.25;
 
   // Keplerian orbit: a [au], e, inclination, node and argument of perihelion [deg], mean
   // anomaly today [deg]. Returns today's position and the whole ellipse.
@@ -438,6 +441,8 @@ const cosmicZoom = (() => {
     let running=false;
     prewarm=key=>{if(!queue.includes(key))queue.push(key);if(!running){running=true;idle(step,4000)}};
     const step=deadline=>{
+      // (The scale page holds the building while its camera is moving near the ground: scale/app.js.)
+      if(globalThis.studioHold&&globalThis.studioHold()){idle(step,250);return}
       const until=performance.now()+(deadline&&!deadline.didTimeout?Math.max(1,Math.min(10,deadline.timeRemaining()-1)):6);
       while(queue.length&&performance.now()<until){
         const key=queue[0];if(pictures[key]){queue.shift();continue}
@@ -1185,7 +1190,7 @@ const cosmicZoom = (() => {
       // The satellites stay until the geostationary ring (6.61 Earth radii out) has shrunk to
       // about 12 px across the frame's pull back; the low ones merge into a cloud well before
       // that (see worldAtlas.fold).
-      worldAtlas.fold(ctx,w,h,{k:fold,x:earthAt[0],y:earthAt[1],r:radius*(1+.3*Math.sin(fold*Math.PI)),flat:sheet,marks:clamp((shown-.2)/.5),sky:clamp((6.61*shown*globe-12)/26),frame:rims*clamp(shown)});
+      worldAtlas.fold(ctx,w,h,{k:fold,x:earthAt[0],y:earthAt[1],r:radius*(1+.3*Math.sin(fold*Math.PI)),flat:sheet,marks:clamp((shown-.2)/.5),sky:clamp((6.61*shown*globe-12)/26),frame:rims*clamp(shown),view:[right,down,into],sunward:(n=>earth.at.map(v=>-v/n))(Math.hypot(...earth.at)||1)});
       ctx.restore();
     }
     const point=(1-clamp((radius-1.2)/1.6))*system;

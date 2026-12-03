@@ -23,6 +23,7 @@
 // Drawn, not measured: the detail inside each galaxy, each cluster's soft glow, Laniakea's edge
 // as a sphere and the Boötes Void's as a circle.
 import { parseFull, decodePositions, createGalaxyCard } from './far-gl.js';
+import { viaCard } from './pullback.js';
 const Z = cosmicZoom, RAD = Math.PI / 180, TAU = Math.PI * 2;
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
 const ease = x => { x = clamp(x); return x * x * (3 - 2 * x); };
@@ -352,7 +353,7 @@ export function draw(ctx, w, h, W, R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], onSour
 
   // The Milky Way: the homepage's model while it is large enough to show, then one small picture.
   const model = ease((disc - 22) / 30);
-  if (model > 0) Z.draw(ctx, w, h, 0, 1, null, 0, 1, 0, { x: mx, y: my, r: home.poseRadius * disc / home.discRadius, normal: Z.axis, fit: 1 }, [[dot(right, S0), dot(right, S1), dot(right, S2)], [dot(down, S0), dot(down, S1), dot(down, S2)]], 1, model > .5 ? onSource : null);
+  if (model > 0) viaCard(ctx, c => Z.draw(c, w, h, 0, 1, null, 0, 1, 0, { x: mx, y: my, r: home.poseRadius * disc / home.discRadius, normal: Z.axis, fit: 1 }, [[dot(right, S0), dot(right, S1), dot(right, S2)], [dot(down, S0), dot(down, S1), dot(down, S2)]], 1, model > .5 ? onSource : null));
   if (model < 1) {
     ctx.save(); ctx.globalAlpha = 1 - model; studioScenes.field(ctx, w, h, '#10121c');
     const r = Math.max(disc, 1.6), glow = ctx.createRadialGradient(mx, my, 0, mx, my, Math.max(r * .4, 2.4));

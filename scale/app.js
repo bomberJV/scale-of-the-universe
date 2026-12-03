@@ -24,6 +24,7 @@ import { fullSwitches, frameDensity, placement, enlargePlan, blurRadius, createS
 redInk.links(t => { const n = waveNote(t) || noteFor(t, cosmicZoom.galaxies || []); return !!(n && n.body); });
 redSizes.layout({ chrome: 0, press: true }); redInk.fit(40, 40);                 // names keep off the frame's top line and the ruler at its foot (the readout is taken in draw)
 import * as far from "./far.js";
+import { viaCard, setPullBack } from "./pullback.js";
 
 const Z = cosmicZoom, AU = far.AU, LY = far.LY, EARTH = 6.378137e6, PLANCK = 1.616255e-35;
 // The pull back draws the Earth through this; here the Earth is always this page's globe. The
@@ -184,20 +185,26 @@ function qFor(l) {
 }
 
 // Every piece of text drawn in the frame is kept with where it is, so pressing it can open its note.
+// The pull back drawn on the card (pullback.js) reports its text here too, through `noteText`,
+// since the card draws it without calling the canvas's own fillText.
 let texts = [];
+function noteText(c, t, x, y) {
+  if (c.globalAlpha > .25) {
+    const m = c.getTransform(), dpr = canvas.width / w || 1, size = parseFloat(/(\d+(?:\.\d+)?)px/.exec(c.font)?.[1] || 10), tw = c.measureText(t).width;
+    const a = c.textAlign, b = c.textBaseline, x0 = a === "center" ? x - tw / 2 : a === "right" || a === "end" ? x - tw : x;
+    const y0 = b === "middle" ? y - size / 2 : b === "top" || b === "hanging" ? y : b === "bottom" ? y - size : y - size * .8;
+    const pts = [[x0, y0], [x0 + tw, y0], [x0, y0 + size], [x0 + tw, y0 + size]].map(([px, py]) => [(m.a * px + m.c * py + m.e) / dpr, (m.b * px + m.d * py + m.f) / dpr]);
+    texts.push({ t: String(t), x0: Math.min(...pts.map(p => p[0])), x1: Math.max(...pts.map(p => p[0])), y0: Math.min(...pts.map(p => p[1])), y1: Math.max(...pts.map(p => p[1])) });
+  }
+}
 {
   const fill = ctx.fillText.bind(ctx);
   ctx.fillText = (t, x, y, most) => {
-    if (ctx.globalAlpha > .25) {
-      const m = ctx.getTransform(), dpr = canvas.width / w || 1, size = parseFloat(/(\d+(?:\.\d+)?)px/.exec(ctx.font)?.[1] || 10), tw = ctx.measureText(t).width;
-      const a = ctx.textAlign, b = ctx.textBaseline, x0 = a === "center" ? x - tw / 2 : a === "right" || a === "end" ? x - tw : x;
-      const y0 = b === "middle" ? y - size / 2 : b === "top" || b === "hanging" ? y : b === "bottom" ? y - size : y - size * .8;
-      const pts = [[x0, y0], [x0 + tw, y0], [x0, y0 + size], [x0 + tw, y0 + size]].map(([px, py]) => [(m.a * px + m.c * py + m.e) / dpr, (m.b * px + m.d * py + m.f) / dpr]);
-      texts.push({ t: String(t), x0: Math.min(...pts.map(p => p[0])), x1: Math.max(...pts.map(p => p[0])), y0: Math.min(...pts.map(p => p[1])), y1: Math.max(...pts.map(p => p[1])) });
-    }
+    noteText(ctx, t, x, y);
     return most === undefined ? fill(t, x, y) : fill(t, x, y, most);
   };
 }
+setPullBack({ text: (c, t, x, y) => noteText(c, t, x, y) });
 // What is at a point of the frame: a name or description written there, a thing in the street,
 // or, in the zoom below 8 m, a named thing itself.
 function thingAt(x, y) {
@@ -351,11 +358,12 @@ function draw() {
     if (back && (streetShown || underSkin)) { back.width = back.height = 0; back = null; backFound = null; if (backMid) { backMid.width = backMid.height = 0; backMid = null; } }
     if (W < 24) { ctx.save(); field.bee = air(ctx, w, h, W, clock, V, sound.active ? field.particles : null, poreFocus); ctx.restore(); }
   } else if (lw <= range.galaxy) {
-    studioScenes.field(ctx, w, h, "#10121c"); Z.beyond(0);
+    Z.beyond(0);
     // Move the focus along the disc as it comes into view. Both scenes rotate
     // about the core by the time the intergalactic view takes over.
     const galaxyWidth = 10 ** range.galaxy, focus = 1 - below(W, galaxyWidth / 5, galaxyWidth * .9);
-    Z.draw(ctx, w, h, 0, qFor(lw), null, 0, 1, 0, null, turnedView ? V : null, 1, source, focus);
+    // Through the card (pullback.js) where it draws this faster; the stars and the field go in one picture.
+    viaCard(ctx, c => { studioScenes.field(c, w, h, "#10121c"); Z.draw(c, w, h, 0, qFor(lw), null, 0, 1, 0, null, turnedView ? V : null, 1, source, focus); });
     giants(ctx, w, h, W);
   } else far.draw(ctx, w, h, W / LY, V, source);
   if (field.stars.length > 16) {

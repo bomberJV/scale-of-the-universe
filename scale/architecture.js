@@ -33,6 +33,15 @@ const lowTones=Array.from({length:25},(_,step)=>MATERIALS.map((m,style)=>m.faces
 lowTones.forEach((row,step)=>row.forEach((inks,style)=>{const pixels=36*step/24;
   inkInfo.set(inks,{style,near:ease((pixels-1)/28),windows:.75*MATERIALS[style].pane[0]*MATERIALS[style].pane[1]*ease((pixels/10-1.2)/2.4)});}));
 averageWindows.forEach((inks,style)=>inkInfo.set(inks,{style,near:1,windows:.75*MATERIALS[style].pane[0]*MATERIALS[style].pane[1]}));
+// The same, with the windows' average over every wall at every size (?full=windows): the walls
+// do not give up their windows as they shrink, only the distance's own tone comes in.
+const fullLowTones=Array.from({length:25},(_,step)=>MATERIALS.map((m,style)=>m.faces.map((ink,side)=>{
+  const pixels=36*step/24;
+  return blendInk(distanceInk[side],blendInk(ink,averageWindows[style][side],1),.44+.56*ease((pixels-1)/28));
+})));
+export function fullWindowTones(t,pixels) {
+  return pixels < 36 ? fullLowTones[Math.max(0,Math.min(24,Math.round(24*pixels/36)))][t.style] : averageWindows[t.style];
+}
 export function solidTones(t,pixels) {
   return pixels < 36 ? lowTones[Math.max(0,Math.min(24,Math.round(24*pixels/36)))][t.style] : averageWindows[t.style];
 }

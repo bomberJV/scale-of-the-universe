@@ -122,7 +122,7 @@ print(json.dumps({"unit": unit, "data": data, "look": look, "data32": b.pack32(p
   out.sorted.forEach((p, g) => {
     for (let k = 0; k < 3; k++) {
       assert.ok(Math.abs(fine[3 * g + k] - p[k]) <= Math.abs(p[k]) * 6e-8 + 1, `galaxy ${g} axis ${k}: ${fine[3 * g + k]} for ${p[k]}`);
-      assert.ok(Math.abs(coarse[3 * g + k] - p[k]) <= out.unit / 2 + 1, `galaxy ${g} axis ${k} (16-bit)`);
+      assert.ok(Math.abs(coarse[3 * g + k] - p[k]) <= out.unit / 2 + 300, `galaxy ${g} axis ${k} (16-bit)`);
     }
   });
   // Finer: most 32-bit places are not on the 16-bit grid.
@@ -130,7 +130,7 @@ print(json.dumps({"unit": unit, "data": data, "look": look, "data32": b.pack32(p
   assert.ok(off > .8 * fine.length, `${off} of ${fine.length} places differ from the grid`);
 });
 
-test('scale/galaxies32.js is the same galaxies as galaxies.js, finer (empty until the Galaxies workflow writes it)', () => {
+test('scale/galaxies32.js is the same galaxies as galaxies.js, finer (an empty placeholder until the Galaxies workflow writes it)', () => {
   assert.ok(Array.isArray(GALAXIES32.surveys));
   for (const f of GALAXIES32.surveys) {
     const s = survey(f.key);
@@ -139,6 +139,7 @@ test('scale/galaxies32.js is the same galaxies as galaxies.js, finer (empty unti
     assert.equal(f.float32, true);
     const fine = decodePositions(f), coarse = read(s);
     assert.equal(fine.length, coarse.length);
-    for (let i = 0; i < coarse.length; i++) assert.ok(Math.abs(fine[i] - coarse[i]) <= s.unit / 2 + 1, `${f.key} galaxy ${Math.floor(i / 3)}: ${fine[i]} against ${coarse[i]}`);
+    for (let i = 0; i < coarse.length; i++) // (within half a 16-bit step, and a float's own spacing, 256 ly at 2.2 billion)
+    assert.ok(Math.abs(fine[i] - coarse[i]) <= s.unit / 2 + 300, `${f.key} galaxy ${Math.floor(i / 3)}: ${fine[i]} against ${coarse[i]}`);
   }
 });

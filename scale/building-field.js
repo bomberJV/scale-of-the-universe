@@ -1,7 +1,6 @@
 import { MATERIALS, solidTones, fullWindowTones, crownInks } from './architecture.js';
 import { wallRows, paletteRows, INSTANCE, addInstances, looseFaces } from './building-pack.js';
 import { albedoOf, GLASS_DAY, HAZE_M, hexRgb } from './daylight.js';
-import { fullOn } from './full.js';
 import { BAYS, ROWS, LIT_CUT, windowTexels } from './windows.js';
 
 // The palette's columns: 25 distance tones of the night palette, then the material's daylight
@@ -122,7 +121,7 @@ in lowp float nearness;
 in vec4 cell, lim;
 in lowp vec4 lamp;
 in vec2 panes;
-uniform float glow, day, dpr, every;
+uniform float glow, day, dpr;
 uniform vec3 nightK, hazeColor, glass;
 uniform vec2 canyon;
 uniform sampler2D windows, cells;
@@ -132,12 +131,12 @@ void main() {
   vec3 sun=wall>.5 ? mix(shade,light,smoothstep(canyon.x,canyon.x+canyon.y,height)) : light;
   vec3 lit=albedo*sun;
   // A wall's windows over this pixel: the share of it each lamp covers (at night), and the share
-  // all the panes cover (by day, with ?full=windows), whole bays along the wall and the storeys
+  // all the panes cover (by day too), whole bays along the wall and the storeys
   // with windows (not the shops') only.
   vec2 c=cell.xy, fw=vec2(.001), pw=panes;
   float inside=0., px=1., cover=0.;
   vec4 share=vec4(0.);
-  bool windowed=wall>.5 && lim.x>.5 && lim.z>lim.y && (glow>0. || every>.5);
+  bool windowed=wall>.5 && lim.x>.5 && lim.z>lim.y && true;
   if(windowed) {
     fw=max(fwidth(c),vec2(.001));
     inside=clamp(min(c.x,lim.x-c.x)/fw.x+.5,0.,1.)*clamp(min(c.y-lim.y,lim.z-c.y)/fw.y+.5,0.,1.);
@@ -150,21 +149,22 @@ void main() {
         vec2 a=c-.5*fw, k=floor(a), e=.5-.5*pw;
         vec2 w0=max(min(a+fw,k+e+pw)-max(a,k+e),0.)/fw, w1=max(min(a+fw,k+1.+e+pw)-max(a,k+1.+e),0.)/fw;
         vec2 at=(k+cell.zw+.5)/tile, dx=vec2(1./tile.x,0.), dy=vec2(0.,1./tile.y);
-        share=texture(cells,at)*w0.x*w0.y+texture(cells,at+dx)*w1.x*w0.y
+        if(glow>0.) share=texture(cells,at)*w0.x*w0.y+texture(cells,at+dx)*w1.x*w0.y
           +texture(cells,at+dy)*w0.x*w1.y+texture(cells,at+dx+dy)*w1.x*w1.y;
         cover=w0.x*w0.y+w1.x*w0.y+w0.x*w1.y+w1.x*w1.y;
       }
       // Smaller: the windows' average over the pixel, from the tile's mipmaps.
       if(px<1.25) {
-        share=mix(texture(windows,(c+cell.zw)/tile)*pw.x*pw.y,share,smoothstep(.8,1.25,px));
+        if(glow>0.) share=mix(texture(windows,(c+cell.zw)/tile)*pw.x*pw.y,share,smoothstep(.8,1.25,px));
         cover=mix(pw.x*pw.y,cover,smoothstep(.8,1.25,px));
       }
     }
   }
   // By day the panes are glass holding the sky. Said as the average of the wall's panes, they
-  // come in from a storey of 1.2 pixels to 3.6; with ?full=windows each pixel has the panes it
-  // covers, down to the average where they are smaller than it.
-  if(wall>.5) lit=mix(lit,glass*sun,every>.5 ? .75*cover*inside : .75*panes.x*panes.y*smoothstep(1.2,3.6,storeyPx));
+  // are in at every size: each pixel has the panes it covers (down to their average where they are
+  // smaller than it), and from a storey of 2.4 pixels to 1 they give way to that average, so
+  // they never pop in or out (the painter draws the same panes up close, city.js facade()).
+  if(wall>.5) lit=mix(lit,glass*sun,.75*mix(panes.x*panes.y,cover*inside,smoothstep(1.,2.4,storeyPx)));
   vec3 color=mix(lit,hazeColor,nearness)+tint*nightK;
   if(glow>0. && windowed && inside>0.) {
     // The warm lamp is the material's own (its alpha: lit like a home); the others are much the
@@ -186,7 +186,7 @@ if(typeof pageTheme!=='undefined')pageTheme.onChange(()=>themeRevision++);
 function uploadPalette(gl,texture) {
   const values=new Uint8Array(COLUMNS*paletteRows*4);
   for(let style=0;style<MATERIALS.length;style++)for(let bin=0;bin<25;bin++){
-    const tones=(every ? fullWindowTones : solidTones)({style},36*bin/24);
+    const tones=fullWindowTones({style},36*bin/24);
     for(let face=0;face<5;face++){
       const offset=4*((style*5+face)*COLUMNS+bin);
       const ink=typeof pageTheme==='undefined'?tones[face]:pageTheme.tint(tones[face]);
@@ -208,8 +208,6 @@ function uploadPalette(gl,texture) {
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,COLUMNS,paletteRows,0,gl.RGBA,gl.UNSIGNED_BYTE,values);
 }
-// ?full=windows: every window at every size (see the fragment shader and uploadPalette).
-const every=fullOn('windows');
 let state, failed=false, lostContext=false;
 // The distant blocks are drawn on the graphics card (hub #533): WebGL 2 through the site's shared
 // module (gpu/card.js), which says no where the card is switched off (?gpu=off, ?city=2d), is not
@@ -237,7 +235,7 @@ function make() {
     return object;
   }
   // The same fragment shader with each way in (looseInputs, instanceInputs).
-  const names=['U','V','Z','origin','near','focal','lens','eye','horizon','cut','dpr','glow','day','nightK','hazeColor','glass','faceLight','faceShade','canyon','hazeRange','hazeShare','every'];
+  const names=['U','V','Z','origin','near','focal','lens','eye','horizon','cut','dpr','glow','day','nightK','hazeColor','glass','faceLight','faceShade','canyon','hazeRange','hazeShare'];
   const fragment=shader(gl.FRAGMENT_SHADER,fragmentSource);
   function program(instanced) {
     const program=gl.createProgram();
@@ -549,7 +547,7 @@ function render(w,h,frame,need,rising) {
     gl.uniform1f(uniforms.cut,frame.cut??0);gl.uniform1f(uniforms.dpr,kx);
     gl.uniform1f(uniforms.focal,frame.focal);gl.uniform1f(uniforms.horizon,frame.horizon);gl.uniform1f(uniforms.glow,frame.glow??0);gl.uniform2f(uniforms.eye,frame.eye[0],frame.eye[1]);
     gl.uniform1f(uniforms.day,L.day);gl.uniform3fv(uniforms.nightK,L.nightK);gl.uniform3fv(uniforms.hazeColor,L.haze);
-    gl.uniform3fv(uniforms.glass,GLASS);gl.uniform3fv(uniforms.faceLight,L.faces);gl.uniform3fv(uniforms.faceShade,L.shadeFaces);gl.uniform2f(uniforms.canyon,L.canyon[0],L.canyon[1]);gl.uniform1f(uniforms.hazeRange,HAZE_M);gl.uniform1f(uniforms.hazeShare,frame.hazeShare??1);gl.uniform1f(uniforms.every,every?1:0);
+    gl.uniform3fv(uniforms.glass,GLASS);gl.uniform3fv(uniforms.faceLight,L.faces);gl.uniform3fv(uniforms.faceShade,L.shadeFaces);gl.uniform2f(uniforms.canyon,L.canyon[0],L.canyon[1]);gl.uniform1f(uniforms.hazeRange,HAZE_M);gl.uniform1f(uniforms.hazeShare,frame.hazeShare??1);
   }
   // Nearest first, so a GPU that tests depth before it shades skips most of what is hidden.
   shown.sort((a,b)=>a.front-b.front);

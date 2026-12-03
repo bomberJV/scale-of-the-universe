@@ -33,7 +33,7 @@ const lowTones=Array.from({length:25},(_,step)=>MATERIALS.map((m,style)=>m.faces
 lowTones.forEach((row,step)=>row.forEach((inks,style)=>{const pixels=36*step/24;
   inkInfo.set(inks,{style,near:ease((pixels-1)/28),windows:.75*MATERIALS[style].pane[0]*MATERIALS[style].pane[1]*ease((pixels/10-1.2)/2.4)});}));
 averageWindows.forEach((inks,style)=>inkInfo.set(inks,{style,near:1,windows:.75*MATERIALS[style].pane[0]*MATERIALS[style].pane[1]}));
-// The same, with the windows' average over every wall at every size (?full=windows): the walls
+// The same, with the windows' average over every wall at every size: the walls
 // do not give up their windows as they shrink, only the distance's own tone comes in.
 const fullLowTones=Array.from({length:25},(_,step)=>MATERIALS.map((m,style)=>m.faces.map((ink,side)=>{
   const pixels=36*step/24;

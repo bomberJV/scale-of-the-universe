@@ -1296,7 +1296,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       if(!tier.faces[k]) continue;
       const j=(k+1)%4, a=tier.base[k], b=tier.base[j], c=tier.roof[k];
       const localFloor=3.6*F/Math.max(NEAR,Math.min(a[2],b[2],c[2],tier.roof[j][2]));
-      if(localFloor<3 && !(meshDrawn && fullOn('windows')))continue;
+      if(localFloor<3 && !meshDrawn)continue;
       const finish=ease((localFloor-6)/11)*t.shape;
       const point=(s,z)=>[a[0]+(b[0]-a[0])*s+(c[0]-a[0])*z,a[1]+(b[1]-a[1])*s+(c[1]-a[1])*z,a[2]+(b[2]-a[2])*s+(c[2]-a[2])*z];
       const length=k%2 ? site.h : site.w;
@@ -1330,12 +1330,12 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   function facade(t,b,top,material,detail) {
     const {base,roof,faces}=b;
     const storey=3.6*F/Math.max(NEAR,Math.min(...base.map(p=>p[2]),...roof.map(p=>p[2])));
-    if(storey<3 && !(meshDrawn && fullOn('windows')))return;
+    if(storey<3 && !meshDrawn)return;
     // The lit windows: as bright as the mesh has them where it takes the lot over (building-field.js).
     const lampGlow=windowGlow*lightsOn*lotLamp(t.key), lampFade=meshDrawn ? t.shade : ease((storey-3)/3)*t.shade*detail;
-    // ?full=windows, where the mesh beyond has them at every size: every window of a lot the painter
+    // Where the mesh beyond has them at every size: every window of a lot the painter
     // draws is drawn as itself (no repeating tile, no 3-pixel cut), as strong as the mesh's.
-    const everyWindow=meshDrawn && fullOn('windows');
+    const everyWindow=meshDrawn;
     const fade=ease((storey-3)/3)*t.shade*detail, winFade=everyWindow ? t.shade : fade, paths=[new Path2D(),new Path2D(),new Path2D()], dim=new Path2D(), unlit=new Path2D(), signs=[], glazing=glassW>.003, walls=[];
     for (let k = 0; k < 4; k++) {
       if (!faces[k]) continue;

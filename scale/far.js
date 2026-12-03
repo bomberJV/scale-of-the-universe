@@ -22,6 +22,7 @@
 // of galaxies"). Their names stand where their papers put them (see STRUCTURES).
 // Drawn, not measured: the detail inside each galaxy, each cluster's soft glow, Laniakea's edge
 // as a sphere and the Boötes Void's as a circle.
+import { parseFull, decodePositions, createGalaxyCard } from './far-gl.js';
 const Z = cosmicZoom, RAD = Math.PI / 180, TAU = Math.PI * 2;
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
 const ease = x => { x = clamp(x); return x * x * (3 - 2 * x); };
@@ -124,20 +125,27 @@ export const widest = (w, h) => 2 * EDGE / .82 * Math.max(1, w / h);
 // ── the surveys' galaxies ──────────────────────────────────────────────────────────────────
 // Fetched once, when the frame first heads out past the Earth: null until then, false if the
 // file could not be had (the superstructures are then drawn as bands, as they were at first).
-let web = null, asked = false;
+let web = null, asked = false, wake = null;
+// Preview switches (?full=galaxies,splat,ceiling,glow,positions, or ?full=all): each removes one of
+// the 2D picture's compromises on the card. Off by default; the 2D drawing ignores them (far-gl.js).
+const FULL = parseFull();
+const cardWanted = () => typeof studioCard !== 'undefined' && studioCard.wanted('galaxies');
 /** Fetch the surveys' galaxies; `then` is called when they are ready to draw. */
 export function load(then) {
   // The small Milky Way drawn once the model is too small is a picture of the model's stars;
   // it is built in the background so the zoom out does not stop to make it.
   Z.prewarm?.('Milky Way');
-  if (asked) return; asked = true;
-  import('./galaxies.js').then(m => {
+  if (asked) return; asked = true; wake = then;
+  // `positions`: 32-bit positions (scale/galaxies32.js, written by tools/build_galaxies.py) in place
+  // of the 16-bit ones. The file is fetched only under the switch; where it is missing the 16-bit ones stay.
+  const finer = FULL.has('positions') && cardWanted() ? import('./galaxies32.js').catch(() => null) : null;
+  Promise.all([import('./galaxies.js'), finer]).then(([m, m32]) => {
     web = m.GALAXIES.surveys.map(s => {
-      const bin = atob(s.data), n = bin.length / 6, at = new Float32Array(n * 3);
-      for (let i = 0; i < n * 3; i++) { const v = bin.charCodeAt(2 * i) | bin.charCodeAt(2 * i + 1) << 8; at[i] = (v > 32767 ? v - 65536 : v) * s.unit; }
+      const fine = m32?.GALAXIES32?.surveys?.find(f => f.key === s.key && f.count === s.count);
+      const at = decodePositions(fine || s), n = s.count;
       // Each galaxy's light and colour (see tools/build_galaxies.py), where the file has them.
       const look = s.look ? Uint8Array.from(atob(s.look), c => c.charCodeAt(0)) : null;
-      return { key: s.key, name: s.name, count: n, at, look };
+      return { key: s.key, name: s.name, count: n, at, look, bits: fine ? 32 : 16 };
     });
     then && then();
   }).catch(() => { web = false; then && then(); });
@@ -174,33 +182,83 @@ function blur(a, w, h, r, tmp) {
   }
 }
 const TONES = new Float32Array(2049);
+// On the card (far-gl.js) the same sums are made by instanced points into a float framebuffer; the
+// picture is copied once into `pane`, the 2D canvas the frame draws from, whenever the view changes.
+// (The galaxies cannot be a canvas of their own stacked under or over the page's: the frame draws the
+// Milky Way's small picture and its field below them and the rings, clusters, labels and the edge
+// above, all on one canvas.) Nothing is read back; a lost context leaves `pane` as it was.
+let rested = false, gpu = null, tried = false, uploaded = false, pacer = null, restDue = 0, lastDensity = 0, why = '';
+const NONE = new Set(), STEPS = ['three quarters of the pixels', 'every second galaxy'];
+function onCard() {
+  if (tried) return gpu && !gpu.dead ? gpu : null;
+  tried = true;
+  if (typeof studioCard === 'undefined') why = 'no card module';
+  else if (!studioCard.wanted('galaxies')) why = 'switched off';
+  else {
+    gpu = createGalaxyCard(document.createElement('canvas'), { onRestored: () => wake && wake() });
+    if (!gpu) why = 'no WebGL 2, or software WebGL';
+    else pacer = studioCard.pacer({ steps: STEPS, onStep: () => { paneKey = ''; wake && wake(); } });
+  }
+  if (typeof studioCard !== 'undefined') studioCard.surface('galaxies', () => ({ on: !!gpu && !gpu.dead, why: why || (gpu?.dead ? 'context lost' : ''), level: pacer ? pacer.level : 0, step: pacer && pacer.step,
+    typical: pacer ? pacer.info.typical : 0, ms: gpu ? gpu.ms : null, density: lastDensity }));
+  return gpu;
+}
+/** For tests: whether the galaxies are on the card, the weak-card level (pin(n) fixes it) and the bits of the positions. */
+export const galaxyCard = {
+  get on() { onCard(); return !!gpu && !gpu.dead; }, get why() { return why; }, get switches() { return [...FULL]; },
+  get bits() { return web ? web.map(s => s.bits) : []; }, get precision() { return gpu ? gpu.info.precision : ''; }, get density() { return lastDensity; },
+  pin(level) { onCard(); if (pacer) pacer.pin(level); },
+};
+// The card's memory and the pictures' are given back once the frame has been away from the galaxies a while.
+function rest() {
+  if (performance.now() < restDue) { setTimeout(rest, restDue - performance.now() + 50); return; }
+  gpu?.release(); if (pane) pane.width = pane.height = 0; if (bloom) bloom.width = bloom.height = 0;
+  paneKey = ''; sums = tints = glow = glowTint = spare = around = image = glowImage = null;
+}
 function dots(ctx, w, h, right, down, px, ox, oy, W, alpha) {
-  const s = Math.min(1.65, ctx.getTransform().a || 1, Math.sqrt(1.4e6 / (w * h))), bw = Math.max(2, Math.round(w * s)), bh = Math.max(2, Math.round(h * s));
+  const card = onCard(), full = card ? FULL : NONE, level = card && pacer ? (pacer.take(), pacer.level) : 0;
+  // Today's picture: at most 1.65 pixels a pixel and 1.4 million pixels. `galaxies`: the device's own density.
+  let s = full.has('galaxies') ? studioCard.density(w, h) : Math.min(1.65, ctx.getTransform().a || 1, Math.sqrt(1.4e6 / (w * h)));
+  if (level >= 1) s *= .75;
+  const bw = Math.max(2, Math.round(w * s)), bh = Math.max(2, Math.round(h * s));
+  lastDensity = s;
   pane ??= document.createElement('canvas');
   // The dots' two colors, faint and crowded, as the page's theme turns them: the site's theme
   // changes every colour a canvas is given (in light mode the sky is pale and the galaxies dark),
   // but these pixels are written directly, so the colours are passed through a context first.
   const pen = pane.getContext('2d'), inked = c => { pen.fillStyle = c; const v = String(pen.fillStyle); return /^#[0-9a-f]{6}$/i.test(v) ? v : c; };
   const blue = inked('#94afff'), plain = inked('#e9ecf8'), gold = inked('#ffc67e'), crowded = inked('#fff8ee'), rgb = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
-  const key = [bw, bh, px, ox, oy, right, down, blue, plain, gold, crowded].join();
+  const key = [bw, bh, px, ox, oy, right, down, blue, plain, gold, crowded, card ? 'card' + level + [...full].join('+') : 'cpu'].join();
+  let rebuilt = false;
   if (key !== paneKey) {
-    paneKey = key;
-    const gw = Math.ceil(bw / Q), gh = Math.ceil(bh / Q);
-    if (pane.width !== bw || pane.height !== bh) {
-      pane.width = bw; pane.height = bh; sums = new Float32Array(bw * bh); tints = new Float32Array(bw * bh); image = pane.getContext('2d').createImageData(bw, bh);
-      bloom ??= document.createElement('canvas'); bloom.width = gw; bloom.height = gh;
-      glow = new Float32Array(gw * gh); glowTint = new Float32Array(gw * gh); spare = new Float32Array(gw * gh); glowImage = bloom.getContext('2d').createImageData(gw, gh); around = new Float32Array(gw * gh);
-    }
-    sums.fill(0); tints.fill(0); glow.fill(0); glowTint.fill(0);
+    paneKey = key; rebuilt = true;
     // A galaxy is a soft dot about three pixels across while there are few enough light-years to
     // a pixel to tell them apart, and a single pixel's worth of light once they crowd.
     const wide = clamp(1 - Math.log(1 / px / 5e5) / Math.log(6), 0, 1), side = .5 * wide, corner = .18 * wide * wide, k = px * s;
     const ax = right[0] * k, ay = right[1] * k, az = right[2] * k, bx = down[0] * k, by = down[1] * k, bz = down[2] * k, x0 = ox * s, y0 = oy * s;
     const into = cross(right, down), thick = 1 / (.11 * W * clamp(w / 900, .45, 1)) ** 2, FAINT = .1;   // a narrow frame crowds sooner: a thinner slice
+    // The near survey holds every galaxy it found and the far one a ninth of its own, so from
+    // far out the near one would be a white ball in the middle: it is turned down as the frame widens.
+    const lumOf = set => set.key === '2mrs' ? 1 - .62 * ease(Math.log(W / 1.2e9) / Math.log(3.5)) : 1;
+    let drawn = false;
+    if (card) {
+      if (!uploaded) { for (const set of web) card.upload(set); uploaded = true; }
+      if (pane.width !== bw || pane.height !== bh) { pane.width = bw; pane.height = bh; }
+      const out = card.render({ bw, bh, A: [ax, ay, az], B: [bx, by, bz], O: [x0, y0], into, thick, wide, side, corner, Q, stride: level >= 2 ? 2 : 1,
+        colors: { blue: rgb(blue).map(v => v / 255), plain: rgb(plain).map(v => v / 255), gold: rgb(gold).map(v => v / 255), hi: rgb(crowded).map(v => v / 255) },
+        sets: web.map(set => ({ set, lum: lumOf(set) })), full: { splat: full.has('splat'), ceiling: full.has('ceiling'), glow: full.has('glow') } });
+      if (out) { pen.clearRect(0, 0, bw, bh); pen.drawImage(out, 0, 0); drawn = true; }
+    }
+    if (!drawn) {
+    const gw = Math.ceil(bw / Q), gh = Math.ceil(bh / Q);
+    if (pane.width !== bw || pane.height !== bh || !sums) {
+      pane.width = bw; pane.height = bh; sums = new Float32Array(bw * bh); tints = new Float32Array(bw * bh); image = pane.getContext('2d').createImageData(bw, bh);
+      bloom ??= document.createElement('canvas'); bloom.width = gw; bloom.height = gh;
+      glow = new Float32Array(gw * gh); glowTint = new Float32Array(gw * gh); spare = new Float32Array(gw * gh); glowImage = bloom.getContext('2d').createImageData(gw, gh); around = new Float32Array(gw * gh);
+    }
+    sums.fill(0); tints.fill(0); glow.fill(0); glowTint.fill(0);
     for (const set of web) {
-      // The near survey holds every galaxy it found and the far one a ninth of its own, so from
-      // far out the near one would be a white ball in the middle: it is turned down as the frame widens.
-      const a = set.at, look = set.look, lum = set.key === '2mrs' ? 1 - .62 * ease(Math.log(W / 1.2e9) / Math.log(3.5)) : 1;
+      const a = set.at, look = set.look, lum = lumOf(set);
       for (let i = 0; i < a.length; i += 3) {
         const x = x0 + a[i] * ax + a[i + 1] * ay + a[i + 2] * az, y = y0 + a[i] * bx + a[i + 1] * by + a[i + 2] * bz;
         if (x < 1 || y < 1 || x >= bw - 2 || y >= bh - 2) continue;
@@ -259,8 +317,11 @@ function dots(ctx, w, h, right, down, px, ox, oy, W, alpha) {
     }
     bloom.getContext('2d').putImageData(glowImage, 0, 0);
     pen.save(); pen.globalCompositeOperation = 'destination-over'; pen.imageSmoothingEnabled = true; pen.drawImage(bloom, 0, 0, gw * Q, gh * Q); pen.restore();
+    }
   }
   ctx.save(); ctx.globalAlpha = alpha; ctx.drawImage(pane, 0, 0, w, h); ctx.restore();
+  if (card && pacer) pacer.frame(rebuilt);
+  restDue = performance.now() + 15000; if (!rested) { rested = true; setTimeout(() => { rested = false; rest(); }, 15000); }
 }
 
 const SIDE = new Map();

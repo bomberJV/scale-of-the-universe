@@ -147,6 +147,9 @@ export function load(then) {
       const look = s.look ? Uint8Array.from(atob(s.look), c => c.charCodeAt(0)) : null;
       return { key: s.key, name: s.name, count: n, at, look, bits: fine ? 32 : 16 };
     });
+    // The card's programs are built and the galaxies sent to it now, while the frame is still out past the Earth.
+    const c = cardWanted() ? onCard() : null;
+    if (c && !uploaded) { for (const set of web) c.upload(set); uploaded = true; }
     then && then();
   }).catch(() => { web = false; then && then(); });
 }
@@ -207,7 +210,7 @@ function onCard() {
 export const galaxyCard = {
   get on() { onCard(); return !!gpu && !gpu.dead; }, get why() { return why; }, get switches() { return [...FULL]; },
   get bits() { return web ? web.map(s => s.bits) : []; }, get precision() { return gpu ? gpu.info.precision : ''; }, get density() { return lastDensity; },
-  pin(level) { onCard(); if (pacer) pacer.pin(level); },
+  pin(level) { onCard(); if (pacer) pacer.pin(level); }, get canvas() { return gpu ? gpu.canvas : null; },
 };
 // The card's memory and the pictures' are given back once the frame has been away from the galaxies a while.
 function rest() {
@@ -218,7 +221,10 @@ function rest() {
 function dots(ctx, w, h, right, down, px, ox, oy, W, alpha) {
   const card = onCard(), full = card ? FULL : NONE, level = card && pacer ? (pacer.take(), pacer.level) : 0;
   // Today's picture: at most 1.65 pixels a pixel and 1.4 million pixels. `galaxies`: the device's own density.
-  let s = full.has('galaxies') ? studioCard.density(w, h) : Math.min(1.65, ctx.getTransform().a || 1, Math.sqrt(1.4e6 / (w * h)));
+  const today = Math.min(1.65, ctx.getTransform().a || 1, Math.sqrt(1.4e6 / (w * h)));
+  let s = full.has('galaxies') ? studioCard.density(w, h) : today;
+  // The glow is a wide, soft thing: its grid keeps its size on the screen when the picture gets finer.
+  const cell = full.has('galaxies') ? Math.max(Q, Math.round(Q * s / today)) : Q;
   if (level >= 1) s *= .75;
   const bw = Math.max(2, Math.round(w * s)), bh = Math.max(2, Math.round(h * s));
   lastDensity = s;
@@ -244,7 +250,7 @@ function dots(ctx, w, h, right, down, px, ox, oy, W, alpha) {
     if (card) {
       if (!uploaded) { for (const set of web) card.upload(set); uploaded = true; }
       if (pane.width !== bw || pane.height !== bh) { pane.width = bw; pane.height = bh; }
-      const out = card.render({ bw, bh, A: [ax, ay, az], B: [bx, by, bz], O: [x0, y0], into, thick, wide, side, corner, Q, stride: level >= 2 ? 2 : 1,
+      const out = card.render({ bw, bh, A: [ax, ay, az], B: [bx, by, bz], O: [x0, y0], into, thick, wide, side, corner, Q: cell, density: s, stride: level >= 2 ? 2 : 1,
         colors: { blue: rgb(blue).map(v => v / 255), plain: rgb(plain).map(v => v / 255), gold: rgb(gold).map(v => v / 255), hi: rgb(crowded).map(v => v / 255) },
         sets: web.map(set => ({ set, lum: lumOf(set) })), full: { splat: full.has('splat'), ceiling: full.has('ceiling'), glow: full.has('glow') } });
       if (out) { pen.clearRect(0, 0, bw, bh); pen.drawImage(out, 0, 0); drawn = true; }

@@ -68,7 +68,7 @@ layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec2 aLook;                     // log10(L/L*) as (x + 2) * 80, colour 0..255
 uniform vec3 uA, uB, uInto;          // pixels per light-year along the frame's right and down, and the view's depth axis
 uniform vec2 uO, uSize, uGrid;       // the frame's origin, the picture's size, the glow grid's size
-uniform float uLum, uThick, uWide, uSide, uCorner, uCell, uWeight, uBoost;
+uniform float uLum, uThick, uWide, uSide, uCorner, uCell, uWeight, uBoost, uDensity;
 uniform int uPass, uSplat;
 uniform float uMaxPoint;
 out vec2 vVal;
@@ -87,9 +87,11 @@ void main() {
     vVal = vec2(q, q * red) * uWeight; return;
   }
   if (uSplat == 1) {
-    // A soft dot, as bright in all as the splat and cross are at this zoom, wider for a more luminous galaxy.
+    // A soft dot, as bright in all as the splat and cross are at this zoom, wider for a more luminous
+    // galaxy. Its size is set in CSS pixels (1.17 picture pixels to a CSS pixel is today's picture on a
+    // 1280 x 800 window), so it keeps its size when the picture's density changes.
     float lit = clamp((log2(max(L, .01)) / 3.321928 + 1.) / 2., 0., 1.);
-    float sigma = (.5 + .5 * lit) * (.85 + .15 * uWide);
+    float sigma = max(.45, (.5 + .5 * lit) * (.85 + .15 * uWide) * uDensity / 1.17);
     float total = q * (1. + 2. * uWide + .72 * uWide * uWide);
     float size = 2. * ceil(3.2 * sigma) + 2.;
     if (size > uMaxPoint) { sigma *= uMaxPoint / size; size = uMaxPoint; }
@@ -325,7 +327,8 @@ export function createGalaxyCard(canvas, { onLost = null, onRestored = null } = 
   /**
    * Draws the picture of `args` and returns the canvas it is on (width bw, height bh).
    * args: bw, bh, A, B (pixels per light-year, right and down), O (origin), into (depth axis),
-   * thick (1 / the slice's width), wide, side, corner, Q (glow cell, in pixels), colors
+   * thick (1 / the slice's width), wide, side, corner, Q (glow cell, in pixels), density (picture
+   * pixels to a CSS pixel), stride (draw every nth galaxy, n times as bright), colors
    * {blue, plain, gold, hi} as [r, g, b] 0..1, sets [{set, lum}], full {splat, ceiling, glow}.
    */
   function render(args) {
@@ -345,7 +348,7 @@ export function createGalaxyCard(canvas, { onLost = null, onRestored = null } = 
     const splat = !!full.splat && P.limit >= 9, stride = args.stride || 1;
     for (const [pass, target] of [[0, T.sums], [1, T.glowSum]]) {
       into(target); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-      gl.uniform1i(u.uPass, pass); gl.uniform1i(u.uSplat, splat ? 1 : 0); gl.uniform1f(u.uBoost, stride);
+      gl.uniform1i(u.uPass, pass); gl.uniform1i(u.uSplat, splat ? 1 : 0); gl.uniform1f(u.uBoost, stride); gl.uniform1f(u.uDensity, args.density || 1.17);
       for (const { set, lum } of args.sets) {
         const b = buffers.get(set); if (!b) continue;
         gl.uniform1f(u.uLum, lum);

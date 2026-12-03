@@ -581,6 +581,7 @@ const cosmicZoom = (() => {
   const twinkleLater=()=>{const at=frame;twinkling=setTimeout(()=>{if(frame===at){twinkling=0;quiet=true;wake()}else twinkleLater()},40)};
   const discDots=(()=>{
     let gl=null,canvas=null,program=null,count=0,where={},failed=false;
+    if(typeof studioCard!=='undefined')studioCard.surface('milkyway',()=>({on:!!gl&&!failed,why:!studioCard.wanted('milkyway')?'switched off':failed?'no card':'not drawn yet',level:0}));
     // How many stars this device draws. A website cannot tell a new phone from an old one (an
     // iPhone does not say which it is), so the device is timed instead: the stars are drawn and
     // one pixel read back, which makes the graphics card finish, and the quickest of three such
@@ -706,6 +707,9 @@ const cosmicZoom = (() => {
     const point=set=>{for(const [name,width] of [['p',3],['c',4],['s',1],['k',1],['n',1],['r',1]]){gl.bindBuffer(gl.ARRAY_BUFFER,set[name]);gl.vertexAttribPointer(spots[name],width,gl.FLOAT,false,0,0)}};
     const unload=set=>{for(const name of ['p','c','s','k','n','r'])gl.deleteBuffer(set[name])};
     function setup(){
+      // ?gpu=off (or ?milkyway=2d) keeps the 2D path; the shared module may be absent where this
+      // file is used without it (the Scale of the Universe repository).
+      if(typeof studioCard!=='undefined'&&!studioCard.wanted('milkyway'))return false;
       canvas=document.createElement('canvas');
       // Only a graphics card helps here: a WebGL drawn in software is slower than the 2D path.
       gl=canvas.getContext('webgl',{premultipliedAlpha:true,antialias:false,alpha:true,depth:false,stencil:false,preserveDrawingBuffer:false,failIfMajorPerformanceCaveat:true});

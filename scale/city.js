@@ -1609,7 +1609,8 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   }
   for (const L of LANDMARKS) {
     const a = band(L.from, L.to); if (a < .02) continue;
-    const top = view(L.e, L.n, L.tall && W < 6e3 ? L.tall : 0); if (top[2] < NEAR) continue;
+    const top = view(L.e, L.n, (L.tall || 0) * below(W, 4e3, 9e3));   // the dot comes down from the roof to the ground over a stretch of zoom (it used to jump at 6 km)
+    if (top[2] < NEAR) continue;
     const [x, y] = scr(top); if (x < -40 || x > w + 40 || y < -40 || y > h + 40) continue;
     ctx.save(); ctx.globalAlpha = alpha * a; ctx.strokeStyle = '#c4fa79'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.arc(x, y, 3.2, 0, TAU); ctx.stroke(); ctx.restore();
     objects.push([x - 9, y - 9, x + 9, y + 9, L.name]);

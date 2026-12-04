@@ -29,11 +29,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # A dedicated branch completes the local phone/day prefix without
-        # restarting the other three conditions or the fine label scan.
+        # Dedicated branches complete recorded prefixes without restarting
+        # earlier ranges or the fine label scan.
         include: >-
           ${{ fromJSON(startsWith(github.ref_name, 'qa/scale533-scan-phone-day-') &&
           '[{"device":"phone","light":"day","range_from":480,"range_to":1000}]' ||
+          startsWith(github.ref_name, 'qa/scale533-scan-remainders-') &&
+          '[{"device":"phone","light":"night","range_from":840,"range_to":1000},{"device":"pc","light":"night","range_from":590,"range_to":1000},{"device":"pc","light":"day","range_from":490,"range_to":540},{"device":"pc","light":"day","range_from":530,"range_to":1000}]' ||
           '[{"device":"phone","light":"night","range_from":0,"range_to":1000},{"device":"pc","light":"day","range_from":0,"range_to":1000},{"device":"pc","light":"night","range_from":0,"range_to":1000}]') }}
     env:
       SCALE_SOURCE_SHA: ${{ github.sha }}
@@ -90,7 +92,7 @@ jobs:
           for image in root.glob('*.jpg'):
               if image.name not in keep and not image.name.startswith('candidates-'):
                   image.unlink()
-          (root / 'retained-frames.json').write_text(json.dumps({'sourceCommit': os.environ['SCALE_SOURCE_SHA'], 'note': 'All frame measurements are retained in scan.json; only ranked candidate neighbors and contact sheets retain their images. Flags need visual review and are not performance measurements.', 'files': sorted(keep)}, indent=2))
+          (root / 'retained-frames.json').write_text(json.dumps({'sourceCommit': os.environ['SCALE_SOURCE_SHA'], 'note': 'All frame measurements are retained in scan.json; endpoint images, ranked candidate neighbors and contact sheets are retained. Flags need visual review and are not performance measurements.', 'files': sorted(keep)}, indent=2))
           PY
           fi
       - uses: actions/upload-artifact@v4
@@ -102,7 +104,7 @@ jobs:
           if-no-files-found: warn
 
   labels:
-    if: ${{ !startsWith(github.ref_name, 'qa/scale533-scan-phone-day-') }}
+    if: ${{ !startsWith(github.ref_name, 'qa/scale533-scan-phone-day-') && !startsWith(github.ref_name, 'qa/scale533-scan-remainders-') }}
     name: Labels / PC / 530–770 at 0.25
     runs-on: ubuntu-24.04
     timeout-minutes: 25

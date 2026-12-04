@@ -62,12 +62,14 @@
     return { api: frame.contentWindow.scaleBenchmark, url: url.href };
   }
   async function warm(api, label) {
+    // The close-up can take over 20 seconds to finish its skin tiles on a real laptop.
+    const timeoutSeconds = 90;
     const from = performance.now(); let count = 0, readyFrames = 0;
     while (true) {
       await nextFrame(); const info = api.warm(); count++;
       readyFrames = info.ready ? readyFrames + 1 : 0;
       if (performance.now() - from >= 2200 && count >= 24 && readyFrames >= 6) return info;
-      if (performance.now() - from > 20000) throw Error('The ' + label + ' scene did not settle within 20 seconds. No sample was accepted for it.');
+      if (performance.now() - from > timeoutSeconds * 1000) throw Error('The ' + label + ' scene did not settle within ' + timeoutSeconds + ' seconds. No sample was accepted for it.');
     }
   }
   function render() {

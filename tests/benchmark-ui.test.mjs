@@ -7,7 +7,7 @@ import vm from 'node:vm';
 
 const source = fs.readFileSync(new URL('../tools/dev/benchmark.js', import.meta.url), 'utf8');
 
-function fixture({ changeViewport = false } = {}) {
+function fixture({ changeViewport = false, closeupWarmMs = 0 } = {}) {
   const elements = new Map();
   const element = () => ({ value: '', hidden: false, disabled: false, textContent: '', children: [], events: {},
     addEventListener(event, callback) { this.events[event] = callback; },
@@ -38,10 +38,16 @@ function fixture({ changeViewport = false } = {}) {
   Object.defineProperty(get('frame'), 'src', { set(url) {
     if (url === 'about:blank') return;
     loaded.push(new URL(url));
+    let readyAt = now;
     const api = {
-      setWidth(width) { widths.push(width); },
-      warm() { return { ready: true }; },
-      sample() { sampleCount++; if (changeViewport && sampleCount === 2) env.innerWidth = 1000; return { scriptMs: 3, finishedMs: 5 }; },
+      setWidth(width) { widths.push(width); readyAt = now + (width === .5 ? closeupWarmMs : 0); },
+      warm() { return { ready: now >= readyAt }; },
+      sample() {
+        assert.ok(now >= readyAt, 'an unsettled scene must not be sampled');
+        sampleCount++;
+        if (changeViewport && sampleCount === 2) env.innerWidth = 1000;
+        return { scriptMs: 3, finishedMs: 5 };
+      },
       resume() {},
     };
     get('frame').contentWindow = { scaleBenchmark: api, focus() {} };
@@ -77,4 +83,23 @@ test('a changed viewport rejects the run and still restores settings', async () 
   assert.deepEqual(f.memory, f.before);
   assert.equal(f.get('frame').hidden, true);
   assert.equal(f.get('start').disabled, false);
+});
+
+test('the close-up can finish preparing skin tiles after 20 seconds', async () => {
+  const f = fixture({ closeupWarmMs: 25000 });
+  await f.get('start').events.click();
+  const result = JSON.parse(f.get('json').value);
+  assert.equal(result.complete, true);
+  assert.equal(result.runs.filter(r => r.label === '50 cm').length, 6);
+});
+
+test('a close-up that stays busy stops the run before sampling it', async () => {
+  const f = fixture({ closeupWarmMs: Infinity });
+  await f.get('start').events.click();
+  const result = JSON.parse(f.get('json').value);
+  assert.equal(result.complete, false);
+  assert.match(result.error, /50 cm scene did not settle/);
+  assert.ok(result.runs.length > 0);
+  assert.ok(result.runs.every(r => r.label !== '50 cm'));
+  assert.deepEqual(f.memory, f.before);
 });

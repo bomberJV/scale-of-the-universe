@@ -13,13 +13,15 @@ async function run() {
     throw Error('Usage: node labels.cjs URL out.json from to step [pc] (step must move toward to)');
   }
   const waitMs = Number(process.env.WAIT || 60), stepMs = Number(process.env.STEPMS || 16.7);
+  const capture = process.env.CAPTURE, captureFrom = Number(process.env.CAPTURE_FROM ?? Math.min(from, to)), captureTo = Number(process.env.CAPTURE_TO ?? Math.max(from, to));
   if (!Number.isFinite(waitMs) || waitMs < 0 || !Number.isFinite(stepMs) || stepMs <= 0) throw Error('WAIT and STEPMS must be finite positive durations');
   fs.mkdirSync(path.dirname(out), { recursive: true });
+  if (capture) fs.mkdirSync(capture, { recursive: true });
   const metaPath = out.replace(/\.json$/i, '') + '.meta.json';
   const viewport = dev === 'pc'
     ? { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1.5, reducedMotion: 'reduce' }
     : { ...devices['iPhone 13'], reducedMotion: 'reduce' };
-  const meta = { url, from, to, step, device: dev === 'pc' ? 'pc' : 'phone', waitMs, stepMs, completed: false, samples: 0, errors: [] };
+  const meta = { url, from, to, step, device: dev === 'pc' ? 'pc' : 'phone', waitMs, stepMs, sourceCommit: process.env.SCALE_SOURCE_SHA || null, completed: false, samples: 0, errors: [] };
   const res = {};
   let browser, page;
   const save = () => {
@@ -39,6 +41,14 @@ async function run() {
     // two-millisecond skin-tile job or six-millisecond galaxy job runs its whole queue
     // in one frame. Only deadline checks use the preserved real clock in this harness.
     meta.realTimeBudgets = [];
+    meta.headlessCorrectnessShim = true;
+    await page.route(/\/gpu\/card\.js(?:\?|$)/, async route => {
+      const response = await route.fetch();
+      const source = await response.text();
+      // The pacer starts at level zero; stop its software-renderer timing experiment
+      // without invoking onStep during a surface's initialization.
+      await route.fulfill({ response, body: source + '\n{ const makePacer = studioCard.pacer; studioCard.pacer = function (...args) { const p = makePacer.apply(this, args); p.pace.done = true; return p; }; }\n' });
+    });
     await page.route(/\/home\/(?:red\/sizes|journey|galaxy)\.js(?:\?|$)/, async route => {
       const response = await route.fetch();
       let source = await response.text(), patched = source;
@@ -53,6 +63,11 @@ async function run() {
       await route.fulfill({ response, body: patched });
     });
     await page.addInitScript(() => {
+      const context = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (kind, options) {
+        if (/^(webgl2?|experimental-webgl)$/.test(kind)) { options = { ...options }; delete options.failIfMajorPerformanceCaveat; }
+        return context.call(this, kind, options);
+      };
       globalThis.__t = [];
       globalThis.__labelFrames = 0;
       globalThis.__labelCounts = { native: 0, card: 0 };
@@ -128,12 +143,17 @@ async function run() {
         const out = a.slice(i + 1); globalThis.__t.length = 0; return out;
       });
       meta.samples++;
+      if (capture && value >= captureFrom && value <= captureTo) {
+        const clip = await page.locator('#view').evaluate(canvas => { const r = canvas.getBoundingClientRect(); return { x: r.x + scrollX, y: r.y + scrollY, width: r.width, height: r.height }; });
+        await page.screenshot({ path: path.join(capture, value.toFixed(2) + '.png'), clip });
+      }
       if (i % 25 === 0) save();
     }
     meta.coverage = await page.evaluate(() => ({ ...globalThis.__labelCounts, frames: globalThis.__labelFrames, surfaces: typeof studioCard === 'undefined' ? [] : studioCard.report() }));
     // Counts include both hooks separately, so a GPU scan cannot silently pass while seeing
     // only the ruler. The sidecar keeps this visible for review alongside the events.
     meta.completed = true;
+    if (process.env.EXPECT_CARD_TEXT === '1' && !meta.coverage.card) throw Error('Expected graphics-card text was not observed; this run does not cover GPU labels');
     if (meta.errors.length) throw Error(meta.errors.slice(0, 3).join('; '));
     console.log(JSON.stringify({ samples: meta.samples, frame: meta.frame, coverage: meta.coverage, errors: meta.errors }));
   } catch (error) {

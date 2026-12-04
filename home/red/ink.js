@@ -67,7 +67,10 @@ const redInk = (() => {
   // fast the zoom moves the thing it names (some names came up or went in three steps of the slider).
   function level(k, a) {
     if (!GENTLE) return a;
-    if (k.lvlAt === frames - 1) { const up = Math.min((now - before) / 260, .34) * 1.4; if (a > k.lvl + up) { a = k.lvl + up; fading = true; } else if (a < k.lvl - up) { a = k.lvl - up; fading = true; } }
+    // A temporarily displaced label may still be visible as a ghost when it finds room
+    // again. Continue from that visible opacity, even after several missing draw calls.
+    const previous = k.lvlAt === frames - 1 ? k.lvl : k.kind && now - k.t < GHOST ? k.A * (1 - ease((now - k.t) / GHOST)) : null;
+    if (previous !== null) { const up = Math.min((now - before) / 260, .34) * 1.4; if (a > previous + up) { a = previous + up; fading = true; } else if (a < previous - up) { a = previous - up; fading = true; } }
     k.lvl = a; k.lvlAt = frames; return a;
   }
   // A name whose point or place jumps far in one frame (another thing has taken its name, or the place
@@ -76,7 +79,7 @@ const redInk = (() => {
   const JUMP = 70;
   function absorb(k, ax, ay, L, Y) {
     let s = k.ab; const t = [ax, ay, L, Y];
-    if (!s || frames - k.abAt > 2) s = k.ab = { t, o: [0, 0, 0, 0] };
+    if (!s || (frames - k.abAt > 2 && !(k.kind && now - k.t < GHOST))) s = k.ab = { t, o: [0, 0, 0, 0] };
     else {
       const dec = Math.exp(-Math.max(0, now - before) / 90);
       for (const [i, j] of [[0, 1], [2, 3]]) {

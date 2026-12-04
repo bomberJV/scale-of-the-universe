@@ -19,16 +19,19 @@ async function run() {
   if (!url.searchParams.has('time')) url.searchParams.set('time', light === 'day' ? '2026-12-04T17:00:00Z' : '2026-12-04T05:00:00Z');
   if (!url.searchParams.has('clock')) url.searchParams.set('clock', '43');
   const executablePath = process.env.CHROME_BIN || process.env.CHROME_PATH;
+  const virtualClock = process.env.POP_VIRTUAL === '1';
   const browser = await chromium.launch({
     ...(executablePath ? { executablePath } : {}),
     args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
   });
   const report = {
     url: url.href, device, light, from, to, step,
+    sourceCommit: process.env.SCALE_SOURCE_SHA || null,
     renderer: 'Chromium / SwiftShader (correctness only; no hardware performance claim)',
     softwareOverride: 'getContext ignores failIfMajorPerformanceCaveat; URL surface/fallback policy preserved',
     pacing: 'level 0 pinned in test harness', reducedMotion: true,
-    virtualStepMs: Number(process.env.POP_STEP_MS || Math.abs(step) * 66.7),
+    clockMode: virtualClock ? 'virtual fades; real background work budgets' : 'real rendering clock; fixed sun/street; reduced motion',
+    virtualStepMs: virtualClock ? Number(process.env.POP_STEP_MS || Math.abs(step) * 66.7) : null,
     waitMs: Number(process.env.WAIT || 60), samples: [], errors: [], failedRequests: []
   };
   const save = () => fs.writeFileSync(path.join(out, 'scan.json'), JSON.stringify(report, null, 2));
@@ -57,7 +60,7 @@ async function run() {
     });
     // Visual fades use a stepped clock, but background builders must retain their
     // real time budgets. Freezing their deadline clock would drain whole queues.
-    await page.route(/\/home\/(?:red\/sizes|journey|galaxy)\.js(?:\?.*)?$/, async route => {
+    if (virtualClock) await page.route(/\/home\/(?:red\/sizes|journey|galaxy)\.js(?:\?.*)?$/, async route => {
       const response = await route.fetch();
       let body = await response.text();
       if (/\/red\/sizes\.js(?:\?|$)/.test(route.request().url())) {
@@ -69,12 +72,12 @@ async function run() {
       }
       await route.fulfill({ response, body });
     });
-    await page.addInitScript(() => {
+    await page.addInitScript(({ virtualClock }) => {
       const real = performance.now.bind(performance);
       globalThis.__popRealNow = real;
       let virtual = null;
-      performance.now = () => virtual === null ? real() : virtual;
-      globalThis.__popTick = dt => { if (virtual === null) virtual = real(); virtual += dt; };
+      if (virtualClock) performance.now = () => virtual === null ? real() : virtual;
+      globalThis.__popTick = dt => { if (!virtualClock) return; if (virtual === null) virtual = real(); virtual += dt; };
       const get = HTMLCanvasElement.prototype.getContext;
       HTMLCanvasElement.prototype.getContext = function (kind, options) {
         if (kind === 'webgl' || kind === 'webgl2' || kind === 'experimental-webgl') {
@@ -82,7 +85,7 @@ async function run() {
         }
         return get.call(this, kind, options);
       };
-    });
+    }, { virtualClock });
     stage('loading page');
     await page.goto(url.href);
     stage('waiting for initial view');
@@ -107,10 +110,12 @@ async function run() {
     for (let i = 0; ; i++) {
       const value = from + i * step;
       if (step > 0 ? value > to + 1e-8 : value < to - 1e-8) break;
+      const started = Date.now();
       await page.evaluate(dt => globalThis.__popTick(dt), report.virtualStepMs);
       await set(value);
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       if (report.waitMs > 0) await page.waitForTimeout(report.waitMs);
+      const drew = Date.now();
       const state = await page.evaluate(() => ({
         width: document.querySelector('#width')?.textContent,
         here: document.querySelector('#here')?.textContent,
@@ -118,8 +123,12 @@ async function run() {
         card: typeof studioCard === 'undefined' ? [] : studioCard.report()
       }));
       const filename = `${String(i).padStart(5, '0')}-${value.toFixed(3)}.jpg`;
-      await page.locator('.scene-window').screenshot({ path: path.join(out, filename), type: 'jpeg', quality: 88, scale: 'css' });
-      report.samples.push({ value, file: filename, ...state });
+      // The window's bounds are fixed for this viewport. Page capture avoids a
+      // locator's extra layout-stability frames while preserving all canvas layers.
+      await page.screenshot({ path: path.join(out, filename), clip: report.scene, type: 'jpeg', quality: 88, scale: 'css' });
+      const finished = Date.now();
+      report.samples.push({ value, file: filename, ...state, harnessMs: { renderWait: drew - started, capture: finished - drew } });
+      if (process.env.POP_TRACE) console.log(`${value}: wait ${drew - started}ms, capture ${finished - drew}ms`);
       if (!state.hasFrame) report.errors.push({ kind: 'missing-frame', value });
       if (i % 50 === 0) { save(); console.log(`${device} ${light}: ${value.toFixed(2)} / ${to}: ${state.width}`); }
     }

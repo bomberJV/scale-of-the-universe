@@ -25,7 +25,7 @@ function canvas() {
     get(target, key) {
       if (key in target) return target[key];
       if (key === 'measureText') return text => ({ width: String(text).length * 6 });
-      if (key === 'fillText') return text => { written.push({ text, alpha: target.globalAlpha }); };
+      if (key === 'fillText') return (text, x, y) => { written.push({ text, x, y, alpha: target.globalAlpha }); };
       return () => {};
     },
     set(target, key, value) { target[key] = value; return true; },
@@ -80,4 +80,24 @@ test('a map name written with put() fades in and out, with its dot', () => {
   const out = [];
   for (let i = 0; i < 16; i++) { written.length = 0; frame(ink, box, ctx, 16.7, () => {}); out.push(alphaOf(written, 'NEWARK')); }
   assert.ok(out[0] > .8 && out[out.length - 1] === 0);
+});
+
+test('a gentle label returning while its ghost is visible keeps its position and opacity continuous', () => {
+  for (const kind of ['tag', 'block']) {
+    const { ink, box } = load(), { ctx, written } = canvas();
+    ink.gentle(true);
+    const draw = (x, alpha) => kind === 'tag'
+      ? ink.tag(ctx, ['Chewing gum'], x, 200, 900, 544, alpha)
+      : ink.block(ctx, ['Chewing gum'], x, 200, alpha, { avoid: true, within: 900 });
+    for (let i = 0; i < 40; i++) frame(ink, box, ctx, 16.7, () => draw(200, .3));
+    // Several frames without a placement, but less than the ghost's 220 ms life.
+    for (let i = 0; i < 4; i++) { written.length = 0; frame(ink, box, ctx, 16.7, () => {}); }
+    const ghost = written.at(-1);
+    assert.ok(ghost.alpha > .1, kind + ' still has a visible ghost');
+    written.length = 0;
+    frame(ink, box, ctx, 16.7, () => draw(500, .9));
+    const returning = written.at(-1);
+    assert.ok(Math.hypot(returning.x - ghost.x, returning.y - ghost.y) < 70, kind + ' glides from its visible ghost instead of jumping to the new anchor');
+    assert.ok(Math.abs(returning.alpha - ghost.alpha) < .1, kind + ' continues near the ghost opacity when the requested brightness changes');
+  }
 });

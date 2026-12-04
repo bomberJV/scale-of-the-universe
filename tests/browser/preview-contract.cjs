@@ -25,6 +25,18 @@ const { chromium, webkit, devices } = require('playwright');
         if (message.type() === 'error' && /Scale scene could not draw|SecurityError|tainted by cross-origin/.test(message.text())) errors.push(message.text());
       });
       await page.addInitScript(mode => {
+        globalThis.__previewRasterReadbacks = new Set();
+        const raster = new WeakMap(), proto = CanvasRenderingContext2D.prototype;
+        const drawImage = proto.drawImage, getImageData = proto.getImageData;
+        proto.drawImage = function (image, ...args) {
+          if (image instanceof HTMLImageElement && /earth-lights-4096\.webp$/.test(image.src)) raster.set(this.canvas, image.src);
+          return drawImage.call(this, image, ...args);
+        };
+        proto.getImageData = function (...args) {
+          const result = getImageData.apply(this, args);
+          if (raster.has(this.canvas)) __previewRasterReadbacks.add(raster.get(this.canvas));
+          return result;
+        };
         const original = HTMLCanvasElement.prototype.getContext;
         HTMLCanvasElement.prototype.getContext = function (type, options) {
           if ((mode === 'webgl1' && type === 'webgl2') || (mode === 'cpu-night' && /^(webgl2?|experimental-webgl)$/.test(type))) return null;
@@ -67,6 +79,9 @@ const { chromium, webkit, devices } = require('playwright');
         await page.getByRole('button', { name, exact: true }).evaluate(button => button.click());
         await page.waitForFunction(text => document.querySelector('#here')?.textContent === text, name);
         await page.waitForTimeout(mode === 'cpu-night' ? 1800 : 400);
+        if (mode === 'cpu-night' && name === 'Earth') {
+          await page.waitForFunction(() => __previewRasterReadbacks.size > 0, null, { timeout: 60000 });
+        }
         assert.ok(await page.locator('#stage').evaluate(el => el.classList.contains('has-frame')), `${name} renders`);
         // A caught render exception can leave has-frame on a stale scene. Read a
         // pixel too: redirected raster assets must never taint the main canvas.
@@ -76,7 +91,8 @@ const { chromium, webkit, devices } = require('playwright');
         }
       }
       assert.deepEqual(errors, [], mode + ' has no runtime errors');
-      results.push({ mode, ...state, stops, errors });
+      const rasterReadbacks = await page.evaluate(() => [...__previewRasterReadbacks]);
+      results.push({ mode, ...state, stops, rasterReadbacks, errors });
       await page.close();
     }
     console.log(JSON.stringify({ browser: browser.version(), apple, results }, null, 2));

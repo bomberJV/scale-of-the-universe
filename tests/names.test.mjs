@@ -146,6 +146,30 @@ test('the main path follows chromosome 2 and the pore is a separate view at the 
   }
 });
 
+test('the size spheres share a center and the string carries its own radius', async () => {
+  const { drawTheory, THEORY_RADII } = await import('../scale/theory.js');
+  const w = 386, h = 443;
+  const spheres = width => {
+    const fills = [];
+    const ctx = new Proxy({}, { get(obj,key) {
+      if (key === 'createRadialGradient') return (x0,y0,r0,x,y,r) => {
+        if (Math.abs(r0 - r * .05) < 1e-8 && r > 3) fills.push([x,y,r]);
+        return {addColorStop() {}};
+      };
+      return obj[key] ?? any();
+    }});
+    ink.begin();
+    sizes.zoom(ctx,w,h,width,0,null,{explorer:true,drawTheory,theoryRadii:THEORY_RADII});
+    for (const [x,y] of fills) assert.deepEqual([x,y],[w/2,h/2]);
+    return fills.map(s => s[2]);
+  };
+  for (const [width, radius] of [[2.5e-18,1e-18], [4.4e-24,1e-24], [1.1e-29,THEORY_RADII[1].size],
+    [4e-26,1e-26], [9.7e-32,sizes.SIZES.gut], [4.2e-35,sizes.SIZES.planck]]) {
+    assert.ok(spheres(width).some(px => Math.abs(px - radius * w / width) < 1e-7), 'missing sphere at ' + width);
+  }
+  assert.deepEqual(spheres(4.5e-34),[]);
+});
+
 test('the visible neighboring histone cores keep their material through the DNA approach', () => {
   sizes.layout({ chrome: 0 });
   const sample = width => {

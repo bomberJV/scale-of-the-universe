@@ -387,7 +387,7 @@ function lensFor(w, h, W, V, lock, centre) {
 const closing = (W, to, from) => clamp(Math.log(from / W) / Math.log(from / to));
 function streetLightFor(L, W, w, h) {
   const tone = (globalThis.redSizes && globalThis.redSizes.skinTone) || [172, 130, 105], short = W * Math.min(1, h / w);
-  const even = { gain: closing(short, .06, .7), flat: closing(short, .006, .033), plain: closing(short, .006, .033), tone: [tone[0] / 255, tone[1] / 255, tone[2] / 255] };
+  const even = { gain: closing(short, .06, .7), flat: closing(short, .006, .033), plain: closing(short, .004, .011), tone: [tone[0] / 255, tone[1] / 255, tone[2] / 255] };
   return sunlit => setStreetLight({ night: L.night, sun: L.dir, sunInk: L.direct.map(c => c * sunlit * .62), sky: L.skyLight.map(c => c * .5), ground: L.ground.map(c => c * .2), even });
 }
 // Names to write over the scene, kept until everything is drawn: [x, y, text, opacity].

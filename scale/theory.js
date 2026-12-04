@@ -13,7 +13,7 @@ const clamp = x => Math.max(0, Math.min(1, x));
 export const THEORY_RADII = [
   { size: COMPACT_RADIUS, name: ['Compact dimension · chosen radius'], figure: 'R = 10⁻²⁴ m', kind: 't' },
   { size: SEESAW_LENGTH, name: ['Seesaw neutrino · mass scale'], figure: 'ħ/Mc ≈ 2 × 10⁻³⁰ m', kind: 't' },
-  { size: LOOP_RADIUS, name: ['Closed string · chosen loop radius'], figure: 'R = 10⁻³⁴ m', kind: 't' },
+  { size: LOOP_RADIUS, bareLoop: true, name: ['Closed string · chosen loop radius'], figure: 'R = 10⁻³⁴ m', kind: 't' },
 ];
 export function theoryCompanion(span, side) {
   if (span > 2e-20 || span < 8e-35) return null;

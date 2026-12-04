@@ -796,7 +796,7 @@ function handMarks(mirror) {
 }
 // Lines on the hand from close up: creases over the knuckles, veins, fine hairs, nails, and the
 // crossing lines of the skin's surface, which the shared zoom continues below about 4 cm.
-function handDetail(pt, H, parts, px, mirror, veins = 1, furrows = 1) {
+function handDetail(pt, H, parts, px, mirror, veins = 1) {
   const fine = ease((px - 160) / 260);
   if (fine <= 0) return;
   const { dorsum, fingers, thumb } = parts, wid = (m, k) => z => m * pt.F / z * k;
@@ -832,10 +832,6 @@ function handDetail(pt, H, parts, px, mirror, veins = 1, furrows = 1) {
     const hairs = ease((px - 450) / 500);
     if (hairs > 0) for (const path of marks.hairs) drawOn(pt, dorsum, path, { ink: '#5b4233', alpha: .32 * hairs, width: wid(.00005, 1) });
   }
-  // The skin's surface: shallow furrows in three directions, about 0.45 mm apart, making the
-  // small diamonds seen on the back of a hand (microrelief; Lagarde and others, Skin Res.
-  // Technol. 2005), painted into the back of the hand's own quads as a texture.
-  dorsum.texAlpha = .76 * ease((px - 390) / 900) * furrows;
 }
 // The normal lighting remains across the knuckles while the small central patch
 // exposed to the microscope settles to its tone.
@@ -857,6 +853,9 @@ function paintHand(pt, H, poseName, mirror, sleeve, lead = false) {
     const D = pt.cam(fr, DIVE), wide = .006 * Math.max(1, pt.w / pt.h);
     skin = { ...SKIN_MAT, flat: { x: D[0], y: D[1], z: D[2], d: wide * pt.F / pt.w, k: pt.F / (Math.hypot(pt.w, pt.h) / 2), band, reach: (1.2 + band) * even, to: pt.even.tone } };
   }
+  // The mesh snapshots its texture weight while queuing the quads. Set it for
+  // this frame, including the first one after a jump or a mesh detail change.
+  parts.dorsum.texAlpha = .76 * ease((px - 245) / 1300) * (lead && pt.gain ? 1 - pt.even.plain : 1);
   pt.mesh(fr, parts.dorsum, skin);
   // Where the fingers meet the back of the hand, the painter needs to know which lies in front:
   // seen from the back of the hand, the back of the hand; from anywhere else, the knuckles.
@@ -867,7 +866,7 @@ function paintHand(pt, H, poseName, mirror, sleeve, lead = false) {
   if (sleeve) pt.mesh(fr, parts.sleeve, JACKET);
   // Ribbing round the cuff.
   if (sleeve && px > 220) for (let q = 0; q < 40; q++) { const t = q / 40; drawOn(pt, parts.sleeve, [[.9, t], [1, t]], { ink: '#20323f', alpha: .35 * ease((px - 220) / 300), width: z => .002 * pt.F / z }); }
-  handDetail(pt, H, parts, px, mirror, 1 - even, lead && pt.gain ? 1 - pt.even.plain : 1);
+  handDetail(pt, H, parts, px, mirror, 1 - even);
   return { fr, px, parts };
 }
 

@@ -23,10 +23,14 @@ const { chromium } = require('playwright');
     await page.waitForFunction(() => /pullback card on/.test(studioCard.report().join('\n')));
     assert.deepEqual(await page.evaluate(() => ['milkyway', 'haze', 'starcolor', 'lanes', 'core', 'galaxies', 'stars'].map(n => studioCanvas2D.full(n))), [true, true, true, false, false, false, false]);
   });
-  // ?full=all turns on every row of the homepage that applies here.
+  // ?full=all turns on every row of the homepage that applies here, but lanes (seams in the
+  // outer arms; data-full-not-in-all); naming it turns it on.
   await visit('?gpu=on&full=all', async page => {
-    assert.deepEqual(await page.evaluate(() => ['haze', 'starcolor', 'lanes', 'core', 'galaxies'].map(n => studioCanvas2D.full(n))), [true, true, true, true, true]);
+    assert.deepEqual(await page.evaluate(() => ['haze', 'starcolor', 'lanes', 'core', 'galaxies'].map(n => studioCanvas2D.full(n))), [true, true, false, true, true]);
     assert.equal(await page.evaluate(() => new URL(location.href).searchParams.get('full')), 'all', 'the device tier leaves a typed list alone');
+  });
+  await visit('?gpu=on&full=lanes', async page => {
+    assert.equal(await page.evaluate(() => studioCanvas2D.full('lanes')), true);
   });
   // ?pullback=2d and ?gpu=off keep the 2D drawing.
   for (const query of ['?gpu=on&pullback=2d', '?gpu=off']) {

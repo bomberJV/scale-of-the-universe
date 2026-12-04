@@ -105,7 +105,8 @@ const redInk = (() => {
       if (k.kind === 1) {
         const BX = k.L - PX, end = k.L < k.ax ? BX + k.tw + 2 * PX : BX;
         leader(ctx, k.ax, k.ay, end + (k.L < k.ax ? 8 : -8), k.Y, end, a); dot(ctx, k.ax, k.ay, a); lines_(ctx, k.lines, k.L, k.Y, a, k.strong, k.tw);
-      } else if (k.kind === 3) { ctx.font = k.font; ctx.textAlign = k.align; ctx.textBaseline = k.base; ctx.globalAlpha = a; ctx.fillStyle = k.tone; ctx.fillText(k.lines[0], k.L, k.Y); if (k.mark) { ctx.beginPath(); ctx.arc(k.L + k.mark[0], k.Y, k.mark[1], 0, TAU); ctx.fill(); } }
+      } else if (k.kind === 4) lines_(ctx, k.lines, k.L, k.Y, a, k.strong, k.tw, k.plain);
+      else if (k.kind === 3) { ctx.font = k.font; ctx.textAlign = k.align; ctx.textBaseline = k.base; ctx.globalAlpha = a; ctx.fillStyle = k.tone; ctx.fillText(k.lines[0], k.L, k.Y); if (k.mark) { ctx.beginPath(); ctx.arc(k.L + k.mark[0], k.Y, k.mark[1], 0, TAU); ctx.fill(); } }
       else { ctx.textAlign = k.align; ctx.globalAlpha = a; ctx.fillStyle = k.tone; ctx.fillText(k.lines[0], k.L, k.Y); }
       ctx.restore(); if (K !== was) scale(was);
     }
@@ -207,6 +208,7 @@ const redInk = (() => {
     take(bx, by, bw, bh); const a = k ? level(k, alpha * shown(k)) : alpha;
     const [, , dl, dy] = k && GENTLE ? absorb(k, 0, 0, left, y) : [0, 0, left, y];
     if (k && GENTLE) { k.ghost = { lines, left: dl, y: dy, strong, tw, plain, a, ax: NaN }; k.lost = undefined; }
+    if (k && GENTLE) { k.kind = 4; k.K = K; k.drawn = frames; k.t = now; k.A = a; k.lines = lines; k.L = dl; k.Y = dy; k.tw = tw; k.strong = strong; k.plain = plain; }
     lines_(ctx, lines, dl, dy, a, strong, tw, plain); ctx.restore(); return true;
   }
   // A name that has just lost its place (another name has the room, or the frame's edge has taken

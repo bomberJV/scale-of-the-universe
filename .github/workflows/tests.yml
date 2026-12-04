@@ -21,7 +21,8 @@ jobs:
 
   street-audio:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # Include the full-detail caption regression before the street and audio checks.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

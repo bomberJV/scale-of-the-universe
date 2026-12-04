@@ -139,7 +139,7 @@ export function load(then) {
   if (asked) return; asked = true; wake = then;
   // `positions`: 32-bit positions (scale/galaxies32.js, written by tools/build_galaxies.py) in place
   // of the 16-bit ones. The file is fetched only under the switch; where it is missing the 16-bit ones stay.
-  const finer = FULL.has('positions') && cardWanted() ? import('./galaxies32.js').catch(() => null) : null;
+  const finer = FULL.has('positions') && onCard() ? import('./galaxies32.js').catch(() => null) : null;
   Promise.all([import('./galaxies.js'), finer]).then(([m, m32]) => {
     web = m.GALAXIES.surveys.map(s => {
       const fine = m32?.GALAXIES32?.surveys?.find(f => f.key === s.key && f.count === s.count);
@@ -191,7 +191,7 @@ const TONES = new Float32Array(2049);
 // (The galaxies cannot be a canvas of their own stacked under or over the page's: the frame draws the
 // Milky Way's small picture and its field below them and the rings, clusters, labels and the edge
 // above, all on one canvas.) Nothing is read back; a lost context leaves `pane` as it was.
-let rested = false, gpu = null, tried = false, uploaded = false, pacer = null, restDue = 0, lastDensity = 0, why = '';
+let rested = false, gpu = null, tried = false, uploaded = false, pacer = null, restDue = 0, lastDensity = 0, why = '', cardSize = '';
 const NONE = new Set(), STEPS = ['three quarters of the pixels', 'every second galaxy'];
 function onCard() {
   if (tried) return gpu && !gpu.dead ? gpu : null;
@@ -201,7 +201,7 @@ function onCard() {
   // Safari: the copy from the card to the 2D canvas is a synchronous read there, and it is not measured on an iPhone yet.
   else if (/AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Edg/.test(navigator.userAgent) && !studioCard.forced('galaxies')) why = 'Safari: 2D unless ?galaxies=gpu';
   else {
-    gpu = createGalaxyCard(document.createElement('canvas'), { onRestored: () => wake && wake() });
+    gpu = createGalaxyCard(document.createElement('canvas'), { onRestored: () => { paneKey = ''; cardSize = ''; wake && wake(); } });
     if (!gpu) why = 'no WebGL 2, or software WebGL';
     else pacer = studioCard.pacer({ steps: STEPS, onStep: () => { paneKey = ''; wake && wake(); } });
   }
@@ -219,7 +219,7 @@ export const galaxyCard = {
 function rest() {
   if (performance.now() < restDue) { setTimeout(rest, restDue - performance.now() + 50); return; }
   gpu?.release(); if (pane) pane.width = pane.height = 0; if (bloom) bloom.width = bloom.height = 0;
-  paneKey = ''; sums = tints = glow = glowTint = spare = around = image = glowImage = null;
+  paneKey = ''; cardSize = ''; sums = tints = glow = glowTint = spare = around = image = glowImage = null;
 }
 function dots(ctx, w, h, right, down, px, ox, oy, W, alpha) {
   const card = onCard(), full = card ? FULL : NONE, level = card && pacer ? (pacer.take(), pacer.level) : 0;
@@ -240,7 +240,7 @@ function dots(ctx, w, h, right, down, px, ox, oy, W, alpha) {
   const key = [bw, bh, px, ox, oy, right, down, blue, plain, gold, crowded, card ? 'card' + level + [...full].join('+') : 'cpu'].join();
   let rebuilt = false;
   if (key !== paneKey) {
-    paneKey = key; rebuilt = true;
+    paneKey = key;
     // A galaxy is a soft dot about three pixels across while there are few enough light-years to
     // a pixel to tell them apart, and a single pixel's worth of light once they crowd.
     const wide = clamp(1 - Math.log(1 / px / 5e5) / Math.log(6), 0, 1), side = .5 * wide, corner = .18 * wide * wide, k = px * s;
@@ -251,6 +251,10 @@ function dots(ctx, w, h, right, down, px, ox, oy, W, alpha) {
     const lumOf = set => set.key === '2mrs' ? 1 - .62 * ease(Math.log(W / 1.2e9) / Math.log(3.5)) : 1;
     let drawn = false;
     if (card) {
+      // A changed camera needs another picture, not new card buffers. Ignore only allocation
+      // and upload frames; ignoring every changed picture kept the pacer blind during zooms.
+      const sizeKey = [bw, bh, cell, full.has('glow')].join();
+      rebuilt = sizeKey !== cardSize || !uploaded; cardSize = sizeKey;
       if (!uploaded) { for (const set of web) card.upload(set); uploaded = true; }
       if (pane.width !== bw || pane.height !== bh) { pane.width = bw; pane.height = bh; }
       const out = card.render({ bw, bh, A: [ax, ay, az], B: [bx, by, bz], O: [x0, y0], into, thick, wide, side, corner, Q: cell, density: s, ref: full.has('galaxies') ? today : s, stride: level >= 2 ? 2 : 1,

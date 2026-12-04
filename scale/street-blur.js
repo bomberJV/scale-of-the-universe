@@ -37,6 +37,23 @@ export function fullSwitches(search = '') {
 // touch device, to 3 and to 2.4 million pixels for the frame (an iPhone 13 at its own 3 is 1.6
 // million, a Pro Max 1.9 million, so phones get all of it; a big tablet is held back).
 export const CAP_TODAY = 1.65, CAP_TOUCH_DPR = 3, CAP_TOUCH_PIXELS = 2.4e6;
+// The native-density preview belongs to a working card path. Merely loading card.js does not
+// make WebGL available: the off switch, old phones and software-only browsers keep the 2D cap.
+// Reuse the street's context when possible. If only that surface is switched off, a short-lived
+// probe checks the frame's own capability without tying its density to the street-blur switch.
+export function fullFrameAvailable(card, street = null) {
+  if (!card || !card.wanted('scaledensity')) return false;
+  if (street?.ok) return true;
+  let canvas = null;
+  try {
+    canvas = document.createElement('canvas');
+    const gl = card.context(canvas, { name: 'scaledensity', smooth: false });
+    if (!gl) return false;
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return true;
+  } catch { return false; }
+  finally { if (canvas) canvas.width = canvas.height = 1; }
+}
 export function frameDensity({ dpr = 1, width = 1, height = 1, full = false, largest = 4096, touch = false } = {}) {
   dpr = dpr > 0 ? dpr : 1;
   if (!full) return Math.min(CAP_TODAY, dpr);

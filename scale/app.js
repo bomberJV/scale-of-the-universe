@@ -7,6 +7,7 @@ import { now as sunNow, sunDirection, earthInGalaxy } from "./sun.js";
 import { prefetchLights, onLightsReady, lightsBusy, endLightsFrame } from "./night-lights.js";
 import { frameMeter } from "./fps.js";
 import { city as street, planCityLights, cityViews, handTarget, handFacing, TARGET } from "./city.js";
+import { pinField } from "./building-field.js";
 import { cityActivity } from "./city-activity.js";
 import { daylight } from "./daylight.js";
 import { prepareBoroughMap } from "./boroughs.js";
@@ -20,7 +21,7 @@ import { THEORY_STOPS, theoryCompanion, theoryFigure } from "./theory.js";
 import { waves, waveNote, waveRoom, waveAt } from "./waves.js";
 import { giants } from "./giants.js";
 import { rulerBars } from "./ruler.js";
-import { fullSwitches, frameDensity, placement, enlargePlan, blurRadius, createStreetBlur } from "./street-blur.js";
+import { fullSwitches, fullFrameAvailable, frameDensity, placement, enlargePlan, blurRadius, createStreetBlur } from "./street-blur.js";
 // The shared zoom's words keep clear of this frame's edges; it has no header or rail over it.
 redInk.links(t => { const n = waveNote(t) || noteFor(t, cosmicZoom.galaxies || []); return !!(n && n.body); });
 redInk.gentle(true); redSizes.layout({ chrome: 0, press: true }); redInk.fit(40, 40);                 // names keep off the frame's top line and the ruler at its foot (the readout is taken in draw)
@@ -49,9 +50,13 @@ globalThis.worldAtlas = { fold(ctx, w, h, { x, y, r, view, sunward }) {
 const ease = x => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
 
 const $ = s => document.querySelector(s);
-const canvas = $("#view"), ctx = canvas.getContext("2d"), slider = $("#scale"), play = $("#play");
+const benchmarkRequested = new URLSearchParams(location.search).has("benchmark");
+// Diagnostic reads must not make Chrome silently migrate the benchmark's 2D canvases to CPU
+// backing. Normal visits keep their original context options and never do these reads.
+const canvasOptions = benchmarkRequested ? { willReadFrequently: false } : undefined;
+const canvas = $("#view"), ctx = canvas.getContext("2d", canvasOptions), slider = $("#scale"), play = $("#play");
 // The wavelengths have a strip of their own under the frame, as wide as it and at its scale.
-const strip = $("#waves") || canvas.insertAdjacentElement("afterend", Object.assign(document.createElement("canvas"), { id: "waves" })), sctx = strip.getContext("2d");
+const strip = $("#waves") || canvas.insertAdjacentElement("afterend", Object.assign(document.createElement("canvas"), { id: "waves" })), sctx = strip.getContext("2d", canvasOptions);
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const mapPicker = $("#city-location"), cityTools = $("#city-tools"), cityTime = $("#city-time");
@@ -95,13 +100,14 @@ function startClock() { try { const c = Number(new URLSearchParams(location.sear
 // waves in their strip, a name fading in, or the sound while it plays. Under reduced motion
 // nothing moves by itself, so the page asks for none until something changes. Nothing is drawn
 // while the frame is scrolled out of view (as in the gravity views); it is drawn as it comes back.
-let frameID = 0, inView = true;
-function wake() { if (!frameID) frameID = requestAnimationFrame(frame); }
+let frameID = 0, inView = true, benchmarkHeld = false;
+function wake() { if (!benchmarkHeld && !frameID) frameID = requestAnimationFrame(frame); }
 function redraw() { dirty = true; wake(); }
 // The graphics card (gpu/card.js, hub #533): preview switches under ?full= and the blurred street's
 // canvas under #view (street-blur.js). Without the card the 2D drawing below is all there is.
 const FULL = fullSwitches(typeof location === "undefined" ? "" : location.search);
 const streetGL = createStreetBlur({ view: canvas, redraw: () => redraw(), full: FULL });
+const nativeFrame = FULL.dpr && fullFrameAvailable(typeof studioCard === "undefined" ? null : studioCard, streetGL);
 globalThis.streetBlur = streetGL;                 // for the tests and the pictures (pacer.pin, stats)
 let flight = null, gestureTarget = null, gestureRate = 18, sliding = false;
 const wheelZoom = new WheelZoom();
@@ -624,7 +630,7 @@ function frame(now) {
 }
 
 function resize() {
-  const r = canvas.getBoundingClientRect(), dpr = frameDensity({ dpr: devicePixelRatio || 1, width: r.width, height: r.height, full: FULL.dpr && typeof studioCard !== "undefined", largest: typeof studioCard !== "undefined" ? studioCard.largest : 4096, touch: matchMedia("(pointer: coarse)").matches });
+  const r = canvas.getBoundingClientRect(), dpr = frameDensity({ dpr: devicePixelRatio || 1, width: r.width, height: r.height, full: nativeFrame, largest: typeof studioCard !== "undefined" ? studioCard.largest : 4096, touch: matchMedia("(pointer: coarse)").matches });
   if (!r.width || !r.height) return;
   if (r.width === w && r.height === h && canvas.width === Math.round(w*dpr) && canvas.height === Math.round(h*dpr)) return;
   w = r.width; h = r.height; canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -771,4 +777,59 @@ resize();
 if (typeof ResizeObserver !== "undefined") new ResizeObserver(resize).observe(canvas);
 else addEventListener("resize", resize);
 new IntersectionObserver(([entry]) => { inView = entry.isIntersecting; if (inView) redraw(); }, { rootMargin: "100px" }).observe(stage);
+
+// Only tools/dev/benchmark.html asks for this hook. Ordinary visits have no benchmark API and
+// do no synchronous pixel reads. The runner holds one scene still and samples this same draw(),
+// including the waves strip and the separate WebGL street layer where it is visible.
+if (benchmarkRequested) {
+  const pixel = new Uint8Array(4);
+  const visible = () => {
+    if (document.visibilityState !== "visible") throw Error("Keep the benchmark tab visible; hidden-tab samples are invalid.");
+    if (!(w > 0 && h > 0 && range)) throw Error("The scene is not ready.");
+  };
+  const status = () => ({
+    widthMeters: 10 ** lw, canvasCss: [w, h], canvasPixels: [canvas.width, canvas.height],
+    devicePixelRatio, frameDensity: canvas.width / w, card: typeof studioCard === "undefined" ? [] : studioCard.report(),
+    galaxyPositions: far.galaxyCard.bits,
+    ready: !settling && (lw <= range.globe || far.galaxyCard.bits.length === 2),
+    streetLayer: streetGL?.ok && streetGL.canvas.style.display !== "none" ? "WebGL underlay" : "in main canvas",
+  });
+  globalThis.scaleBenchmark = {
+    version: 1,
+    setWidth(widthMeters) {
+      visible();
+      if (!(Number.isFinite(widthMeters) && widthMeters > 0)) throw Error("Frame width must be positive meters.");
+      benchmarkHeld = true;
+      if (frameID) cancelAnimationFrame(frameID); frameID = 0;
+      stopGesture(); flight = null; setPlaying(false); camera.reset(); turnedView = false;
+      mapView = cityViews.midtown; mapCentre = [...mapView.centre]; poreSelected = false; poreFocus = 0;
+      // Readback stalls are not ordinary animation gaps and must never choose a weak-card step.
+      pinField(0); far.galaxyCard.pin(0); streetGL?.pacer.pin(0);
+      clock = startClock(); set(Math.log10(widthMeters));
+      draw(); readout(); stage.classList.add("has-frame");
+      return status();
+    },
+    sample() {
+      visible();
+      if (!benchmarkHeld) throw Error("Choose a benchmark width first.");
+      const from = performance.now();
+      draw();
+      const scripted = performance.now();
+      // Finish every independently composited drawing buffer. A read of #view alone omits the
+      // street canvas beneath it at 50 cm and 20 cm. This is diagnostic only, never pacing.
+      ctx.getImageData(0, 0, 1, 1);
+      sctx.getImageData(0, 0, 1, 1);
+      if (streetGL?.ok && streetGL.canvas.style.display !== "none") {
+        const gl = streetGL.canvas.getContext("webgl2");
+        if (!gl || gl.isContextLost()) throw Error("The street graphics context was lost during the benchmark.");
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      }
+      const finished = performance.now();
+      return { scriptMs: scripted - from, finishedMs: finished - from };
+    },
+    warm() { visible(); if (!benchmarkHeld) throw Error("Choose a benchmark width first."); draw(); return status(); },
+    status,
+    resume() { benchmarkHeld = false; redraw(); },
+  };
+}
 wake();

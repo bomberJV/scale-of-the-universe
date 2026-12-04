@@ -130,8 +130,9 @@ print(json.dumps({"unit": unit, "data": data, "look": look, "data32": b.pack32(p
   assert.ok(off > .8 * fine.length, `${off} of ${fine.length} places differ from the grid`);
 });
 
-test('scale/galaxies32.js is the same galaxies as galaxies.js, finer (an empty placeholder until the Galaxies workflow writes it)', () => {
+test('scale/galaxies32.js contains both surveys with genuinely finer positions', () => {
   assert.ok(Array.isArray(GALAXIES32.surveys));
+  assert.deepEqual(GALAXIES32.surveys.map(s => s.key), GALAXIES.surveys.map(s => s.key), 'an empty or partial placeholder cannot pass');
   for (const f of GALAXIES32.surveys) {
     const s = survey(f.key);
     assert.ok(s, `${f.key} is not a survey of galaxies.js`);
@@ -141,5 +142,8 @@ test('scale/galaxies32.js is the same galaxies as galaxies.js, finer (an empty p
     assert.equal(fine.length, coarse.length);
     for (let i = 0; i < coarse.length; i++) // (within half a 16-bit step, and a float's own spacing, 256 ly at 2.2 billion)
     assert.ok(Math.abs(fine[i] - coarse[i]) <= s.unit / 2 + 300, `${f.key} galaxy ${Math.floor(i / 3)}: ${fine[i]} against ${coarse[i]}`);
+    let finer = 0;
+    for (let i = 0; i < fine.length; i++) if (Math.abs(fine[i] - coarse[i]) > s.unit / 20) finer++;
+    assert.ok(finer > .8 * fine.length, `${f.key}: only ${finer} of ${fine.length} coordinates are off the coarse grid`);
   }
 });

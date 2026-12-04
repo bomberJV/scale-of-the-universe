@@ -2,7 +2,7 @@
 // the frame's density, where the blurred street is drawn, and the 2D drawing's `spread` as a plain mean.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fullSwitches, frameDensity, softFor, placement, spreadMean, spreadWeights, SPREAD_TAPS, enlargePlan, blurRadius } from '../scale/street-blur.js';
+import { fullSwitches, fullFrameAvailable, frameDensity, softFor, placement, spreadMean, spreadWeights, SPREAD_TAPS, enlargePlan, blurRadius } from '../scale/street-blur.js';
 
 test('?full= names turn on this part\'s previews, ?full=all every one, nothing by default', () => {
   assert.deepEqual([fullSwitches('').dpr, fullSwitches('').blur], [false, false]);
@@ -29,6 +29,28 @@ test('the frame\'s density: 1.65 at most today, the device\'s own with dpr, a ph
   assert.equal(frameDensity({ dpr: 4, width: 390, height: 456, full: true, touch: true }), 3, 'a touch screen never goes past 3');
   assert.equal(frameDensity({ dpr: 2, width: 3000, height: 700, full: true, largest: 4096 }), 4096 / 3000, 'the card\'s largest buffer limits any device');
   assert.equal(frameDensity({ dpr: 0, width: 100, height: 100 }), 1);
+});
+
+test('native frame density requires an available card, including when street blur alone is off', () => {
+  const originalDocument = globalThis.document;
+  let probes = 0, releases = 0, canvas;
+  globalThis.document = { createElement() { canvas = { width: 300, height: 150 }; return canvas; } };
+  const available = { wanted: () => true, context() { probes++; return { getExtension: () => ({ loseContext() { releases++; } }) }; } };
+  const pixels = card => frameDensity({ dpr: 3, width: 390, height: 456, full: fullFrameAvailable(card), touch: true });
+  try {
+    assert.equal(pixels(null), 1.65, 'no shared module keeps the 2D cap');
+    assert.equal(pixels({ wanted: () => false, context() { throw Error('off must not ask'); } }), 1.65, '?gpu=off keeps the 2D cap');
+    assert.equal(pixels({ wanted: () => true, context: () => null }), 1.65, 'WebGL 1 or software-only fallback keeps the cap');
+    assert.equal(fullFrameAvailable(available, { ok: true }), true, 'an existing working surface suffices');
+    assert.equal(probes, 0, 'the working context is reused');
+    assert.equal(pixels(available), 3, 'streetblur=2d does not disable density on working hardware');
+    assert.equal(probes, 1); assert.equal(releases, 1, 'the extra probe releases its context');
+    assert.deepEqual([canvas.width, canvas.height], [1, 1]);
+    assert.equal(pixels({ wanted: () => true, context() { throw Error('context creation failed'); } }), 1.65);
+  } finally {
+    if (originalDocument === undefined) delete globalThis.document;
+    else globalThis.document = originalDocument;
+  }
 });
 
 test('the street is out of focus from 54 cm down, and the card draws it until the skin arrives', () => {

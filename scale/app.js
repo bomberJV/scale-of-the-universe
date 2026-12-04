@@ -56,6 +56,7 @@ const benchmarkRequested = new URLSearchParams(location.search).has("benchmark")
 // backing. Normal visits keep their original context options and never do these reads.
 const canvasOptions = benchmarkRequested ? { willReadFrequently: false } : undefined;
 const canvas = $("#view"), ctx = canvas.getContext("2d", canvasOptions), slider = $("#scale"), play = $("#play");
+let soundLabelBounds = [], soundBoundsFrame = 0;
 // The wavelengths have a strip of their own under the frame, as wide as it and at its scale.
 const strip = $("#waves") || canvas.insertAdjacentElement("afterend", Object.assign(document.createElement("canvas"), { id: "waves" })), sctx = strip.getContext("2d", canvasOptions);
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -376,7 +377,7 @@ function draw() {
     // about the core by the time the intergalactic view takes over.
     const galaxyWidth = 10 ** range.galaxy, focus = 1 - below(W, galaxyWidth / 5, galaxyWidth * .9);
     // Through the card (pullback.js) where it draws this faster; the stars and the field go in one picture.
-    viaCard(ctx, c => { studioScenes.field(c, w, h, "#10121c"); Z.draw(c, w, h, 0, qFor(lw), null, 0, 1, 0, null, turnedView ? V : null, 1, source, focus); });
+    viaCard(ctx, c => { studioScenes.field(c, w, h, "#10121c"); Z.draw(c, w, h, 0, qFor(lw), null, 0, 1, 0, null, turnedView ? V : null, 1, source, focus, soundLabelBounds); });
     giants(ctx, w, h, W);
   } else far.draw(ctx, w, h, W / LY, V, source);
   if (field.stars.length > 16) {
@@ -558,6 +559,7 @@ const stage = $("#stage");
 let failedFrame = null;
 function showStill() {
   stage.classList.remove("has-frame");
+  queueSoundBounds();
 }
 // A canvas Safari takes back is usually restored within a moment: keep the last frame up, and
 // fall back to the stills only if it stays lost.
@@ -620,6 +622,7 @@ function frame(now) {
       failedFrame = null;
       if (!ctx.isContextLost?.() && !stage.classList.contains("has-frame")) {
         stage.classList.add("has-frame");
+        queueSoundBounds();
       }
     } catch (error) {
       failedFrame = {lw, w, h};
@@ -639,6 +642,7 @@ function frame(now) {
 }
 
 function resize() {
+  queueSoundBounds();
   const r = canvas.getBoundingClientRect(), dpr = frameDensity({ dpr: devicePixelRatio || 1, width: r.width, height: r.height, full: nativeFrame, largest: typeof studioCard !== "undefined" ? studioCard.largest : 4096, touch: matchMedia("(pointer: coarse)").matches });
   if (!r.width || !r.height) return;
   if (r.width === w && r.height === h && canvas.width === Math.round(w*dpr) && canvas.height === Math.round(h*dpr)) return;
@@ -649,9 +653,27 @@ function resize() {
 }
 
 const soundButton = $("#sound");
+// The phone places this control over the picture. Read its layout only when the
+// layout, visibility or control text changes, never in the drawing loop.
+function queueSoundBounds() {
+  if (soundBoundsFrame) return;
+  soundBoundsFrame = requestAnimationFrame(() => {
+    soundBoundsFrame = 0;
+    const r = canvas.getBoundingClientRect(), b = soundButton.getBoundingClientRect();
+    let next = [];
+    if (r.width && r.height && b.width && b.height && getComputedStyle(soundButton).visibility !== "hidden" &&
+        b.left < r.right && b.right > r.left && b.top < r.bottom && b.bottom > r.top) {
+      const x = w / r.width, y = h / r.height, pad = 4;
+      next = [[Math.max(0, (b.left - r.left) * x - pad), Math.max(0, (b.top - r.top) * y - pad),
+        Math.min(w, (b.right - r.left) * x + pad), Math.min(h, (b.bottom - r.top) * y + pad)]];
+    }
+    if (JSON.stringify(next) !== JSON.stringify(soundLabelBounds)) { soundLabelBounds = next; redraw(); }
+  });
+}
 function showSound() {
   soundButton.setAttribute("aria-pressed", String(Boolean(sound.active)));
   soundButton.querySelector("span").textContent = sound.active ? "Sound on" : sound.on ? "Enable sound" : "Sound off";
+  queueSoundBounds();
 }
 soundButton.addEventListener("click", () => sound.set(!sound.active));
 sound.onChange(() => { showSound(); redraw(); });
@@ -663,9 +685,9 @@ for (const type of ["pointerup", "touchend", "click", "keydown"]) {
     if (e.isTrusted && !soundButton.contains(e.target)) sound.wake();
   }, { passive: true, capture: true });
 }
-document.addEventListener("visibilitychange", () => { sound.visibility(); if (document.hidden) skinLayer.release(); else redraw(); });
+document.addEventListener("visibilitychange", () => { sound.visibility(); if (document.hidden) skinLayer.release(); else { queueSoundBounds(); redraw(); } });
 addEventListener("pagehide", event => { sound.hide(); if (event.persisted) skinLayer.release(); else skinLayer.dispose(); });
-addEventListener("pageshow", () => sound.restore());
+addEventListener("pageshow", () => { sound.restore(); queueSoundBounds(); });
 
 // The side panel with a note.
 const panel = $("#note");
@@ -787,7 +809,10 @@ if (typeof pageTheme !== "undefined") pageTheme.onChange(() => {
   redraw();
 });
 resize();
-if (typeof ResizeObserver !== "undefined") new ResizeObserver(resize).observe(canvas);
+if (typeof ResizeObserver !== "undefined") {
+  new ResizeObserver(resize).observe(canvas);
+  new ResizeObserver(queueSoundBounds).observe(soundButton);
+}
 else addEventListener("resize", resize);
 new IntersectionObserver(([entry]) => { inView = entry.isIntersecting; if (inView) redraw(); else skinLayer.release(); }, { rootMargin: "100px" }).observe(stage);
 

@@ -66,6 +66,11 @@ jobs:
         env:
           SCALE_TEST_URL: http://127.0.0.1:4173/scale/phone.html
         run: node tests/browser/skin-layer.cjs --webkit
+      - name: Check captions beside the sound control
+        env:
+          SCALE_TEST_URL: http://127.0.0.1:4173/scale/phone.html
+          SOUND_LABEL_OUT: preview-evidence/sound-labels
+        run: node tests/browser/sound-labels.cjs --webkit
       - name: Check phone sound and foreground recovery
         env:
           SCALE_TEST_URL: http://127.0.0.1:4173/scale/phone.html?full=all

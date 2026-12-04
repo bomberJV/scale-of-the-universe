@@ -8,7 +8,7 @@
 // about a tenth of the bytes of a quad's four vertices a face (Manhattan's lots were 65 MB). The
 // named towers' crowns and antennas are not boxes and keep their faces (looseFaces).
 //
-// Every number a wall's windows need (where its tile starts, how many bays and storeys it has) is
+// Every number a wall's windows need (where its tile starts, how many bays and stories it has) is
 // worked out here, as the painter works it out (city.js facade and upperWindows), and the shader
 // only places them: the same windows are lit in the same places whichever of them draws a wall.
 import { MATERIALS, storeyVertices, crownGeometry, crownInks } from './architecture.js';
@@ -23,7 +23,7 @@ export const INSTANCE = 24;
 //   4-7   the tier's corners: u0, v0, u1, v1
 //   8-11  z0, z1, the windows' bays along a wall that runs along u, along one that runs along v
 //         (a quarter of its length, 4 m a bay)
-//   12-15 the tier's storeys (its height over 3.6 m), the lot's first palette row (style * 5),
+//   12-15 the tier's stories (its height over 3.6 m), the lot's first palette row (style * 5),
 //         its height (rounded up, to its tip), its lamp step (windows.js lampStep)
 //   16-19 each wall's window phase: the tile's bays across and floors up (wallPhase, the floors
 //         counted from the ground), as across + 8 * up
@@ -59,7 +59,7 @@ export function addInstances(lot, out) {
 // the tier (0-3 its walls, south, east, north, west; 4 its roof), vertex j of that face's four.
 // Returns the vertex attributes the quad's vertex would have carried: the point, the palette row,
 // the lot's footprint, and the window numbers (the distance along the wall in bays, the height
-// up it in storeys, the tile's phase with the lamp step and height, the limits).
+// up it in stories, the tile's phase with the lamp step and height, the limits).
 export function expandVertex(r, o, f, j) {
   const [lu, lv, lw, lh, u0, v0, u1, v1, z0, z1, alongU, alongV, storeys, base, height, step] = r.slice(o, o + 16);
   const lot = [lu, lv, lw, lh];

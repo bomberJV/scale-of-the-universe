@@ -42,6 +42,10 @@ const redInk = (() => {
   // not jump about or blink, each keeps the place it had while that stays free, and fades in
   // over a quarter of a second when it comes back. Kept per text.
   const kept = new Map();
+  // What a name remembers (its place, its fade) is kept under all its lines on the scale page, so two
+  // names that begin alike (the Nitrogen-14 nucleus in the atom and in its own frame, a quark's note
+  // and its name) do not take over each other's fade and place.
+  const keyOf = lines => GENTLE && lines.length > 1 ? lines.join('\n') : lines[0];
   function keptOf(key) {
     let k = kept.get(key);
     if (!k) { if (kept.size > 800) kept.clear(); k = { at: 0, last: -9, f: 0, kind: 0, drawn: -1, t: 0, A: 0, lines: null, tw: 0, strong: 1, L: 0, Y: 0, ax: 0, ay: 0, tone: SOFT, align: 'left', font: '', base: 'alphabetic', mark: null }; kept.set(key, k); }
@@ -170,8 +174,8 @@ const redInk = (() => {
     let left = align === 'center' ? x - tw / 2 : x;
     if (within) left = clamp(left, 10 + PX, within - 10 - PX - tw);
     const bx = left - PX, by = y - LINE / 2 - PY, bw = tw + 2 * PX, bh = plateH(lines.length);
-    if (avoid && !free(bx, by, bw, bh)) { if (GENTLE) ghost(ctx, keptOf(lines[0]), alpha); ctx.restore(); return false; }
-    const k = avoid ? keptOf(lines[0]) : null;
+    if (avoid && !free(bx, by, bw, bh)) { if (GENTLE) ghost(ctx, keptOf(keyOf(lines)), alpha); ctx.restore(); return false; }
+    const k = avoid ? keptOf(keyOf(lines)) : null;
     take(bx, by, bw, bh); const a = alpha * (k ? shown(k) : 1);
     if (k && GENTLE) { k.ghost = { lines, left, y, strong, tw, plain, a, ax: NaN }; k.lost = undefined; }
     lines_(ctx, lines, left, y, a, strong, tw, plain); ctx.restore(); return true;
@@ -198,7 +202,7 @@ const redInk = (() => {
     if (alpha < .02) return true;
     ctx.save(); style(ctx);
     reach *= K; rise *= K;
-    const m = 10, lines = fitted(ctx, capsAll(words), roomIn(w, m)), tw = widest(ctx, lines), bw = tw + 2 * PX, bh = plateH(lines.length), Kept = keptOf(lines[0]);
+    const m = 10, lines = fitted(ctx, capsAll(words), roomIn(w, m)), tw = widest(ctx, lines), bw = tw + 2 * PX, bh = plateH(lines.length), Kept = keptOf(keyOf(lines));
     for (let n = 0; n < PLACES.length; n++) {
       const k = (Kept.at + n) % PLACES.length, [sx, sy, far] = PLACES[k], left = clamp(sx > 0 ? ax + reach * far + PX : ax - reach * far - PX - tw, m + PX, w - m - PX - tw);
       const y = clamp(ay + sy * rise * far, room.top + LINE / 2 + PY, h - room.bottom - bh + LINE / 2 + PY);

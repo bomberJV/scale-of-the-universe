@@ -2263,20 +2263,21 @@ const redSizes = (() => {
   }
   // The same selection drives the highlighted physical reference and any figure beside it.
   function referenceAt(span, models, side = 480) { return referencesAt(span, models, side)[0]?.m ?? null; }
-  // The two best marks with their shares. The one in front keeps all of it until the next comes
-  // within half its score; from there they hand over through equal halves, so the radius line
-  // and the names of one fade out while the other's fade in (they used to swap in one step).
+  // Every mark that is within a factor of two of the best one, with its share. The one in front
+  // keeps all of it until another comes within a fifth of its score; from there their shares change
+  // together, through equal halves where they meet, so the radius line and the names of one fade
+  // out as the other's fade in (the winner used to swap in one step).
   function referencesAt(span, models, side = 480) {
-    let a = null, b = null;
+    const found = []; let best = 0;
     for (const m of models ? explorerMarks(models) : MARKS) {
       const fraction = m.size/span, alpha = sphereAlpha(fraction,side);
       if (alpha < .012) continue;
       const score = alpha * Math.exp(-Math.abs(Math.log(fraction/.23))*.67) * (m.kind === 'r' ? .58 : 1);
-      if (!a || score > a.score) { b = a; a = { m, score }; } else if (!b || score > b.score) b = { m, score };
+      found.push({ m, score }); if (score > best) best = score;
     }
-    if (!a) return [];
-    const next = b ? .5 * ease((b.score / a.score - .5) / .5) : 0;
-    return next > .004 ? [{ m: a.m, w: 1 - next }, { m: b.m, w: next }] : [{ m: a.m, w: 1 }];
+    for (const e of found) e.w = ease((e.score / best - .2) / .8);
+    const shown = found.filter(e => e.w > .004).sort((a, b) => b.score - a.score), total = shown.reduce((t, e) => t + e.w, 0);
+    return shown.map(e => ({ m: e.m, w: e.w / total }));
   }
   // What the frame says, by width: [from, to, words].
   const CAPTIONS = [
@@ -4158,7 +4159,7 @@ const redSizes = (() => {
   // fading as the line gets too short to read.
   function dimShows(d, w, h) {
     const lx = d.B[0] - d.A[0], ly = d.B[1] - d.A[1], len = Math.hypot(lx, ly), mx = (d.A[0] + d.B[0]) / 2, my = (d.A[1] + d.B[1]) / 2;
-    return (1 - ease((Math.max(Math.abs(mx - w / 2) / (w / 2), Math.abs(my - h / 2) / (h / 2)) - .86) / .14)) * (d.short ? ease((len - 3) / 7) : ease((len - 8) / 22));
+    return (1 - ease((Math.max(Math.abs(mx - w / 2) / (w / 2), Math.abs(my - h / 2) / (h / 2)) - .86) / .14)) * (d.short ? ease((len - 3) / 12) : ease((len - 8) / 44));   // a measure grows into view over more than twice the length it did (it came up in two or three steps)
   }
   // How much of a name shows: it goes with its point, fading as the point nears the edge of the
   // frame's free height and gone once the point has left (it used to be held at the edge,
@@ -4208,7 +4209,7 @@ const redSizes = (() => {
   // by the dna atom"): those most in view, of things about the frame's size or a few times
   // smaller, kept a little longer once shown so that they do not swap back and forth.
   // One that loses its place fades out over a fifth of a second instead of vanishing.
-  const lastShown = new Map(); let fadeAt = 0, fadeStep = 0;
+  const lastShown = new Map(), nameSize = new Map(); let fadeAt = 0, fadeStep = 0;
   function fewest(list, most, S, key) {
     if (lastShown.size > 400) lastShown.clear();
     const score = x => x.alpha * (1 - .1 * Math.abs(Math.log(S * .4 / (x.size || S * .4)))) + ((lastShown.get(key(x)) || 0) > .5 ? .3 : 0);
@@ -4329,7 +4330,17 @@ const redSizes = (() => {
     // Names and measures scale with their thing as it shows on screen (Brandon, 2026-11-20: "The
     // labels need to scale with the objects"): the usual size for a thing about a quarter of the
     // frame across, up to 1.5 times for one filling it, down to 0.85 for a speck.
-    const sized = x => redInk.scale(x.size ? clamp(Math.pow(x.size * view.px / (Math.min(w, h) * .6), .3), .85, 1.5) : 1);
+    // A name keeps its type size from frame to frame and moves toward the one it now wants at a
+    // limited pace, so that it never changes size in one step (a name with no size of its own
+    // used to jump to one with, and back, as the zoom passed from one thing to the next).
+    const sized = x => {
+      const want = x.size ? clamp(Math.pow(x.size * view.px / (Math.min(w, h) * .6), .3), .85, 1.5) : 1, key = x.lines ? x.lines.join('|') : x.text;
+      let have = key === undefined ? undefined : nameSize.get(key);
+      if (have === undefined) { if (nameSize.size > 400) nameSize.clear(); have = want; }
+      else if (have !== want) have += clamp(want - have, -fadeStep * .5, fadeStep * .5);
+      if (key !== undefined) nameSize.set(key, have);
+      return redInk.scale(have);
+    };
     // Only what is in the frame is a candidate. The few written used to be chosen before this was
     // known, so names of things outside the frame took the places and the thing in the middle
     // went unnamed (Brandon, 2026-11-25: "things like the nuclear pore and the virus are
@@ -4402,7 +4413,7 @@ const redSizes = (() => {
     zoom(ctx, w, h, W, 2.2, null, { centre: P.centre, only: ['pair', 'nucleosome'], measured: ['pair'] });
   }
 
-  return { zoom, get drawn() { return last; }, still, layout, short, first, pick, named, referenceAt, STOPS, explorerStops, SIZES, THINGS, centreAt, busy, skinTone: SKIN_TONE.slice(),
+  return { zoom, get drawn() { return last; }, still, layout, short, first, pick, named, referenceAt, referencesAt, STOPS, explorerStops, SIZES, THINGS, centreAt, busy, skinTone: SKIN_TONE.slice(),
     // For the tests: how the skin's tiles stand (kept; lacking in the last frame drawn; asked for and not yet painted; painted so far;
     // the turns of painting, those over 8 ms and the longest; squares drawn with no tile).
     skinTiles: () => ({ kept: TILES.size, lacking, waiting: WANT.filter(w => !TILES.has(tileKey(w[0], w[1], w[2]))).length, painting: !!JOB, ...TILE_STATS }) };

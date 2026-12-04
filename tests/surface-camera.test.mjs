@@ -98,13 +98,36 @@ test('the eye stays in the open avenue below the roofs and can circle the subjec
 
 test('a rotated microscopic subject leaves the street background above ground and level view resets local and space controls', () => {
   const camera = new SurfaceCamera();
-  camera.turn(395, 5, 7e-3);
-  assert.ok(camera.view(7e-3)[2][2] < -.99);
+  camera.turn(395, 5, 7e-8);
+  assert.ok(camera.view(7e-8)[2][2] < -.99);
   const background = camera.streetView(7e-3);
   assert.ok(background[2][2] > 0 && background[0][2] === 0);
   camera.turn(200, -300, 90);
   camera.reset();
   for (const width of [7e-3, 1, 3.6, 90, 1.6e7, 3.2e7]) {
     assert.deepEqual(camera.view(width), new SurfaceCamera().view(width));
+  }
+});
+
+test('dragging on either zoom direction stays in front of the hand until the cellular cutaway', () => {
+  const normal = [.48, -.64, .6], into = [-normal[0], normal[1], normal[2]];
+  for (const dx of [-950, 0, 950]) {
+    const c = new SurfaceCamera();
+    c.turn(dx, 45, 3);
+    const widths = Array.from({length: 120}, (_, i) => .65 * (.006 / .65) ** (i / 119));
+    const forwardDot = v => v.reduce((sum, x, k) => sum + x * into[k], 0);
+    const inward = widths.map(w => c.handView(w, normal).street);
+    for (let i = 1; i < widths.length; i++) {
+      const difference = inward[i].flat().reduce((sum, x, k) => sum + (x - inward[i - 1].flat()[k]) ** 2, 0);
+      assert.ok(difference < .07, 'the approach turns gradually');
+      if (widths[i] <= .12) assert.ok(forwardDot(inward[i][2]) > .99);
+    }
+    for (let i = widths.length - 1; i >= 0; i--) assert.deepEqual(c.handView(widths[i], normal).street, inward[i]);
+    c.turn(dx, -1000, .028);
+    const { street, local } = c.handView(.028, normal);
+    assert.ok(forwardDot(street[2]) > .78);
+    assert.ok(local[2][2] > .78, 'the macro surface and walker stay on the same side');
+    c.reset();
+    assert.deepEqual(c.handView(.028, normal), new SurfaceCamera().handView(.028, normal));
   }
 });

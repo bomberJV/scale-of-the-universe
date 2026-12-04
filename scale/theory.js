@@ -75,6 +75,7 @@ function compact(ctx, view, time, turn, alpha) {
   // A marker makes one full circuit of the identified coordinate.
   const marker = ring(0, .8 + time * .7);
   ctx.globalAlpha = alpha; dot(ctx, marker[0], marker[1], 6, '#2a2625'); dot(ctx, marker[0], marker[1], 3.4, '#ffe2a9');
+  return { edge: ring(0, .4), anchor: ring(0, .4 + Math.PI) };
 }
 
 function seesaw(ctx, view, alpha) {
@@ -152,6 +153,8 @@ function stringMode(ctx, view, time, turn, alpha) {
     const angle = Math.PI*i/3, p=at(Math.cos(angle), Math.sin(angle), 0);
     dot(ctx, p[0], p[1], 2.5, gold);
   }
+  // Opposite nodes stay fixed while the wave oscillates and turn with the visitor.
+  return { edge: at(-.5, -Math.sqrt(3)/2, 0), anchor: at(.5, Math.sqrt(3)/2, 0) };
 }
 
 // The panel plots three periods on the same length interval as the main frame.
@@ -170,14 +173,11 @@ function probeWave(ctx, view, alpha) {
 }
 
 export function drawTheory(ctx, view, time, turn, mark, alpha) {
-  // Only a spatial model belongs inside its reference sphere. Its radius is always in
-  // meters, projected by the same pixels-per-meter scale as the rim and dimension line.
-  if (mark !== THEORY_RADII[0] && mark !== THEORY_RADII[2]) return;
-  const radius = mark.size * view.px;
-  ctx.save(); ctx.beginPath(); ctx.arc(view.cx, view.cy, radius, 0, TAU); ctx.clip();
-  if (mark === THEORY_RADII[0]) compact(ctx, view, time, turn, alpha*.8);
-  else stringMode(ctx, view, time, turn, alpha*.88);
+  if (mark !== THEORY_RADII[0] && mark !== THEORY_RADII[2]) return null;
+  ctx.save();
+  const anchors = mark === THEORY_RADII[0] ? compact(ctx, view, time, turn, alpha) : stringMode(ctx, view, time, turn, alpha);
   ctx.restore();
+  return anchors;
 }
 
 export function theoryFigure(key, frameWidth) {

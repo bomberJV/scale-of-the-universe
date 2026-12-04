@@ -16,7 +16,7 @@ import { streetAim } from "./surface-camera.js";
 import { BOUNDARIES } from "./boundaries.js";
 import { BOROUGH_ROUTES, drawBoroughMap } from "./boroughs.js";
 import { PERCH, REFUGE, createPigeon, drawRefuge, drawPerch, drawPigeon } from "./pigeon.js";
-import { dogWalk, drawWalker, drawDog, handPoint, handFrame, setStreetLight, mouthPoint } from "./dog-walker.js";
+import { dogWalk, drawWalker, drawLeadHand, drawDog, handPoint, handNormal, setStreetLight, mouthPoint } from "./dog-walker.js";
 import { streetDetail, passerAt, PASSERS, clearOfCamera, styleOf, coatOf, breathShows, breathCloud, saltSeason, leafSeason } from "./street-detail.js";
 import { BASKET, drawBasket } from "./litter-basket.js";
 import { MATERIALS, wallTones, solidTones, landmarkMaterial, profileFor, makeBlock, writeBuildings, drawCrown, parcelView, roofEquipment, orderStreetScene, inkInfo } from "./architecture.js";
@@ -382,24 +382,12 @@ function lensFor(w, h, W, V, lock, centre) {
   const NEAR = Math.max(Math.min(.05, d * .2), Math.min(d * .03, .25 + Math.max(0, altitude - 550) * .1));
   return { cx, cy, F, d, Te, Tn, Tz, altitude, NEAR };
 }
-// The walker, his dog and the basket in the street's light, and how far the walker has settled
-// to the skin's own tone. The explorer goes on into the back of his hand, where the shared zoom
-// (home/red/sizes.js) draws the skin in an even light of one tone at every hour (redSizes.skinTone;
-// about 172, 130, 105 where it is not given). So as the frame closes on the hand its exposure
-// settles on that tone, as a camera's does on a subject filling its frame (`gain`: from 70 cm
-// across, where the lens begins to hold the hand, to 6 cm, evenly, so no step of the zoom changes
-// the hand's tone by much), and the shading across the back of the hand evens out from the middle
-// (`flat`, from 30 cm to 6 cm): at 6 cm the hand in the frame is the skin's tone, and the skin's
-// own drawing comes in over it without a change of brightness or hue. The widths are the frame's
-// shorter side, as the shared zoom measures its own (a wide window is settled while still wider
-// than 6 cm). The hand's own painted furrows give way between 10 and 6 cm (`plain`), where the
-// shared zoom brings the skin's texture up, so from 6 cm down the hand is one plain tone under it.
-// The tone is read every frame: sizes.js may give it after this module has run. Returns the
-// setter: how much Sun reaches them.
+// Adapt exposure to the hand, retaining its colored lighting, veins and furrows
+// until individual surface features resolve in the microscope's field.
 const closing = (W, to, from) => clamp(Math.log(from / W) / Math.log(from / to));
 function streetLightFor(L, W, w, h) {
   const tone = (globalThis.redSizes && globalThis.redSizes.skinTone) || [172, 130, 105], short = W * Math.min(1, h / w);
-  const even = { gain: closing(short, .06, .7), flat: closing(short, .06, .3), plain: closing(short, .06, .1), tone: [tone[0] / 255, tone[1] / 255, tone[2] / 255] };
+  const even = { gain: closing(short, .06, .7), flat: closing(short, .006, .033), plain: closing(short, .006, .033), tone: [tone[0] / 255, tone[1] / 255, tone[2] / 255] };
   return sunlit => setStreetLight({ night: L.night, sun: L.dir, sunInk: L.direct.map(c => c * sunlit * .62), sky: L.skyLight.map(c => c * .5), ground: L.ground.map(c => c * .2), even });
 }
 // Names to write over the scene, kept until everything is drawn: [x, y, text, opacity].
@@ -422,7 +410,7 @@ function paintWalker(ctx, t, S) {
   const box = drawWalker(ctx, t, at, scr, NEAR, F, w, h, alpha * detail);
   if (!box) return;
   S.objects.push([...box, 'Man walking the puppy']);
-  if (!quiet && box[2]-box[0] > 12) redInk.take(box[0]-2,box[1]-2,box[2]-box[0]+4,box[3]-box[1]+4);
+  if (!quiet && box[2]-box[0] > 12) S.reserve(box[0]-2,box[1]-2,box[2]-box[0]+4,box[3]-box[1]+4);
   const name = w < 520 ? 'Man walking the puppy' : 'Man walking the puppy · 178 cm';
   S.label(at(t.u, t.v, t.z + 1.8), name, below(W, 12, 28) * detail, true);
   // His breath, on a cold evening.
@@ -446,7 +434,7 @@ function paintDog(ctx, t, S) {
   }
   S.found.puppy = [(x0 + x1) / 2, (y0 + y1) / 2, Math.max(x1 - x0, y1 - y0) * .63];
   S.objects.push([x0, y0, x1, y1, 'Beagle puppy']);
-  if (!quiet && x1 - x0 > 12) redInk.take(x0 - 2, y0 - 2, x1 - x0 + 4, y1 - y0 + 4);
+  if (!quiet && x1 - x0 > 12) S.reserve(x0 - 2, y0 - 2, x1 - x0 + 4, y1 - y0 + 4);
   S.label(at(t.u + t.way * .13, t.v + t.side * .13, t.z + .43), w < 520 ? 'Beagle puppy' : 'Beagle puppy · 28 cm at the shoulder', below(W, 8, 19) * detail, true);
 }
 /** The walker and his dog alone (layer 'pair'), sharp over a street drawn out of focus: the camera
@@ -456,7 +444,7 @@ function paintDog(ctx, t, S) {
  * with the street). In every view tried the street's own ordering (architecture.js
  * orderStreetScene, which sorts them among the towers and the traffic) has the two farthest
  * first as well. */
-function pairAlone(ctx, w, h, W, time, alpha, V, lock, bark, quiet, centre) {
+function pairAlone(ctx, w, h, W, time, alpha, V, lock, bark, quiet, centre, onlyHand = false) {
   const found = { puppy: null }, objects = found.objects = [];
   found.pick = (x, y) => { for (let i = objects.length - 1; i >= 0; i--) { const o = objects[i]; if (x >= o[0] && x <= o[2] && y >= o[1] && y <= o[3]) return o[4]; } return null; };
   const detail = below(W, 500, 1100), near = below(W, 150, 350);
@@ -465,13 +453,19 @@ function pairAlone(ctx, w, h, W, time, alpha, V, lock, bark, quiet, centre) {
   const { cx, cy, F, d, Te, Tn, Tz, NEAR } = lensFor(w, h, W, V, lock, centre);
   const view = (e, n, z) => { const x = e - Te, y = Tn - n, q = Tz - z; return [V[0][0] * x + V[0][1] * y + V[0][2] * q, V[1][0] * x + V[1][1] * y + V[1][2] * q, V[2][0] * x + V[2][1] * y + V[2][2] * q + d]; };
   const at = (u, v, z = 0) => view(u * UX + v * VX, u * UY + v * VY, z);
+  if (onlyHand) {
+    const { walker } = dogWalk(time);
+    streetLightFor(L, W, w, h)(L.sun > .002 ? sunlitAt(walker.u, walker.v, 1.2, L) : 0);
+    drawLeadHand(ctx, walker, at, NEAR, F, w, h);
+    return found;
+  }
   const scr = p => [cx + p[0] * F / p[2], cy + p[1] * F / p[2]];
   const gridU = V.map(row => row[0] * UX - row[1] * UY), gridV = V.map(row => row[0] * VX - row[1] * VY), gridZ = V.map(row => -row[2]);
   const visibleParcel = parcelView(at(0, 0, 0), NEAR, w, h, F, gridU, gridV, gridZ);
   const { labels, label } = labelsFor(scr, NEAR, w, h);
   // His breath shows where the street's detail does (street-detail.js).
   const air = near > .001 && globalThis.SCALE_STREET_DETAIL !== false ? { at, scr, NEAR, F, time, night: L.night, breath: breathShows(sunNow()) } : null;
-  const S = { at, scr, NEAR, F, w, h, W, L, time, alpha, detail, quiet, bark, found, objects, label, streetLight: streetLightFor(L, W, w, h),
+  const S = { at, scr, NEAR, F, w, h, W, L, time, alpha, detail, quiet, bark, found, objects, label, reserve: redInk.take, streetLight: streetLightFor(L, W, w, h),
     breath: air && ((c, mouth, face, seed) => breathCloud(c, air, mouth, face, seed)) };
   // Each within its box on the ground (the walker 1.1 m square, the puppy and his lead 4 m), 2 m tall.
   const pair = dogWalk(time), seen = [];
@@ -489,7 +483,7 @@ function pairAlone(ctx, w, h, W, time, alpha, V, lock, bark, quiet, centre) {
 // The middle of the back of the walker's hand, east, north and up: where the explorer goes in.
 export function handTarget(time) { const [u, v, z] = handPoint(dogWalk(time).walker), [e, n] = en(u, v); return [e, n, z]; }
 // The way the back of his hand faces, east, north and up.
-export function handFacing(time) { const { n } = handFrame(dogWalk(time).walker), [e, no] = en(n[0], n[1]); return [e, no, n[2]]; }
+export function handFacing(time) { const n = handNormal(dogWalk(time).walker), [e, no] = en(n[0], n[1]); return [e, no, n[2]]; }
 
 /**
  * The Earth's lights at night (night-lights.js) on the chart's ground for a frame drawn by city()
@@ -527,7 +521,7 @@ export function planCityLights(w, h, W, alpha, V, lock, centre = crossing, layer
 export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false, centre = crossing, layer = null) {
   const found = { puppy: null };
   if (alpha < .01) return found;
-  if (layer === 'pair') return pairAlone(ctx, w, h, W, time, alpha, V, lock, bark, quiet, centre);
+  if (layer === 'pair' || layer === 'hand') return pairAlone(ctx, w, h, W, time, alpha, V, lock, bark, quiet, centre, layer === 'hand');
   // The light now (daylight.js): the Sun over Times Square, the sky, and how much the city's own
   // lights show; the same curves as the lights seen from orbit (night-lights.js).
   const L = daylight(sunNow()), lightsOn = L.lights;
@@ -1050,7 +1044,10 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     }
     return scene;
   };
-  const actorScene = { at, scr, NEAR, F, w, h, W, L, time, alpha, detail, quiet, bark, found, objects, label, streetLight, breath: SD && SD.breath };
+  const silhouettes = [];
+  const reserve = (...rect) => silhouettes.push(rect);
+  let pigeonName;
+  const actorScene = { at, scr, NEAR, F, w, h, W, L, time, alpha, detail, quiet, bark, found, objects, label, reserve, streetLight, breath: SD && SD.breath };
   for (const t of things) {
     if (t.kind === 'walker') { paintWalker(ctx, t, actorScene); continue; }
     if (t.kind === 'perch') {
@@ -1068,10 +1065,15 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       if (box) {
         objects.push([...box, 'Rock pigeon']);
         const [x0, y0, x1, y1] = box, span = x1 - x0;
-        if (!quiet && span > 26 && span < w * .5) redInk.take(x0 - 3, y0 - 4, span + 6, y1 - y0 + 12);
-        const anchor = at(t.u, t.v, t.z + .105);
-        const name = w < 480 ? 'Rock pigeon' : 'Rock pigeon · about 32 cm, wings 60 cm across';
-        if (anchor[2] > NEAR) label(anchor, name, ease((.32 * F / anchor[2] - 13) / 29) * (1 - ease((span / w - .3) / .15)), true);
+        if (!quiet && span > 26 && span < w * .5) reserve(x0 - 3, y0 - 4, span + 6, y1 - y0 + 12);
+        const left = Math.max(0, x0), right = Math.min(w, x1), top = Math.max(0, y0), bottom = Math.min(h, y1);
+        if (!quiet && right > left && bottom > top) {
+          const width = right - left, height = bottom - top;
+          const visible = ease((Math.max(width, height) - 3) / 11) * ease(Math.min(width, height) / 6);
+          const [x, y] = scr(at(t.u, t.v, t.z));
+          const name = w < 480 ? 'Rock pigeon' : 'Rock pigeon · about 32 cm, wings 60 cm across';
+          pigeonName = [clamp(x, left, right), clamp(y, top, bottom), name, visible];
+        }
       }
       continue;
     }
@@ -1082,7 +1084,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       if (box) {
         objects.push([...box, 'Litter basket']);
         const [x0, y0, x1, y1] = box, span = x1 - x0;
-        if (!quiet && span > 20 && span < w * .5) redInk.take(x0 - 3, y0 - 4, span + 6, y1 - y0 + 8);
+        if (!quiet && span > 20 && span < w * .5) reserve(x0 - 3, y0 - 4, span + 6, y1 - y0 + 8);
         const anchor = at(BASKET.u, BASKET.v, BASKET.z + BASKET.height + .06), name = w < 480 ? 'Litter basket' : 'Litter basket · about 84 cm tall';
         // Once the camera has closed on the hand the basket is background: no name.
         if (anchor[2] > NEAR) label(anchor, name, ease((.6 * F / anchor[2] - 20) / 30) * (1 - ease((span / w - .3) / .15)) * (1 - below(W, .8, 1.4)), true);
@@ -1629,7 +1631,13 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   const dot = (1 - below(W, 2e5, 4e5)) * below(W, 6e6, 1.2e7);
   if (dot > .01) { const [x, y] = scr(at(0, 0, 0)); ctx.globalAlpha = alpha * dot; ctx.fillStyle = '#c4fa79'; ctx.beginPath(); ctx.arc(x, y, 2.4, 0, TAU); ctx.fill(); label(at(0, 0, 0), 'New York City', dot); }
   ctx.restore();
-  if (!quiet) for (const l of labels) tag(ctx, l[0], l[1], l[2], l[3] * alpha, w);
+  if (!quiet) {
+    // The walker and basket can overlap the bird in projection. Their bounding rectangles
+    // include empty space, so place the bird's name before reserving those silhouettes.
+    if (pigeonName) tag(ctx, pigeonName[0], pigeonName[1], pigeonName[2], pigeonName[3] * alpha, w);
+    for (const rect of silhouettes) redInk.take(...rect);
+    for (const l of labels) tag(ctx, l[0], l[1], l[2], l[3] * alpha, w);
+  }
   // What is under a point of the frame: a drawn object, else the county or state on the ground.
   found.pick = (x, y) => {
     for (let i = objects.length - 1; i >= 0; i--) { const o = objects[i]; if (x >= o[0] && x <= o[2] && y >= o[1] && y <= o[3]) return o[4]; }

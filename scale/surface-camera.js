@@ -64,9 +64,15 @@ function keepApproachSide(orbit, surface, nextOrbit, nextSurface) {
 
 export class SurfaceCamera {
   constructor() { this.reset(); }
-  reset() { this.orbit = identity(); this.heading = 0; this.lean = LEAN; }
+  reset() { this.orbit = identity(); this.heading = 0; this.lean = LEAN; this.handYaw = 0; this.handPitch = 0; }
 
   turn(dx, dy, width) {
+    // Sliding round the focused spot on the hand stays on its outward hemisphere.
+    const hand = progress(width, .65, .12) * progress(width, 7e-6, 22e-6);
+    this.handYaw = clamp(this.handYaw + dx * .005 * hand, -.53, .53);
+    this.handPitch = clamp(this.handPitch + dy * .005 * hand, -.42, .42);
+    if (hand === 1) return;
+    dx *= 1 - hand; dy *= 1 - hand;
     const ground = surfaceWeight(width);
     const previousSurface = ground > 0 && ground < 1 ? this.streetView(width) : null;
     if (ground > 0) {
@@ -83,6 +89,21 @@ export class SurfaceCamera {
     const y = normalize(r[1].map((v, i) => v - dot * x[i]));
     const nextOrbit = [x, y, [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]]];
     this.orbit = previousSurface ? keepApproachSide(this.orbit, previousSurface, nextOrbit, this.streetView(width)) : nextOrbit;
+  }
+
+  // The tangent frame is level on screen when seen head-on. Its third axis points
+  // into the tissue, in the same east/south/down coordinates as the street lens.
+  handView(width, outward) {
+    const into = [-outward[0], outward[1], outward[2]];
+    const h = Math.hypot(into[0], into[1]) || 1;
+    const right = [-into[1] / h, into[0] / h, 0];
+    const down = [-into[2] * right[1], into[2] * right[0], h];
+    const face = [right, down, into];
+    const a = this.handYaw, b = this.handPitch;
+    const yaw = [[Math.cos(a), 0, -Math.sin(a)], [0, 1, 0], [Math.sin(a), 0, Math.cos(a)]];
+    const pitch = [[1, 0, 0], [0, Math.cos(b), -Math.sin(b)], [0, Math.sin(b), Math.cos(b)]];
+    const local = product(pitch, yaw), weight = progress(width, .65, .12);
+    return { street: blend(this.streetView(width), product(local, face), weight), local };
   }
 
   streetView(width) {

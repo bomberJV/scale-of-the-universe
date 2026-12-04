@@ -61,4 +61,22 @@ module.exports = async function checkStreetFigures(page, mobile, stop) {
       await page.evaluate(() => { window.restoreBarkProbe(); delete window.restoreBarkProbe; delete window.barkDraws; });
     }
   }
+  // A projected rectangle around the walker overlaps the perched bird on a phone.
+  // Follow the lettering itself so this catches a missing label as well as a misdirected press.
+  await page.evaluate(() => {
+    const ctx = document.querySelector('#view').getContext('2d'), fill = ctx.fillText;
+    ctx.fillText = function (text, x, y, ...rest) {
+      if (/^ROCK PIGEON\b/.test(text) && this.globalAlpha > .6 && document.querySelector('#here').textContent === 'Rock pigeon') {
+        window.pigeonCaption = { x: x + 10, y };
+        ctx.fillText = fill;
+      }
+      return fill.call(this, text, x, y, ...rest);
+    };
+  });
+  await stop('Rock pigeon');
+  const caption = await (await page.waitForFunction(() => window.pigeonCaption)).jsonValue();
+  if (mobile) await view.tap({ position: caption }); else await view.click({ position: caption });
+  await page.locator('#note.open').waitFor();
+  assert.equal(await page.locator('#note-title').textContent(), 'Rock pigeon');
+  await page.locator('#note-close').click();
 };

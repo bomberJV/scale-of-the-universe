@@ -146,6 +146,30 @@ test('the main path follows chromosome 2 and the pore is a separate view at the 
   }
 });
 
+test('the visible neighboring histone cores keep their material through the DNA approach', () => {
+  sizes.layout({ chrome: 0 });
+  const sample = width => {
+    const alphas = [];
+    const ctx = new Proxy({ globalAlpha: 1 }, { get(obj,key) {
+      if (key === 'createRadialGradient') return () => ({
+        addColorStop(stop, color) {
+          if (stop === .55 && color === '#b3896a') alphas.push(obj.globalAlpha);
+        },
+      });
+      return obj[key] ?? any();
+    }});
+    ink.begin();
+    sizes.zoom(ctx,386,443,width,0,null,{explorer:true,only:['nucleosome'],measured:[]});
+    return alphas.filter(alpha => alpha >= .95).length;
+  };
+  const widths = [77e-9, 44e-9, 22e-9];
+  const counts = widths.map(sample);
+  assert.deepEqual(widths.toReversed().map(sample).reverse(), counts);
+  for (const [i,count] of counts.entries()) {
+    assert.ok(count >= 2, 'only ' + count + ' solid histone cores at ' + widths[i] + ' m');
+  }
+});
+
 test('both ends of the selected chromosome loop meet its molecular chain through zoom and rotation', () => {
   const distance = (a,b) => Math.hypot(a[0]-b[0],a[1]-b[1]);
   for (const [w,h,turn] of [[920,610,null],[350,520,[0,0,1,0,1,0,-1,0,0]]]) {

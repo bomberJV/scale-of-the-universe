@@ -62,7 +62,11 @@ export function handFrame(actor) {
   return { a, b, n, elbow, at: (x, y, zn) => [0, 1, 2].map(i => hand[i] + a[i] * x + b[i] * y + n[i] * zn) };
 }
 // The middle of the back of his hand, on the skin, in street coordinates (u, v, height).
-export const handPoint = actor => handFrame(actor).at(-.036, 0, DORSUM_TOP(-.036, 0));
+export const handPoint = actor => handFrame(actor).at(...DIVE);
+export function handNormal(actor) {
+  const { a, b, n } = handFrame(actor), [, , , nx, ny, nz] = DIVE_ROUND[0];
+  return n.map((z, i) => a[i] * nx + b[i] * ny + z * nz);
+}
 
 // ── a small painter for lit meshes ──────────────────────────────────────────────────────────
 // Light in the street at night: the lamps and screens above and toward the camera's usual side
@@ -310,8 +314,7 @@ function tri(ctx, L, css, ax, ay, bx, by, cx, cy, ka, kb, kc) {
 }
 // The skin's furrows as a repeating tile in the hand's own millimeters, mapped onto a quad by
 // the affine map through three of its corners, so the pattern stays on the skin as it turns.
-// Furrows in three directions 0.45 mm apart (normals at 30, 90 and 150 degrees), the tile cut so
-// each family repeats exactly; a pale rim beside each furrow, and the odd pore.
+// Branching microrelief about half a millimeter apart, with a pale rim beside each furrow.
 const TILE = [18 * .45 / .866, 16 * .45];
 let skinTile = null;
 function tilePattern(ctx) {
@@ -320,23 +323,23 @@ function tilePattern(ctx) {
   if (typeof document === 'undefined') return skinTile;
   const c = document.createElement('canvas'), W = Math.round(TILE[0] * 30), Hh = Math.round(TILE[1] * 30); c.width = W; c.height = Hh;
   const g = c.getContext('2d'); if (!g) return skinTile;
-  const k = W / TILE[0], gap = .45 * k;
+  // Unequal plateaus separated by branching primary and secondary furrows. Wrap
+  // the node jitter so each seam meets its neighbor when the tile repeats.
+  const cols = 17, rows = 14;
+  const noise = (i, j, key) => hash((i % cols + cols) % cols + 711 * key, (j % rows + rows) % rows);
+  const node = (i, j) => [(i + .29 * Math.sin(j * TAU / rows) + .62 * (noise(i,j,1) - .5) + .45 * (j & 1)) * W / cols,
+    (j + .35 * Math.sin(i * TAU / cols) + .55 * (noise(i,j,2) - .5)) * Hh / rows];
   g.lineCap = 'round';
-  for (const [ang, ink, wd, al, shift] of [[Math.PI / 6, '#ecc3a6', 1.1, .5, .07], [Math.PI / 2, '#ecc3a6', 1.1, .45, .07], [5 * Math.PI / 6, '#ecc3a6', 1, .4, .07], [Math.PI / 6, '#8f5e48', 1.3, .55, 0], [Math.PI / 2, '#8f5e48', 1.25, .5, 0], [5 * Math.PI / 6, '#8f5e48', 1.15, .42, 0]]) {
-    const nx = Math.cos(ang), ny = Math.sin(ang), dx = -ny, dy = nx;
-    g.strokeStyle = ink;
-    for (let n = -30; n <= 30; n++) {
-      const strength = n % 2 ? .7 : 1;
-      g.globalAlpha = al * strength; g.lineWidth = wd * (.7 + .5 * strength);
-      g.beginPath();
-      for (let q = -30; q <= 30; q++) {
-        const along = q * gap * .6, off = (n + shift) * gap;
-        let x = nx * off + dx * along, y = ny * off + dy * along;
-        const wob = gap * .12 * Math.sin(TAU * (x / W * 2 + y / Hh * 3)) + gap * .08 * Math.sin(TAU * (x / W * 5 - y / Hh * 2));
-        x += nx * wob + W / 2; y += ny * wob + Hh / 2;
-        if (q === -30) g.moveTo(x, y); else g.lineTo(x, y);
+  for (let j = -1; j <= rows; j++) for (let i = -1; i <= cols; i++) {
+    const p = node(i,j), right = node(i+1,j), below = node(i,j+1);
+    for (const [q,strength] of [[right,.36 + .58 * noise(i,j,3)], [below,.28 + .48 * noise(i,j,4)],
+      [node(i + (j & 1 ? 1 : -1), j+1), .05 + .32 * noise(i,j,5)]]) {
+      const dx = q[0]-p[0], dy = q[1]-p[1], bend = .2 * (noise(i,j,6)-.5);
+      const mx = (p[0]+q[0])/2 - dy*bend, my = (p[1]+q[1])/2 + dx*bend;
+      for (const [offset,color,alpha,width] of [[.85,'#ffe4c8',.43,1.3],[0,'#855441',.25,2.1],[0,'#744a3c',.36,.8]]) {
+        g.strokeStyle = color; g.globalAlpha = alpha * strength; g.lineWidth = width * (.7 + strength);
+        g.beginPath(); g.moveTo(p[0]+offset,p[1]+offset); g.quadraticCurveTo(mx+offset,my+offset,q[0]+offset,q[1]+offset); g.stroke();
       }
-      g.stroke();
     }
   }
   // Openings of sweat glands, about 0.05 mm across, a few per square millimeter on the back of the hand.
@@ -717,7 +720,7 @@ function handDetail(pt, H, parts, px, mirror, veins = 1, furrows = 1) {
     for (let q = 1; q < path0.length; q++) for (let r = 0; r < 5; r++) { const g = r / 5, a = path0[q - 1], b = path0[q]; path.push(dorsumST(lerp(a[0], b[0], g), lerp(a[1], b[1], g) + .0008 * Math.sin(q * 2 + r))); }
     path.push(dorsumST(...path0[path0.length - 1]));
     if (veins <= 0) continue;
-    drawOn(pt, dorsum, path, { ink: '#8393ac', alpha: .12 * fine * veins, width: wid(.0026, 1) });
+    drawOn(pt, dorsum, path, { ink: '#8393ac', alpha: .058 * fine * veins, width: wid(.0024, 1) });
     drawOn(pt, dorsum, path.map(([s, t]) => [s, t - .006]), { ink: '#f3cdb0', alpha: .035 * fine * veins, width: wid(.001, 1) });
   }
   // Fine hairs on the back of the hand, lying distally and toward the little finger's side,
@@ -733,16 +736,10 @@ function handDetail(pt, H, parts, px, mirror, veins = 1, furrows = 1) {
   // The skin's surface: shallow furrows in three directions, about 0.45 mm apart, making the
   // small diamonds seen on the back of a hand (microrelief; Lagarde and others, Skin Res.
   // Technol. 2005), painted into the back of the hand's own quads as a texture.
-  dorsum.texAlpha = ease((px - 900) / 1400) * furrows;
+  dorsum.texAlpha = ease((px - 180) / 620) * furrows;
 }
-// lead: the hand the explorer goes into. Its skin evens out to the skin's tone as the frame closes
-// on it (light.even.flat), by where each point will be in the frame that is 6 cm on its shorter
-// side, the camera having come down its line of sight to the point it goes in at: wholly within a
-// reach of that frame's middle, not at all 1.6 of its half-diagonals beyond the reach, the reach
-// growing from nothing to 1.2 half-diagonals. So all of the hand that will be in that frame is
-// the tone by then, however the view is turned; what will be out of it (the knuckles, the
-// fingers) keeps most of its shading while it is in the frame; and no point evens out in fewer
-// than six steps of the zoom. Its veins, which the skin's own drawing does not have, fade with it.
+// The normal lighting remains across the knuckles while the small central patch
+// exposed to the microscope settles to its tone.
 function paintHand(pt, H, poseName, mirror, sleeve, lead = false) {
   const fr = pt.frame(H.origin, H.a, H.b, H.n), c = pt.cam(fr, [-.03, 0, .01]), px = pt.px(c, .19);
   if (px < 1.2) return null;
@@ -756,7 +753,7 @@ function paintHand(pt, H, poseName, mirror, sleeve, lead = false) {
   if (even) {
     // The point the explorer goes in at, in the camera; the camera's distance from it in that last
     // frame (city.js lensFor); and pixels there for a half-diagonal of the frame.
-    const D = pt.cam(fr, DIVE), wide = .06 * Math.max(1, pt.w / pt.h);
+    const D = pt.cam(fr, DIVE), wide = .006 * Math.max(1, pt.w / pt.h);
     skin = { ...SKIN_MAT, flat: { x: D[0], y: D[1], z: D[2], d: wide * pt.F / pt.w, k: pt.F / (Math.hypot(pt.w, pt.h) / 2), band, reach: (1.2 + band) * even, to: pt.even.tone } };
   }
   pt.mesh(fr, parts.dorsum, skin);
@@ -1202,6 +1199,13 @@ function paintClothes(pt, B, arms, tall) {
   }
 }
 
+// Once the hand fills the frame, draw just its curved, lit, textured surface.
+export function drawLeadHand(ctx, actor, at, near, focal, w, h) {
+  const pt = new Painter(at, w, h, focal, near), H = handFrame(actor);
+  H.origin = actor.hand; pt.gain = exposure(pt, actor);
+  paintHand(pt, H, 'fist', 1, false, true);
+  pt.flush(ctx, 1);
+}
 // The whole walker. Returns his box on screen, or null when none of him is in view.
 export function drawWalker(ctx, actor, at, scr, near, focal, w, h, alpha) {
   const { u, v, z, sway } = actor, pt = new Painter(at, w, h, focal, near);

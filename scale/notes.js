@@ -33,8 +33,8 @@ export const NOTES = {
     'This comparison uses a full wavelength. The collider and cosmic-ray markers use a reduced wavelength, smaller by a factor of 2π.'
   ], [['NIST · CODATA fundamental constants', 'https://physics.nist.gov/cuu/pdf/JPCRD2022CODATA.pdf']]),
   'reference radius': N('Reference radius', 'Distance ruler', [
-    'Each dotted sphere marks a fixed power of ten in meters. From its center to its rim is one radius. Follow a rim as you zoom and the same distance covers more of the screen.',
-    'A solid green shell marks a measured or derived reference. Blue dashed shells mark lengths chosen for a hypothesis or calculated from its assumed parameters. The gold shell is the Planck length.'
+    'Each dotted circle marks a fixed power of ten in meters. From its center to its rim is one radius. Follow a rim as you zoom and the same distance covers more of the screen.',
+    'A solid green ring marks a measured or derived reference. Blue dashed rings mark lengths chosen for a hypothesis or calculated from its assumed parameters. The gold ring marks the Planck length.'
   ]),
   'smallest change ligo detects in its 4 km arms': N('LIGO’s smallest change', 'Measured', ['LIGO, the gravitational-wave observatory, measures its 4 km arms with laser light. A passing gravitational wave changes their length by about 10⁻¹⁹ m, around a ten-thousandth of the width of a proton, and LIGO detects that change. It is a measured length, not an object.'], [wiki('LIGO')]),
   'a neutrino\'s target at 1 gev': N('A neutrino’s target', 'Measured', ['Neutrinos pass through almost everything. How likely one is to hit is given as a cross-section, an area: at 1 GeV, about 0.7 × 10⁻³⁸ cm² for each proton or neutron, measured at accelerator neutrino beams. As a disc, that is about 5 × 10⁻²² m in radius. It says how rarely neutrinos interact, not how big anything is.'], [wiki('Neutrino')]),

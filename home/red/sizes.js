@@ -1549,7 +1549,6 @@ const redSizes = (() => {
     nucleosomes.forEach((n, k) => { coil(n); if (k < nucleosomes.length - 1) line(k === target ? [-LINKER, 0, 0] : exitOf(n), k === target ? [LINKER, 0, 0] : entryOf(nucleosomes[k + 1]), k === target); });
     const rr = seeded(5); path.forEach((s, i) => {
       s.s=i*.34; s.base=Math.floor(rr()*4);
-      s.fromCore=Math.hypot(...sub(s.p,n2.c));
     });
     // The pair the zoom goes into: the base pair at the middle of the measured stretch.
     let middle = 0; path.forEach((s, i) => { if (s.mine && Math.abs(s.p[0]) < Math.abs(path[middle].p[0]) + (path[middle].mine ? 0 : 1e9)) middle = i; });
@@ -1620,10 +1619,10 @@ const redSizes = (() => {
       }
       flanks.push(pts);
     }
-    // Resolve both flanks into beads as well. The central stretch has an explicit
-    // base-pair path; these more distant histones give its packing some context.
+    // Resolve the selected loop and the five flanking loops into core-and-DNA beads.
+    // The central stretch has the explicit base-pair path.
     const beads = [];
-    for(const pts of [approach,departure]) {
+    for(const pts of [approach,departure,...flanks]) {
       let next=12;
       for(let i=1;i<pts.length;i++) {
         const d=sub(pts[i],pts[i-1]), length=Math.hypot(...d), along=unit(d);
@@ -1635,7 +1634,7 @@ const redSizes = (() => {
             const t=j/20, angle=t*TAU*1.65;
             wrap.push(add(c,add(times(along,(t-.5)*4),add(times(x,4.3*Math.cos(angle)),times(y,4.3*Math.sin(angle))))));
           }
-          beads.push({c,wrap}); next+=18+5*hash(i,beads.length);
+          beads.push({c,wrap,flank:flanks.includes(pts)}); next+=18+5*hash(i,beads.length);
         }
         next-=length;
       }
@@ -1712,6 +1711,43 @@ const redSizes = (() => {
     const pen = sprite.getContext('2d'), g = pen.createRadialGradient(16, 16, 0, 16, 16, 16);
     g.addColorStop(0, ink); g.addColorStop(.5, ink + 'e0'); g.addColorStop(.8, ink + '48'); g.addColorStop(1, ink + '00');
     pen.fillStyle = g; pen.fillRect(0, 0, 32, 32); grainSprites.set(ink, sprite); return sprite;
+  }
+  // Once a patch of packed chromatin spans several pixels, show fixed folds in
+  // it. Drawing a translucent radial halo here made the whole arm look defocused.
+  function packedGrain(ink, orientation) {
+    const key = ink + ':' + orientation;
+    let tile = grainSprites.get(key);
+    if (tile) return tile;
+    tile = document.createElement('canvas'); tile.width = tile.height = 32;
+    const c = tile.getContext('2d');
+    c.translate(16,16); c.rotate(orientation*Math.PI*.37);
+    const rnd = seeded(77+orientation), points = [];
+    for (let i=0;i<9;i++) {
+      const a = i*TAU/9, r = 10+4*rnd();
+      points.push([r*Math.cos(a),.8*r*Math.sin(a)]);
+    }
+    const neutral = hexMix(ink,'#554a43',.70);
+    const light = c.createLinearGradient(-5,-9,5,11);
+    light.addColorStop(0,tone(neutral,.10)); light.addColorStop(.6,neutral);
+    light.addColorStop(1,tone(neutral,-.22));
+    const last = points[points.length-1], first = points[0];
+    c.beginPath(); c.moveTo((last[0]+first[0])/2,(last[1]+first[1])/2);
+    for (let i=0;i<points.length;i++) {
+      const a = points[i], b = points[(i+1)%points.length];
+      c.quadraticCurveTo(a[0],a[1],(a[0]+b[0])/2,(a[1]+b[1])/2);
+    }
+    c.fillStyle = light; c.fill(); c.clip();
+    // Fine surface markings break up the density without assigning separate
+    // particles or a repeated ring shape to the otherwise unresolved packing.
+    c.lineCap = 'round'; c.lineWidth = 1.4;
+    for (let i=0;i<14;i++) {
+      const x = 23*rnd()-11, y = 20*rnd()-10;
+      c.strokeStyle = tone(neutral,i%2 ? -.15 : .13);
+      c.beginPath(); c.moveTo(x,y);
+      c.quadraticCurveTo(x+2,y-2,x+3+rnd()*2,y-1); c.stroke();
+    }
+    grainSprites.set(key,tile);
+    return tile;
   }
   // A tile of mottled chromatin: soft granules of four tones, about 9 px apart, wrapping round
   // its edges, for the chromatids too many and too far to cover in granules of their own.
@@ -1851,17 +1887,14 @@ const redSizes = (() => {
       const shade = .28 + .42 * f + .3 * (G[k + 3] * light[0] + G[k + 4] * light[1] + G[k + 5] * light[2]) + .38 * (G[k + 6] - .5), tone = shade < .3 ? 0 : shade < .58 ? 1 : shade < .86 ? 2 : 3;
       const m = TUBE_GRAIN_N[tone]; if (m >= 4096) continue; const list = TUBE_GRAINS[tone]; list[m * 3] = q[0]; list[m * 3 + 1] = q[1]; list[m * 3 + 2] = r; TUBE_GRAIN_N[tone] = m + 1;
     }
-    // Each granule a small disc of its tone (a square while it is under two pixels), the tones in
-    // three rounds, each in another order, so that none always lies over the others: while they
-    // are a few pixels across, a soft sprite for each costs five times as much to draw and looks
-    // no different. Closer in, where a granule is some ten pixels across and its soft edge
-    // shows, each is the soft sprite again; between the two, both, one fading into the other.
-    const softer = ease((sr - 4.2) / 1.6), inks = softer > .01 ? pal.grain.map(grainSprite) : null;
+    // Below four pixels a granule is a small disc. As a patch resolves, replace
+    // that disc with its surface texture, keeping the same position and tone.
+    const fineSurface = ease((sr - 4.2) / 1.6), inks = fineSurface > .01 ? pal.grain.map(packedGrain) : null;
     for (let round = 0; round < 3; round++) for (let n = 0; n < 4; n++) {
       const tone = GRAIN_ROUNDS[round][n], list = TUBE_GRAINS[tone], m = TUBE_GRAIN_N[tone];
-      if (softer < .99) { ctx.globalAlpha = a * grains * fine * .86 * (1 - softer); ctx.fillStyle = pal.grain[tone];
+      if (fineSurface < .99) { ctx.globalAlpha = a * grains * fine * .86 * (1 - fineSurface); ctx.fillStyle = pal.grain[tone];
         for (let j = round; j < m; j += 3) { const x = list[j * 3], y = list[j * 3 + 1], r = list[j * 3 + 2] * .64; if (r < 1.1) ctx.fillRect(x - r * .9, y - r * .9, r * 1.8, r * 1.8); else { ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill(); } } }
-      if (inks) { ctx.globalAlpha = a * grains * fine * softer; const ink = inks[tone];
+      if (inks) { ctx.globalAlpha = a * grains * fine * fineSurface; const ink = inks[tone];
         for (let j = round; j < m; j += 3) { const r = list[j * 3 + 2]; ctx.drawImage(ink, list[j * 3] - r, list[j * 3 + 1] - r, 2 * r, 2 * r); } }
     }
   }
@@ -1907,11 +1940,11 @@ const redSizes = (() => {
     // plate, once the dividing cell is some tens of pixels across.
     // (It shows with the other chromosomes, as the plane in focus reaches the dividing cell: see mitosis.)
     const S = view.S, focal = depthOf(view.C), stage = narrowing(S,90e-6,40e-6)*plateShows(focal,B.px*6250);
-    if (stage<.008 || S<55e-9) return;
+    if (stage<.008 || S<4e-9) return;
     B = lifted(B,view,(MCELL+.5)*1e3*(1-narrowing(S,1.6e-6,700e-9)));
     // Closing on the loop, the chromatid's solid body goes first and leaves its granules, the
     // packed chromatin, which thin out round the loop as the frame reaches it.
-    const solid = stage*(1-narrowing(S,2.3e-6,700e-9)), grains = stage*(1-narrowing(S,1.5e-6,330e-9))**1.3;
+    const solid = stage*(1-narrowing(S,1.4e-6,370e-9)), grains = stage*(1-narrowing(S,780e-9,160e-9));
     if (grains>.009) {
       const C = B.as(1), names = between(S,12.3e-6,9.4e-6,3.1e-6,1.65e-6);
       // Granules a few pixels apart, down to about 20 nm (packed nucleosome fibres) close in,
@@ -1930,17 +1963,40 @@ const redSizes = (() => {
       C.name(chromosome.armCentre,'Sister chromatid · long arm',
         {focus:between(S,8.4e-6,5.4e-6,.95e-6,.48e-6),size:1.4e-6,leader:true});
     }
-    const F = B.as(stage*(1-narrowing(S,150e-9,56e-9)));
+    const F = B.as(stage*(1-narrowing(S,13e-9,4e-9)));
     const detail = narrowing(S,2.3e-6,450e-9);
-    for(const pts of chromosome.flanks) F.l(pts,7,'#b89989',{alpha:.48*detail,min:.7});
     const loopWidth=1-narrowing(S,660e-9,150e-9);
-    for (const pts of [chromosome.approach,chromosome.departure]) {
-      F.l(pts,6+11*loopWidth,'#d68b50',{alpha:.28,min:1.4});
-      F.l(pts,2.3+3.2*loopWidth,'#ffce82',{min:1.1});
+    // A long flank can cross the screen in projection while lying well beyond the
+    // current slice of the chromosome. Section its individual segments in depth.
+    const nm = S / 1e-9;
+    const halfDepth = nm*mix(1.65,.57,narrowing(S,85e-9,27e-9));
+    const inSlab = z => 1-ease((Math.abs(z)-halfDepth)/(nm*.45));
+    function loopStroke(pts, width, color, alpha, min) {
+      if (nm >= 350) { F.l(pts,width,color,{alpha,min}); return; }
+      const slice = narrowing(S,350e-9,180e-9);
+      let z0 = F.pl.v(pts[0])[2]*1e9;
+      for (let i=1;i<pts.length;i++) {
+        const z1 = F.pl.v(pts[i])[2]*1e9;
+        const strength = alpha*mix(1,inSlab((z0+z1)*.5),slice);
+        z0 = z1;
+        if (strength > .005) F.l([pts[i-1],pts[i]],width,color,{alpha:strength,min});
+      }
     }
-    if(detail>.015) for(const {c,wrap} of chromosome.beads) {
-      F.e(c,[3.5,3.5,3],'#af7e66',{alpha:detail});
-      F.l(wrap,1.75,'#ffe0a7',{alpha:detail,min:.65});
+    for (const pts of chromosome.flanks) {
+      loopStroke(pts,6+9*loopWidth,'#ae7857',detail*.68,1.2);
+      loopStroke(pts,2+3*loopWidth,'#e1b689',detail,.85);
+    }
+    for (const pts of [chromosome.approach,chromosome.departure]) {
+      loopStroke(pts,6+11*loopWidth,'#d68b50',.28,1.4);
+      loopStroke(pts,2.3+3.2*loopWidth,'#ffce82',1,1.1);
+    }
+    if(detail>.015) for(const {c,wrap,flank} of chromosome.beads) {
+      const [x,y,z,perspective] = F.pl.s(c), pad = 7*F.px*perspective;
+      if (x < -pad || y < -pad || x > view.w+pad || y > view.h+pad) continue;
+      const alpha=detail*mix(1,inSlab(z*1e9),narrowing(S,350e-9,180e-9));
+      if (alpha < .005) continue;
+      F.e(c,[3.5,3.5,3],flank?'#9f7159':'#af7e66',{alpha});
+      F.l(wrap,1.75,flank?'#e9c399':'#ffe0a7',{alpha,min:.65});
     }
     const coarse = 1-narrowing(S,370e-9,92e-9);
     if(coarse>.008) F.l(chromosome.backbone,3.1,'#ffdd97',{alpha:coarse,min:1.25});
@@ -1952,21 +2008,30 @@ const redSizes = (() => {
   const strandAt = (s, k) => { const u = s.s / 3.4 * TAU + k * 2.4; return add(s.p, add(times(s.a, Math.cos(u) * .95), times(s.b, Math.sin(u) * .95))); };
   function chromatin(B, t, view) {
     if (view.explorer) condensedChromosome(B,view);
-    const S = view.S, a = narrowing(S,330e-9,140e-9)*(view.explorer ? 1-view.poreFocus : 1);
+    const S = view.S, a = narrowing(S,view.explorer ? 550e-9 : 330e-9,view.explorer ? 220e-9 : 140e-9)*(view.explorer ? 1-view.poreFocus : 1);
     if (a < .01) return;
     // On the card (FULL) every base pair is a shaded rod as soon as it is half a pixel long.
     const cores = a * presence(SIZES.nucleosome, S, [12, 30]), strands = a * presence(SIZES.dna, S, [1, 3]), detail = FULL ? ease((B.px * .34 - .3) / .4) : ease((B.px - 6) / 6);
-    // At the DNA itself, the rest steps back; at the base pair, its own atoms take over.
-    // Looking down the helix at the base pair, only its backbone stays round it, faint.
+    if (cores < .005 && strands < .005) return;
+    // At the selected base pair the atomic geometry takes over from the simple rung.
     const pairness = narrowing(S, 5e-9, 2.6e-9), Sn = S / 1e-9;
     const rest = (1 - .86 * narrowing(S, 24e-9, 11e-9)) * (1 - narrowing(S, 4e-9, 2.2e-9)), atoms = narrowing(S, 5e-9, 3e-9);
-    const selected = view.explorer ? narrowing(S,120e-9,43e-9) : 0;
-    const alphaOf = s => s.mine ? 1 : (1-.82*selected*ease((s.fromCore-6)/8))*rest*
-      (1-ease((Math.hypot(...s.p)-2.4*Sn)/(1.6*Sn)));
+    // As the camera turns down the helix, section the material in front of the selected
+    // pair. The section is measured in camera space and turns with the visitor. Intact
+    // neighbors within it retain their color, right up to the edge of the frame.
+    const front = mix(1.5*Sn, .16, pairness), edge = mix(.45*Sn, .16, pairness);
+    const section = (p, radius = 0) => {
+      const z = (B.pl.o[2] + B.pl.A[6]*p[0] + B.pl.A[7]*p[1] + B.pl.A[8]*p[2]) / B.pl.k;
+      return (1-ease((z-radius-front)/edge)) * (1-ease((-z-radius-1.5*Sn)/(.6*Sn)));
+    };
+    const alphaOf = s => view.explorer ? section(s.p) :
+      s.mine ? 1 : rest*(1-ease((Math.hypot(...s.p)-2.4*Sn)/(1.6*Sn)));
+    const strandContext = view.explorer ? 1 : 1-.72*pairness;
     for (const n of CHAIN.nucleosomes) {
-      const coreAlpha=cores*rest*(n.c===CHAIN.cores[1] ? 1 : 1-.82*selected);
+      const coreAlpha=cores*(view.explorer ? section(n.c, 3.3) : rest);
+      if (coreAlpha < .005) continue;
       B.e(n.c, [3.3, 3.3, 2.9], view.explorer ? '#b3896a' : '#7d9cc4', { alpha: coreAlpha });
-      if (view.explorer && cores*rest>.04 && B.px>1) {
+      if (view.explorer && coreAlpha>.04 && B.px>1) {
         const subunit = ease((B.px-1)/4);
         for (let j=0;j<8;j++) {
           const a=(j%4)*TAU/4+(j<4?0:.59);
@@ -1986,7 +2051,7 @@ const redSizes = (() => {
       const bases = ease((B.px * .14 - .6) / .6);
       for (let i = 4; i < path.length; i += 4) {
         const s = path[i]; if (!on(s) && !on(path[i - 4])) continue;
-        const k = alphaOf(s) * (1 - .72 * pairness); if (k < .01) continue;
+        const k = alphaOf(s) * strandContext; if (k < .01) continue;
         const al = B.alpha * strands * detail * k * flat, A = [], Z = [], ink = [];
         for (let j = i - 4; j <= i; j++) { A.push(B.pl.s(strandAt(path[j], 0))); Z.push(B.pl.s(strandAt(path[j], 1))); ink.push(path[j].base); }
         const lw = Math.max(.8, .36 * B.px), bw = Math.max(.5, .14 * B.px);
@@ -2002,13 +2067,26 @@ const redSizes = (() => {
     if (detail > 0 && rods > .01) {
       for (let i = 1; i < path.length; i++) {
         const s = path[i]; if (!on(s)) continue;
-        const own = i === CHAIN.middle, k = alphaOf(s) * (own ? 1 - narrowing(S, 9e-10, 5e-10) : (1 - .72 * pairness) * (1 - narrowing(S, 2.6e-9, 1.6e-9))) * rods; if (k < .01) continue;
+        const own = i === CHAIN.middle;
+        const backing = view.explorer ? 1 : own ? 1-narrowing(S,9e-10,5e-10) : strandContext*(1-narrowing(S,2.6e-9,1.6e-9));
+        const k = alphaOf(s) * backing * rods; if (k < .01) continue;
         const D = B.as(B.alpha * strands * detail * k), pa = strandAt(path[i - 1], 0), qa = strandAt(s, 0), pb = strandAt(path[i - 1], 1), qb = strandAt(s, 1), m = times(add(qa, qb), .5);
-        // Shaded rods for the DNA the zoom goes into; flat lines for the rest, which is faint.
-        const R = s.mine || FULL ? D.k : (p, ra, q, rb, ink) => D.l([p, q], ra * 2, ink, { min: .6 });
-        R(pa, .18, qa, .18, '#9fd0ff'); R(pb, .18, qb, .18, '#ff9d8a');
-        if ((own && atoms > .3) || (!own && pairness > .6)) continue;   // that pair is drawn atom by atom (pair())
-        R(qa, .07, m, .07, BASE_INKS[s.base]); R(m, .07, qb, .07, BASE_INKS[3 - s.base]);
+        // Keep the draw count bounded on phones. Both paths use the same widths and opacity.
+        const rod = (p, q, radius, ink, alpha = 1) => {
+          if (s.mine || FULL) D.k(p,radius,q,radius,ink,{alpha});
+          else D.l([p,q],2*radius,ink,{min:.6,alpha});
+        };
+        const skeletal = view.explorer ? atoms : 0;
+        const backboneRadius = mix(.18,.077,skeletal);
+        rod(pa,qa,backboneRadius,'#9fd0ff'); rod(pb,qb,backboneRadius,'#ff9d8a');
+        // The selected rung resolves into its measured atomic model. Adjacent rungs stay.
+        if (!own && skeletal > .005) {
+          for (const ring of baseRings(s)) D.l(ring,.031,'#73868b',{min:.6,alpha:skeletal});
+        }
+        const rung = own ? 1-atoms : view.explorer ? 1-skeletal : 1-pairness;
+        if (rung < .01) continue;
+        rod(qa,m,.07,BASE_INKS[s.base],rung);
+        rod(m,qb,.07,BASE_INKS[3-s.base],rung);
       }
     }
     const n2 = CHAIN.cores[1];
@@ -2044,13 +2122,26 @@ const redSizes = (() => {
   const BONDS = (() => { const out = []; for (const base of [ADENINE, THYMINE]) for (let i = 0; i < base.length; i++) for (let j = i + 1; j < base.length; j++) if (Math.hypot(base[i][1] - base[j][1], base[i][2] - base[j][2]) < 1.62) out.push([base[i], base[j]]); out.push([N3T, H3], [N6A, H61]); return out; })();
   // The pair's frame in the chain's nanometers: y toward adenine's backbone, x toward the
   // major groove, z along the helix; its origin on the helix's axis.
-  const PAIR = (() => {
-    const s = CHAIN.path[CHAIN.middle], P1 = strandAt(s, 0), P2 = strandAt(s, 1), M = times(add(P1, P2), .5);
+  function baseFrame(s) {
+    const P1 = strandAt(s, 0), P2 = strandAt(s, 1), M = times(add(P1, P2), .5);
     let Y = sub(P1, P2); Y = unit(sub(Y, times(s.t, dot(Y, s.t))));
     let X = sub(s.p, M); X = unit(sub(sub(X, times(s.t, dot(X, s.t))), times(Y, dot(X, Y))));
     const rot = columns(X, Y, cross(X, Y)), at = ([, x, y], z = 0) => add(s.p, apply(rot, [x * .1, y * .1, z * .1]));
     return { s, P1, P2, rot, at, X, Y };
-  })();
+  }
+  const PAIR = baseFrame(CHAIN.path[CHAIN.middle]);
+  // The neighboring bases resolve into their common purine and pyrimidine ring
+  // skeletons. Only the selected A–T pair has its substituents and atoms annotated.
+  function baseRings(s) {
+    if (s.rings) return s.rings;
+    const frame = baseFrame(s), sign = s.base < 2 ? 1 : -1;
+    const ring = (atoms,order) => order.map(i => frame.at(['',atoms[i][1],sign*atoms[i][2]]));
+    s.rings = [
+      ring(ADENINE,[1,2,3,4,10,1]), ring(ADENINE,[4,5,7,8,9,10]),
+      ring(THYMINE,[1,2,4,5,7,9,1]),
+    ];
+    return s.rings;
+  }
   // A water molecule beside the pair, in the major groove near adenine's N7 (drawn), in the pair's Å.
   const WATER_AT = [5.2, -1.6, 1.2];
   function pair(B, t, view) {
@@ -2081,7 +2172,7 @@ const redSizes = (() => {
     for (let i = 0; i < dots; i++) { const t = rnd() * TAU, s = -Math.log(1 - rnd() * .97) * r * .38, wob = Math.sin(time * 3 + i) * .02 * r; ctx.fillRect(x + Math.cos(t) * (s + wob), y + Math.sin(t) * (s + wob), 1.1, 1.1); }
   }
   function water(B, t, view) {
-    const S = view.S, show = narrowing(S, 3e-9, 1.8e-9) * presence(SIZES.oxygen * 2, S, [3, 14]); if (show < .01) return;
+    const S = view.S, show = narrowing(S, view.explorer ? 5e-9 : 3e-9, view.explorer ? 2.8e-9 : 1.8e-9) * presence(SIZES.oxygen * 2, S, [3, 14]); if (show < .01) return;
     const rO = SIZES.oxygen / 1e-12 * B.px, rH = SIZES.hydrogen / 1e-12 * B.px, wash = 1 - .7 * ease((rO * 1.25 - view.w) / view.w);
     B.cloud([0, 0, 0], rO / B.px, B.alpha * show, 70, t, '#9fd0ff', wash, 360);
     H_AT.forEach((p, k) => B.cloud(p, rH / B.px, B.alpha * show * .8, 80 + k, t, '#ffd0c4', wash, 360, -40));
@@ -2098,24 +2189,34 @@ const redSizes = (() => {
       B.name([0, 210, 0], 'Water molecule · H₂O', { focus: B.focus * show });
     }
   }
-  // The water round the DNA, one molecule deep: as many as a slab 0.31 nm thick holds, at their
-  // true size; where each is and how it is turned, drawn. Not inside the DNA.
+  // A 0.31 nm slab of water around the helix. Its oxygen positions are fixed in the
+  // base pair's frame, so pushing the camera closer crops the same molecules.
+  const hydration = (() => {
+    const molecules = [], step = 1e12 / Math.sqrt(WATER * 310e-12), rnd = seeded(41);
+    const water = WATER_AT.map(x => x * 100);
+    for (let i = -16; i <= 16; i++) for (let j = -16; j <= 16; j++) {
+      const p = [(i + .65*(rnd()-.5))*step, (j + .65*(rnd()-.5))*step, (rnd()-.5)*310];
+      if (Math.hypot(p[0],p[1]) < 1200 || Math.hypot(...sub(p,water)) < 330) continue;
+      molecules.push({p,spin:rnd()*TAU,tilt:rnd()*Math.PI,speed:(rnd()-.5)*.8});
+    }
+    return molecules;
+  })();
   function liquid(items, view, time) {
-    const S = view.S, show = between(S, 2.6e-9, 1.5e-9, 2.4e-10, 1.4e-10); if (show < .01) return;
-    const P = THINGS[index.pair], pos = add(P.pos, apply(P.rot, times(PAIR.s.p, 1e-9))), rot = mul(P.rot, PAIR.rot), pl = placed(view, pos, rot, 1e-12), here = pl.local(view.C);
-    const X = view.W / 1e-12 * .75, Y = X * view.h / view.w, Z = 155, water = [WATER_AT[0] * 100, WATER_AT[1] * 100, WATER_AT[2] * 100];
-    // (As many as the slab holds, fractions too: the last one comes in as the slab grows, and goes as it shrinks, a molecule fading over a tenth of one's worth, never at a step.)
-    const exact = WATER * (2 * X) * (2 * Y) * (2 * Z) * 1e-36, all = Math.ceil(exact), count = FULL ? all : Math.min(400, all), r = seeded(41);
+    const S = view.S, show = between(S,4.2e-9,2.4e-9,2.4e-10,1.4e-10);
+    if (show < .01) return;
+    const P = THINGS[index.pair], pos = add(P.pos,apply(P.rot,times(PAIR.s.p,1e-9)));
+    const pl = placed(view,pos,mul(P.rot,PAIR.rot),1e-12);
     const rO = SIZES.oxygen / 1e-12 * pl.px, rH = SIZES.hydrogen / 1e-12 * pl.px;
-    for (let i = 0; i < count; i++) {
-      const p = [here[0] + (r() - .5) * 2 * X, here[1] + (r() - .5) * 2 * Y, (r() - .5) * 2 * Z], spin = r() * TAU + time * (r() - .5) * .8, tilt = r() * Math.PI;
-      // Not in the DNA (1200 pm round its axis), not over the measured one (330 pm): a molecule drifting to either fades over the last 15% of the way, it does not vanish there.
-      const keep = clamp((exact - i) * 10) * ease((Math.hypot(p[0], p[1]) - 1200) / 180) * ease((Math.hypot(...sub(p, water)) - 330) / 50);
-      if (keep < .01) continue;
-      const q = mul(rotY(spin), rotX(tilt)), atoms = [[p, rO, '#9fd0ff'], ...H_AT.map(h => [add(p, apply(q, h)), rH, '#ffd0c4'])];
-      for (const [c, rad, ink] of atoms) { const s = pl.s(c); if (s[0] < -rad * 2 || s[0] > view.w + rad * 2 || s[1] < -rad * 2 || s[1] > view.h + rad * 2) continue;
-        if (GLZ) items.push({ z: s[2], g: GLZ.glow(times(pl.v(c), view.px), rad * 1.15, ink, show * keep * .35 * 0x90 / 255) });
-        else items.push({ z: s[2], draw: ctx => glow(ctx, s[0], s[1], rad * s[3] * 1.15, ink + '90', show * keep * .35) }); }
+    for (const {p,spin,tilt,speed} of hydration) {
+      const [x,y,,f] = pl.s(p), margin = 250 * pl.px * f;
+      if (x < -margin || x > view.w+margin || y < -margin || y > view.h+margin) continue;
+      const q = mul(rotY(spin+time*speed),rotX(tilt));
+      const atoms = [[p,rO,'#9fd0ff'], ...H_AT.map(h => [add(p,apply(q,h)),rH,'#ffd0c4'])];
+      for (const [c,rad,ink] of atoms) {
+        const s = pl.s(c);
+        if (GLZ) items.push({z:s[2],g:GLZ.glow(times(pl.v(c),view.px),rad*1.15,ink,show*.5*0x90/255)});
+        else items.push({z:s[2],draw:ctx => glow(ctx,s[0],s[1],rad*s[3]*1.15,ink+'90',show*.5)});
+      }
     }
   }
 
@@ -2312,38 +2413,21 @@ const redSizes = (() => {
     const glyph = drawTheory ? quark : show;
     const qr = clamp(Math.min(w, h) * .03, 12, 26);
     if (glyph > .01) { glow(ctx, cx, cy, qr * 3.2, '#ffe6c840', glyph); ball(ctx, cx, cy, qr, KIND_INK.q, glyph); }
-    // Each sphere has a fixed radius in meters. The most legible one gets a name, one
-    // radial dimension and a tap target. Smaller and passing spheres keep their depth.
-    const shortSide = view.S * view.px, marks = models ? explorerMarks(models) : MARKS;
+    const shortSide = view.S * view.px;
     const subjects = referencesAt(view.S, models, shortSide);
-    // Every length is a radius centred on the quark, the hypotheses' too. What a hypothesis
-    // pictures (a curled-up dimension, a string) can't be drawn cleanly inside a sphere, so in
-    // the explorer its picture is passed by on the side at the same size (Brandon, 2026-12-01:
-    // "the radii were centered ... data that couldnt be shown as cleanly that way would be on
-    // the side"): off the line the camera follows, in a direction of its own, at a distance that
-    // grows with its size, so it drifts out of the frame as the zoom goes past it.
-    const aside = m => {
-      if (!models || m.kind !== 't') return [cx, cy];
-      // Golden-angle directions keep neighbouring hypotheses on different sides; 1.3 radii
-      // keeps the line of sight (the frame's centre) just outside each one.
-      const a = Math.log10(m.size) * 2.39996, r = m.size * px;
-      return [cx + Math.cos(a) * r * 1.3, cy + Math.sin(a) * r * 1.3 * .8];
-    };
-    for (const m of marks) {
-      const r = m.size * px, mx = cx, my = cy, side = aside(m);
-      const alpha = show * sphereAlpha(r/shortSide,shortSide), sideAlpha = show * sphereAlpha(r/shortSide*.62,shortSide);
-      if (Math.max(alpha, models && m.kind === 't' ? sideAlpha : 0) < .012) continue;
-      const ink = m.kind === 'p' ? '#e9c79a' : m.kind === 't' ? '#9fc3ff' : m.kind === 'r' ? '#88a9b3' : '#c4fa79';
-      const faint = m.kind === 't', ruler = m.kind === 'r';
+    // The homepage and the approach to the collider retain their spherical references.
+    // Below collider resolution the explorer draws lengths as ruler guides in the next pass.
+    for (const m of MARKS) {
+      if (drawTheory && m.size <= SIZES.collider) continue;
+      const r = m.size * px, mx = cx, my = cy;
+      const alpha = show * sphereAlpha(r/shortSide,shortSide);
+      if (alpha < .012) continue;
+      const ink = m.kind === 'p' ? '#e9c79a' : m.kind === 't' ? '#9fc3ff' : '#c4fa79';
+      const faint = m.kind === 't';
       const body = ctx.createRadialGradient(mx - r * .35, my - r * .4, r * .05, mx, my, r);
-      body.addColorStop(0, ink + (ruler ? '1a' : '28')); body.addColorStop(.82, ink + (ruler ? '09' : '11')); body.addColorStop(1, ink + (ruler ? '2a' : '40'));
+      body.addColorStop(0, ink + '28'); body.addColorStop(.82, ink + '11'); body.addColorStop(1, ink + '40');
       ctx.globalAlpha = alpha; ctx.fillStyle = body; ctx.beginPath(); ctx.arc(mx, my, r, 0, TAU); ctx.fill();
-      if (drawTheory && faint) {
-        const off = models && (side[0] !== cx || side[1] !== cy);
-        if (off) { ctx.save(); ctx.globalAlpha = sideAlpha * .55; ctx.fillStyle = body; ctx.translate(side[0] - cx, side[1] - cy); ctx.beginPath(); ctx.arc(cx, cy, r, 0, TAU); ctx.fill(); ctx.restore(); ctx.globalAlpha = alpha; }
-        drawTheory(ctx, { ...view, cx: side[0], cy: side[1] }, time, visitorTurn, m, off ? sideAlpha : alpha);
-      }
-      ctx.globalAlpha = alpha * (ruler ? .58 : .9); ctx.strokeStyle = ink; ctx.lineWidth = m.kind === 'p' ? 1.5 : faint ? 1.35 : 1; ctx.setLineDash(faint ? [6,4] : ruler ? [2,3] : []);
+      ctx.globalAlpha = alpha * .9; ctx.strokeStyle = ink; ctx.lineWidth = m.kind === 'p' ? 1.5 : faint ? 1.35 : 1; ctx.setLineDash(faint ? [6,4] : []);
       ctx.beginPath(); ctx.arc(mx, my, r, 0, TAU); ctx.stroke();
       ctx.globalAlpha *= .58; ctx.setLineDash([2,5]); ctx.beginPath();
       for (const [i,v] of sphereMeridian.entries()) { const q = turn(v); i ? ctx.lineTo(mx+q[0]*r,my+q[1]*r) : ctx.moveTo(mx+q[0]*r,my+q[1]*r); }
@@ -2352,10 +2436,24 @@ const redSizes = (() => {
     for (const { m, w: share } of subjects) {
       const r = m.size*px, mx = cx, my = cy;
       const alpha = show * sphereAlpha(r/shortSide,shortSide) * share;
-      const e = [mx + r * .7071, my - r * .7071];
-      dims.push({ a:[mx,my], b:e, A:[mx,my], B:e, text:m.figure, alpha, radius:true });
+      let edge = [mx + r * .7071, my - r * .7071];
+      let anchor = [mx - r * .7071, my + r * .7071];
+      if (drawTheory && m.size <= SIZES.collider) {
+        const model = drawTheory(ctx, { ...view, cx, cy }, time, visitorTurn, m, alpha);
+        if (model) {
+          edge = model.edge; anchor = model.anchor;
+        } else {
+          // An unfilled circle measures a length. There is no object at this scale to shade.
+          ctx.globalAlpha = alpha * .72;
+          ctx.strokeStyle = m.kind === 't' ? '#9fc3ff' : m.kind === 'p' ? '#e9c79a' : m.kind === 'r' ? '#88a9b3' : '#c4fa79';
+          ctx.lineWidth = 1.15;
+          ctx.setLineDash(m.kind === 't' ? [6,4] : m.kind === 'r' ? [2,3] : []);
+          ctx.beginPath(); ctx.arc(mx, my, r, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+        }
+      }
+      dims.push({ a:[mx,my], b:edge, A:[mx,my], B:edge, text:m.figure, alpha, radius:true });
       const label = m.kind === 't' && m.size === SIZES.gut && models ? ['Grand unification · model scale'] : m.kind === 'r' && m.alt ? [m.name[0] + '\u200a', ...m.name.slice(1)] : m.name;
-      names.push({ at:[mx-r*.7071,my+r*.7071], lines:label, alpha, leader:true });
+      names.push({ at:anchor, lines:label, alpha, leader:true });
       names.push({ at:[mx,my], lines:label, alpha, hitRadius:r, pickOnly:true });
     }
     // Inside the proton, on the way down to one of its quarks: say where the frame is.
@@ -2505,16 +2603,9 @@ const redSizes = (() => {
     const c = B.pl.local(view.C), e = B.eye(), k = Math.abs(e[2]) < .05 ? 0 : (c[2] - z0) / e[2];
     return { x: c[0] - e[0] * k, y: c[1] - e[1] * k, R: .62 * Math.hypot(view.W, view.W * view.h / view.w) / B.pl.k / Math.max(.45, Math.abs(e[2])) };
   }
-  // How the surface arrives over the walker's drawn hand (scale/app.js draws him under it until the
-  // frame is 2.2 cm wide, and nothing behind the skin from there): not all at once and not all
-  // over. From a frame 10 cm across a small round patch of it comes in where the zoom is headed,
-  // soft at its edge and inside the hand's outline (which is 1.6 cm from that point at its
-  // nearest); it is whole at 6.2 cm, widens slowly until the outline has left the frame (3.3 cm)
-  // and then quickly, so that it covers the frame at 2.4 cm. What it shows at first is the skin's
-  // plain mean tone, the tone the hand under it has; the relief's contrast comes up in it all the
-  // way from 10 cm to 1 cm (reliefOn), as its furrows pass from under a pixel to several, so the
-  // texture is not at full strength the moment it covers the frame.
-  const ARRIVE = [.10, .062, .033, .024, .010];
+  // At centimeter widths the actual hand supplies the silhouette, lighting and furrows.
+  // Resolve the central patch into microscopic relief only as the field shrinks to millimeters.
+  const ARRIVE = [.033, .013, .011, .006, .004];
   // How opaque the surface is at its middle: coming in over the hand, and out as the focus goes under it.
   // It thins out over the whole of the stratum corneum, so the cells under it come through gradually.
   // It goes out of focus as the plane in focus sinks under it (see skinSurface), so it does not
@@ -2526,7 +2617,7 @@ const redSizes = (() => {
   function patchAt(S, cover) {
     if (!(S > ARRIVE[3])) return null;
     const u = clamp(Math.log(ARRIVE[0] / S) / Math.log(ARRIVE[0] / ARRIVE[2])), t = clamp(Math.log(ARRIVE[2] / S) / Math.log(ARRIVE[2] / ARRIVE[3]));
-    const a1 = 3000 * 3 ** u, a2 = 14000 * (16 / 14) ** u;
+    const a1 = 600 * 3 ** u, a2 = 2200 * 2 ** u;
     return { r1: a1 * (Math.max(cover, a1) / a1) ** t, r2: a2 * (Math.max(cover * 1.6, a2) / a2) ** t };
   }
   // How blurred the surface is, in pixels, with the plane in focus `focal` µm under it.
@@ -3359,7 +3450,7 @@ const redSizes = (() => {
   // brown; the dermis in the papillae paler and pinker: one palette and one light all the way
   // down. The colors are drawn, close to the living tissue's.
   // (Their mean is the lit surface's own, so the frame keeps its tone as the focus goes under it.)
-  const TISSUE = { wall: [134, 92, 73], body: [216, 164, 130], nucleus: [171, 125, 101], rim: [143, 101, 82], nucleolus: [134, 94, 77], granule: [244, 208, 164], bridge: [240, 198, 164],
+  const TISSUE = { wall: [166, 124, 110], body: [216, 171, 149], nucleus: [166, 131, 130], rim: [147, 111, 108], nucleolus: [122, 87, 88], granule: [244, 208, 164], bridge: [240, 198, 164],
     dermis: [222, 172, 153], fiber: [240, 206, 188], melanin: [100, 60, 38], vessel: [188, 127, 116], lumen: [148, 82, 77], blood: [164, 62, 57], furrow: [90, 60, 47] };
   const BANDS = [.945, 1, 1.05];
   // [the plane's depth, the seed layers cut there, the seam's width in µm, and a shade that evens
@@ -3394,7 +3485,7 @@ const redSizes = (() => {
   }
   function seedOf(L, i, j, x, y, z) {
     const h = hash(i, j, 370 + L.m), h2 = hash(j, i, 390 + L.m), s = L.s, rn = s * (L.m === LIVING.length - 1 ? .3 : L.m < 2 ? .17 : .22);
-    return { x, y, z, s, lam: L.lam, W: 0, m: L.m, h, h2, nuc: { x: x + (h - .5) * .12 * s, y: y + (h2 - .5) * .12 * s, z: z + (h - .5) * .2 * L.jz, r: rn, rz: Math.min(rn, .3 * s / L.lam), e: .78 + .17 * h2, a: h * Math.PI } };
+    return { x, y, z, s, lam: L.lam, W: 0, m: L.m, h, h2, nuc: { x: x + (h - .5) * .24 * s, y: y + (h2 - .5) * .24 * s, z: z + (h - .5) * .2 * L.jz, r: rn * (.82 + .33 * h), rz: Math.min(rn, .3 * s / L.lam), e: .64 + .31 * h2, a: h * Math.PI } };
   }
   // The basal cell beside the dividing one, its nucleus the one the explorer's side trip to the
   // nuclear pore goes into; and the melanocyte, a cell among the basal cells like any other.
@@ -3444,11 +3535,7 @@ const redSizes = (() => {
       // The nucleus kept inside the cut through its cell.
       const n = p.nuc, dn = (z - n.z) / n.rz, nx = p.neighbor ? n.x : cx + (n.x - p.x) * .5, ny = p.neighbor ? n.y : cy + (n.y - p.y) * .5;
       const nr = Math.abs(dn) < 1 ? Math.min(n.r * Math.sqrt(1 - dn * dn), (p.neighbor ? 1 : .85) * inr - Math.hypot(nx - cx, ny - cy)) : 0;
-      // (g1, g2: two smaller copies of the outline with its corners cut, drawn in toward the nucleus: the cytoplasm is brightest round it.)
-      const lx = nr > .3 ? cx + (nx - cx) * .6 : cx, ly = nr > .3 ? cy + (ny - cy) * .6 : cy, round = [];
-      for (let k = 0; k < poly.length; k++) { const A = poly[k], Bp = poly[(k + 1) % poly.length]; round.push(A[0] + (Bp[0] - A[0]) * .28, A[1] + (Bp[1] - A[1]) * .28, A[0] + (Bp[0] - A[0]) * .72, A[1] + (Bp[1] - A[1]) * .72); }
-      const inner = u => Float32Array.from(round, (v, i) => (i & 1 ? ly : lx) + (v - (i & 1 ? ly : lx)) * u);
-      cells.push({ p: Float32Array.from(poly.flat()), g1: inner(GLOW_IN[0]), g2: inner(GLOW_IN[1]), cx, cy, area: Math.abs(area) / 2, edge, out: Math.max(...poly.map(A => Math.hypot(A[0] - cx, A[1] - cy))), inr, q: p, band: Math.min(2, Math.floor(p.h * 3)),
+      cells.push({ p: Float32Array.from(poly.flat()), cx, cy, area: Math.abs(area) / 2, edge, out: Math.max(...poly.map(A => Math.hypot(A[0] - cx, A[1] - cy))), inr, q: p, band: Math.min(2, Math.floor(p.h * 3)),
         nuc: nr > .3 ? { x: nx, y: ny, r: nr, ry: nr * n.e, a: n.a, ux: Math.cos(n.a) * nr, uy: Math.sin(n.a) * nr } : null, dots: null, cap: null });
     }
     return cells;
@@ -3461,6 +3548,37 @@ const redSizes = (() => {
     const grow = .33 * Math.max(bw, bh), bx = [box[0] - grow, box[1] - grow, box[2] + grow, box[3] + grow], z = P.z, cells = sectionAt(z, bx, P.layers);
     for (const cl of cells) {
       const q = cl.q, n = cl.nuc, random = seeded(Math.round(q.h * 1e6 + q.h2 * 1e3) >>> 0), out = [];
+      cl.bends = new Float32Array(cl.p.length);
+      for (let i = 0; i < cl.p.length; i += 2) {
+        const j = (i + 2) % cl.p.length, ax = cl.p[i], ay = cl.p[i + 1];
+        const dx = cl.p[j] - ax, dy = cl.p[j + 1] - ay, x = ax + dx / 2, y = ay + dy / 2;
+        const bend = .11 * Math.sin(.52 * x + .37 * y) * (Math.abs(dx) > Math.abs(dy) ? Math.sign(dx) : Math.sign(dy));
+        cl.bends[i] = x - dy * bend; cl.bends[i + 1] = y + dx * bend;
+      }
+      // Bundles curve between the perinuclear region and the cell junctions.
+      // End them inside each face so neighboring cells retain their own orientation.
+      const fibers = [];
+      for (let i = 0; i < cl.p.length; i += 2) {
+        const j = (i + 2) % cl.p.length;
+        for (let strand = 0; strand < 4; strand++) {
+          const u = .15 + .68 * hash(i, strand, q.h2), ax = cl.p[i] + (cl.p[j] - cl.p[i]) * u,
+            ay = cl.p[i + 1] + (cl.p[j + 1] - cl.p[i + 1]) * u;
+          const x = n ? n.x : cl.cx, y = n ? n.y : cl.cy, dx = ax - x, dy = ay - y;
+          const turn = (hash(i, 12, q.h) - .5) * .8, start = .16 + .28 * hash(strand, i, q.h);
+          const end = .67 + .25 * hash(strand, 35, q.h2);
+          fibers.push(x + start * dx, y + start * dy, x + dx * .56 - dy * turn, y + dy * .56 + dx * turn, x + end * dx, y + end * dy);
+        }
+      }
+      cl.fibers = Float32Array.from(fibers);
+      if (n) {
+        const dots = [], count = 7 + Math.round(q.h * 15), ca = Math.cos(n.a), sa = Math.sin(n.a);
+        for (let i = 0; i < count; i++) {
+          const t = i * 2.4 + q.h2 * TAU, rho = .8 * Math.sqrt((i + .35) / count);
+          const x = Math.cos(t) * rho * n.r, y = Math.sin(t) * rho * n.ry;
+          dots.push(n.x + ca * x - sa * y, n.y + sa * x + ca * y, n.r * (.035 + .055 * hash(i, q.h, 18)));
+        }
+        cl.chromatin = Float32Array.from(dots);
+      }
       if (P.key === 'granular') {
         // Keratohyalin granules, each where the plane passes through it: [x, y, radius].
         const g = granuleW(q.z), lim = (cl.inr * .95) ** 2;
@@ -3512,13 +3630,8 @@ const redSizes = (() => {
   }
   // A plane's inks out of focus, in eight steps of contrast: toward its mean color as its blur
   // nears the size of its cells (a blur that wide leaves nothing of them to see).
-  // (The cytoplasm's glow round each nucleus is in the mean of the flat fill, so a plane has the
-  // same tone drawn either way. A shared soft spot laid on each cell, a gradient made for each,
-  // or round fills instead of these two many-sided ones, cost several times as much to draw.)
-  const GLOW_IN = [.78, .5], GLOW_INK = [255, 232, 206], GLOW_A = .075, GLOW_FILL = `rgb(${GLOW_INK})`;
-  // What the lighter fills add to a cell's mean color, as a share of the way to GLOW_INK (with
-  // its corners cut, a copy is about nine tenths of the outline's area).
-  const GLOW_MEAN = GLOW_IN.reduce((t, r, n) => t + (1 - (1 - GLOW_A) ** (n + 1)) * (r * r - (GLOW_IN[n + 1] || 0) ** 2), 0) * .9;
+  // Approximate the illuminated cytoplasm when its detail becomes subpixel.
+  const GLOW_INK = [255, 232, 206], GLOW_MEAN = .055;
   const SOFT = 1.022;
   const glowed = (c, shade = 1) => c.map((v, j) => v * shade + (GLOW_INK[j] - v * shade) * GLOW_MEAN);
   // (seamless: for a plane drawn too small for its seams to show, their darkness is in the cells' tone instead.)
@@ -3537,6 +3650,56 @@ const redSizes = (() => {
   const specks = () => { if (!SPECKS) { const N = 128, c = canvasOf(N, N), x = c.getContext('2d'), im = x.createImageData(N, N), r = seeded(313); for (let k = 0; k < N * N; k++) { const v = r() ** 4 * 170; im.data[k * 4] = v; im.data[k * 4 + 1] = v * .8; im.data[k * 4 + 2] = v * .62; im.data[k * 4 + 3] = 255; } x.putImageData(im, 0, 0); SPECKS = c; } return SPECKS; };
   const speckFill = g => { if (!SPECK_FILL) { SPECK_FILL = g.createPattern(specks(), 'repeat'); SPECK_FILL.setTransform?.(new DOMMatrix().scale(.12)); } return SPECK_FILL; };
   const tracePoly = (g, p) => { g.moveTo(p[0], p[1]); for (let i = 2; i < p.length; i += 2) g.lineTo(p[i], p[i + 1]); g.closePath(); };
+  function tissueOutline(g, cell) {
+    const p = cell.p;
+    g.moveTo(p[0], p[1]);
+    for (let i = 0; i < p.length; i += 2) {
+      const j = (i + 2) % p.length;
+      g.quadraticCurveTo(cell.bends[i], cell.bends[i + 1], p[j], p[j + 1]);
+    }
+    g.closePath();
+  }
+  // Cytoplasm and nuclei use a soft optical section, with depth and local variation
+  // inside the membrane. The same section and highlights follow the tissue as it turns.
+  function cellRelief(g, cl, ink, k, alpha) {
+    const { cx, cy, out, nuc: n } = cl;
+    const amount = ease((cl.inr * k - 3) / 9);
+    if (!amount) return;
+    g.globalAlpha = alpha * amount;
+    const light = g.createRadialGradient(cx - .3 * cl.inr, cy + .26 * cl.inr, 0, cx, cy, out);
+    light.addColorStop(0, 'rgba(255,237,206,.45)');
+    light.addColorStop(.45, 'rgba(250,206,174,.12)');
+    light.addColorStop(1, 'rgba(96,57,50,.32)');
+    g.fillStyle = light; g.beginPath(); tissueOutline(g, cl); g.fill();
+    const bundles = amount * ease((cl.inr * k - 5) / 14);
+    if (bundles > .01) {
+      g.strokeStyle = '#fff3da'; g.globalAlpha = .28 * bundles * alpha;
+      g.lineWidth = Math.max(.55 / k, .12); g.beginPath();
+      const fibers = cl.fibers;
+      for (let i = 0; i < fibers.length; i += 6) {
+        g.moveTo(fibers[i], fibers[i + 1]); g.quadraticCurveTo(fibers[i + 2], fibers[i + 3], fibers[i + 4], fibers[i + 5]);
+      }
+      g.stroke();
+    }
+    g.globalAlpha = alpha * amount;
+    if (!n || n.r * k < 2) return;
+    g.fillStyle = ink.nucleus; g.beginPath(); traceOval(g, n); g.fill();
+    const nucleus = g.createRadialGradient(n.x - .26 * n.r, n.y + .2 * n.ry, 0, n.x, n.y, n.r);
+    nucleus.addColorStop(0, 'rgba(247,218,207,.48)');
+    nucleus.addColorStop(.58, 'rgba(175,141,131,.19)');
+    nucleus.addColorStop(.88, 'rgba(95,59,64,.34)');
+    nucleus.addColorStop(1, 'rgba(219,187,171,.35)');
+    g.fillStyle = nucleus; g.fill();
+    const micro = ease((n.r * k - 6) / 10);
+    if (!micro) return;
+    g.globalAlpha = alpha * amount * micro * .33;
+    g.fillStyle = ink.nucleolus; g.beginPath();
+    for (let i = 0; i < cl.chromatin.length; i += 3) {
+      const x = cl.chromatin[i], y = cl.chromatin[i + 1], r = cl.chromatin[i + 2];
+      g.moveTo(x + r, y); g.arc(x, y, r, 0, TAU);
+    }
+    g.fill();
+  }
   const traceOval = (g, n) => { g.moveTo(n.x + n.ux, n.y + n.uy); g.ellipse(n.x, n.y, n.r, n.ry, n.a, 0, TAU); };
   const SEEN = [];
   // One plane of the tissue, whole and opaque, onto g (the frame itself, or the small canvas a
@@ -3553,20 +3716,18 @@ const redSizes = (() => {
     g.save(); g.transform(M[0], M[1], M[2], M[3], M[4], M[5]); g.lineJoin = 'round'; g.lineCap = 'round';
     g.fillStyle = I.wall; g.fillRect(x0, y0, x1 - x0, y1 - y0);
     SEEN.length = 0; for (const cl of c.cells) if (cl.cx + cl.out > x0 && cl.cx - cl.out < x1 && cl.cy + cl.out > y0 && cl.cy - cl.out < y1) SEEN.push(cl);
-    for (let band = 0; band < 3; band++) { g.fillStyle = I.body[band]; g.beginPath(); for (const cl of SEEN) if (cl.band === band && !cl.q.melanocyte) tracePoly(g, cl.p); g.fill(); }
-    if (P.key === 'basal') { g.fillStyle = I.pale; g.beginPath(); for (const cl of SEEN) if (cl.q.melanocyte) tracePoly(g, cl.p); g.fill(); }
+    for (let band = 0; band < 3; band++) { g.fillStyle = I.body[band]; g.beginPath(); for (const cl of SEEN) if (cl.band === band && !cl.q.melanocyte) tissueOutline(g, cl); g.fill(); }
+    if (P.key === 'basal') { g.fillStyle = I.pale; g.beginPath(); for (const cl of SEEN) if (cl.q.melanocyte) tissueOutline(g, cl); g.fill(); }
     if (sharp) {
-      // Brightest round the nucleus, dimmer toward the wall.
-      g.globalAlpha = a * GLOW_A; g.fillStyle = GLOW_FILL;
-      g.beginPath(); for (const cl of SEEN) tracePoly(g, cl.g1); g.fill(); g.beginPath(); for (const cl of SEEN) tracePoly(g, cl.g2); g.fill();
       // The cytoplasm's grain, once a speck is a pixel or so.
       const grain = crisp * ease((k - 3.5) / 5);
       if (grain > .02) { g.globalCompositeOperation = 'lighter'; g.globalAlpha = a * .22 * grain; g.fillStyle = speckFill(g); g.fillRect(x0, y0, x1 - x0, y1 - y0); g.globalCompositeOperation = 'source-over'; }
     }
     g.globalAlpha = a; g.fillStyle = I.nucleus; g.beginPath(); for (const cl of SEEN) if (cl.nuc) traceOval(g, cl.nuc); g.fill();
     if (sharp && crisp > .02) {
+      for (const cl of SEEN) cellRelief(g, cl, I, k, a * crisp);
       // In focus: each nucleus's envelope, a nucleolus or two, and what the cells of this layer carry.
-      g.globalAlpha = a * crisp * .8; g.strokeStyle = I.rim; g.lineWidth = Math.max(1 / k, .12); g.beginPath(); for (const cl of SEEN) if (cl.nuc) traceOval(g, cl.nuc); g.stroke();
+      g.globalAlpha = a * crisp * .46; g.strokeStyle = I.rim; g.lineWidth = Math.max(1 / k, .12); g.beginPath(); for (const cl of SEEN) if (cl.nuc) traceOval(g, cl.nuc); g.stroke();
       const fine = crisp * ease((P.size * k - 40) / 60);
       if (fine > .02) { g.globalAlpha = a * fine * .85; g.fillStyle = I.nucleolus; g.beginPath();
         for (const cl of SEEN) { const n = cl.nuc; if (!n || cl.q.melanocyte) continue; for (let m = 0; m < 1 + (cl.q.h > .5); m++) { const u = (cl.q.h2 + m * .4) * TAU, x = n.x + Math.cos(u) * n.r * .35, y = n.y + Math.sin(u) * n.r * .3, r = n.r * .16; g.moveTo(x + r, y); g.arc(x, y, r, 0, TAU); } }
@@ -3589,11 +3750,11 @@ const redSizes = (() => {
     // over a few pixels (two membranes and the gap between them are far finer than that).
     const wide = seam * k;
     if (!seamless) { g.globalAlpha = a * (sharp ? Math.min(1, wide / SHARP_PX) : 1); g.strokeStyle = I.wall; g.lineWidth = sharp ? clamp(wide, SHARP_PX, SEAM_MOST) / k : seam;
-      g.beginPath(); for (const cl of SEEN) tracePoly(g, cl.p); g.stroke(); }
+      g.beginPath(); for (const cl of SEEN) tissueOutline(g, cl); g.stroke(); }
     if (sharp && P.key === 'spinous') {
       // Desmosomes along the seams: small light squares, all in one fill (never under a pixel or so, and shown once they are that far apart).
       const fine = crisp * ease((k * .7 - 1.9) / 1.2), d = Math.max(1.15 / k, .3), h = d / 2;
-      if (fine > .02) { g.globalAlpha = a * fine * .8; g.fillStyle = I.bridge; g.beginPath(); for (const cl of SEEN) { const b = cl.beads; for (let i = 0; i < b.length; i += 2) g.rect(b[i] - h, b[i + 1] - h, d, d); } g.fill(); }
+      if (fine > .02) { g.globalAlpha = a * fine * .48; g.fillStyle = I.bridge; g.beginPath(); for (const cl of SEEN) { const b = cl.beads; for (let i = 0; i < b.length; i += 2) g.rect(b[i] - h, b[i + 1] - h, d, d); } g.fill(); }
     }
     for (const f of c.furrows) {
       if (Math.min(f[0], f[2], f[4]) - f[6] > x1 || Math.max(f[0], f[2], f[4]) + f[6] < x0 || Math.min(f[1], f[3], f[5]) - f[6] > y1 || Math.max(f[1], f[3], f[5]) + f[6] < y0) continue;
@@ -3921,15 +4082,14 @@ const redSizes = (() => {
     // sharp with it (reveal); then its chromosomes and spindle show inside it (detail), named once
     // it fills more of the frame (inner).
     const C = B.as(B.alpha * show), cellPx = B.px * MCELL, reveal = basalSharp(focal, B.px), detail = plateShows(focal, cellPx), inner = ease((cellPx - 90) / 50);
-    // Closing on chromosome 2 the rest of the cell goes out of focus and then out of the frame.
-    const others = 1 - narrowing(S, 2.6e-6, 1.2e-6), f = focusAt(1.5e-5, S);
+    const f = focusAt(1.5e-5, S);
     // Its membrane: a fine line, faintly brighter, once the plane in focus cuts the cell.
     lifted(C, view, MCELL + .5).f([0, 0, 0], (ctx, s) => {
-      const r = MCELL * C.px * s[3], a = C.alpha * others * reveal;
+      const r = MCELL * C.px * s[3], a = C.alpha * reveal;
       ctx.lineWidth = Math.max(1, r * .012); ctx.strokeStyle = '#f0c8d6'; ctx.globalAlpha = a * .22; ctx.beginPath(); ctx.arc(s[0], s[1], r * .995, 0, TAU); ctx.stroke();
     }, MCELL + 1);
     { const e = C.eye(), side = unit(Math.abs(e[0]) < .9 ? sub(AXIS_X, times(e, e[0])) : cross(e, [0, 1, 0])), across = unit(cross(e, side));
-      C.dim(times(across, -MCELL), times(across, MCELL), side, MCELL + 1.2, '12.5 µm', { focus: f * others * reveal }); }
+      C.dim(times(across, -MCELL), times(across, MCELL), side, MCELL + 1.2, '12.5 µm', { focus: f * reveal }); }
     C.name([1.6, 4.6, 3.9], 'Dividing skin cell · metaphase', { focus: f * reveal, leader: true, priority: true, size: 1.4e-5 });
     // The fluorescence view: the field goes dark by degrees over everything behind the cell's
     // contents (the tissue round it shows only faintly, as unstained tissue does), and a caption
@@ -3944,7 +4104,7 @@ const redSizes = (() => {
     // a time, each with its two kinetochore fibres, its sisters and its kinetochores.
     // (All of it painted after the cell's body, which the basal plane paints at the cell's middle:
     // this frame is half a micrometer and the cell's radius nearer the eye.)
-    const L = lifted(C, view, MCELL + .5), D = L.as(C.alpha * detail * others), px = D.px, pl = L.pl, at = atOf(pl), q = Q4, w = view.w, h = view.h, A = D.alpha;
+    const L = lifted(C, view, MCELL + .5), D = L.as(C.alpha * detail), px = D.px, pl = L.pl, at = atOf(pl), q = Q4, w = view.w, h = view.h, A = D.alpha;
     const curve = (ctx, pts, upto) => { at(pts[0][0], pts[0][1], pts[0][2], q); ctx.moveTo(q[0], q[1]); for (let i = 1; i < upto; i++) { const p = pts[i]; at(p[0], p[1], p[2], q); ctx.lineTo(q[0], q[1]); } };
     // (Whether a curve from a to b can be in the frame at all: not when both ends are off it on one side, with room for its bow.)
     const off = (a, b, m) => { at(a[0], a[1], a[2], q); const x = q[0], y = q[1]; at(b[0], b[1], b[2], q); return (x < -m && q[0] < -m) || (x > w + m && q[0] > w + m) || (y < -m && q[1] < -m) || (y > h + m && q[1] > h + m); };
@@ -3993,31 +4153,32 @@ const redSizes = (() => {
       ctx.lineWidth = each * .9; ctx.globalAlpha = spindle * .16 * (1 + 1.2 * FI.t);
       for (let i = 0; i < SPINDLE.astral.length; i += 5) { ctx.beginPath(); for (let j = i; j < Math.min(SPINDLE.astral.length, i + 5); j++) { const pts = SPINDLE.astral[j]; if (!off(pts[0], pts[6], bow)) curve(ctx, pts, 7); } ctx.stroke(); }
     };
-    // The other 45 chromosomes, mottled with granules about 80 nm across. Closing on chromosome 2
-    // the others, out of the plane in focus, lose their detail.
-    const near = 1 - .6 * narrowing(S, 6e-6, 2.6e-6), list = METAPHASE.list, opts = PLATE_TUBE; opts.mottle = near; opts.every = .27 * px > 4.2 ? 1 : .27 * px > 2.6 ? 2 : 4;
-    let zFar = Infinity, zNear = -Infinity;
-    for (let i = 0; i < list.length; i++) { const m = list[i], c = m.cen; at(c[0], c[1], c[2], q); PLATE_DEPTH[i] = q[2]; zFar = Math.min(zFar, q[2]); zNear = Math.max(zNear, q[2]); m.on0 = tubeSeen2(m.sisters[0], pl, true); m.on1 = tubeSeen2(m.sisters[1], pl, true); }
+    // Paint every visible sister at canvas resolution. Depth sorting handles occlusion;
+    // the granular surface is anchored to its chromatid as the camera turns.
+    const list = METAPHASE.list, opts = PLATE_TUBE;
+    opts.every = .27 * px > 4.2 ? 1 : .27 * px > 2.6 ? 2 : 4;
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i], c = m.cen;
+      at(c[0], c[1], c[2], q);
+      PLATE_DEPTH[i] = q[2];
+      m.on0 = tubeSeen2(m.sisters[0], pl, true);
+      m.on1 = tubeSeen2(m.sisters[1], pl, true);
+    }
     PLATE_ORDER.sort((a, b) => PLATE_DEPTH[a] - PLATE_DEPTH[b]);
-    // (The plate is some 8 µm deep along the line of sight: the chromosomes at the back of it are
-    // all but hidden by those in front, and further from the focus: they keep their shape and
-    // lose their mottle and core, by degrees with their depth, so a turned view changes nothing at once.)
-    const fineAt = z => ease(((z - zFar) / ((zNear - zFar) || 1) - .25) / .3);
     const kr = Math.max(.35, .11 * px), kw = Math.max(.6, .16 * px), DI = dnaInk(S);
     const group = (ctx, from, to) => {
       ctx.lineCap = ctx.lineJoin = 'round';
       for (let n = from; n < to; n++) {
         const i = PLATE_ORDER[n], m = list[i];
         fibre(ctx, SPINDLE.fibres[2 * i]); fibre(ctx, SPINDLE.fibres[2 * i + 1]);
-        opts.mottle = near * fineAt(PLATE_DEPTH[i]);
         if (m.on0) tubeDraw(ctx, m.sisters[0], pl, DI, opts, A);
         if (m.on1) tubeDraw(ctx, m.sisters[1], pl, DI, opts, A);
         if (!m.on0 && !m.on1) continue;
         // Its kinetochores, each on the stretched chromatin of the centromere.
-        ctx.lineCap = 'round'; ctx.strokeStyle = DI.body; ctx.lineWidth = kw; ctx.globalAlpha = A * .8 * near; ctx.beginPath();
+        ctx.lineCap = 'round'; ctx.strokeStyle = DI.body; ctx.lineWidth = kw; ctx.globalAlpha = A * .8; ctx.beginPath();
         for (let j = 0; j < 2; j++) { const a = m.face[j], b = m.kin[j]; at(a[0], a[1], a[2], q); ctx.moveTo(q[0], q[1]); at(b[0], b[1], b[2], q); ctx.lineTo(q[0], q[1]); }
         ctx.stroke();
-        ctx.fillStyle = FI.kinetochore; ctx.globalAlpha = A * (.75 + .25 * FI.t) * near; ctx.beginPath();
+        ctx.fillStyle = FI.kinetochore; ctx.globalAlpha = A * (.75 + .25 * FI.t); ctx.beginPath();
         for (let j = 0; j < 2; j++) { const b = m.kin[j]; at(b[0], b[1], b[2], q); ctx.moveTo(q[0] + kr, q[1]); ctx.arc(q[0], q[1], kr, 0, TAU); }
         ctx.fill();
       }
@@ -4026,37 +4187,13 @@ const redSizes = (() => {
     // material, where the microtubules start.
     // (Centrioles are about 0.25 µm across: drawn only once they are a few pixels wide.)
     const cen = ease((px * .25 - 2.5) / 5);
-    // Closing on chromosome 2 everything else in the cell goes out of focus, as it would under a
-    // lens that close: from a frame 13 µm across it is drawn small and enlarged, all of it as one
-    // picture (which also costs far less than drawing it sharp, when it fills the frame).
-    const soft = 7.5 * clamp(Math.log(1.45e-5 / S) / Math.log(1.45e-5 / 6.4e-6), 0, 2.4);
-    if (soft > SHARP_PX) {
-      opts.plain = soft > 2.5;
-      // (Behind chromosome 2 as the zoom arrives; in a view turned to the plate's far side, in front of it.)
-      at(0, 0, 0, q); const zc = q[2]; { const c = METAPHASE.cen2; at(c[0], c[1], c[2], q); }
-      L.f([0, 0, 0], ctx => { const m = PAINT ? ctx.getTransform() : null, dev = m ? Math.hypot(m.a, m.b) || 1 : 1;
-        // (What is added as light is soft already, and is added to the frame itself: light cannot be added through a picture laid over.)
-        clear(ctx); ctx.globalCompositeOperation = 'lighter';
-        for (const pole of SPINDLE.poles) { at(pole[0], pole[1], pole[2], q); const x = q[0], y = q[1]; glow(ctx, x, y, 1.1 * px, FI.pole, A * .5); glow(ctx, x, y, .45 * px, FI.poleCore, A * .5); }
-        ctx.globalCompositeOperation = 'source-over';
-        // (Where there is no canvas to draw small in, as in the tests, it is drawn as it is.)
-        (PAINT ? blurred : (c, f, draw) => draw(c))(ctx, dev * soft, g => {
-          back(g); web(g); for (let from = 0; from < list.length; from += 9) group(g, from, Math.min(list.length, from + 9));
-          for (const [i, pole] of SPINDLE.poles.entries()) { const side = i ? 1 : -1;
-            if (cen > .01) { g.lineCap = 'round'; g.strokeStyle = FI.centriole; g.lineWidth = .24 * px; g.globalAlpha = A * cen; g.beginPath();
-              for (const [a, b] of [[[side * .05, -.22, -.05], [side * .05, .23, -.05]], [[side * .2, .02, .03], [side * .2, .07, .48]]]) { at(pole[0] + a[0], pole[1] + a[1], pole[2] + a[2], q); g.moveTo(q[0], q[1]); at(pole[0] + b[0], pole[1] + b[1], pole[2] + b[2], q); g.lineTo(q[0], q[1]); }
-              g.stroke(); } }
-        }, 'source-over', 1); }, zc > q[2] ? 2 * MCELL : -MCELL);
-    } else {
-      opts.plain = false;
-      L.f([0, 0, 0], ctx => { clear(ctx); back(ctx); }, -MCELL); L.f([0, 0, 0], web, .2 - MCELL);
-      for (let from = 0; from < list.length; from += 9) { const to = Math.min(list.length, from + 9); L.f(list[PLATE_ORDER[(from + to) >> 1]].cen, ctx => group(ctx, from, to)); }
-      for (const [i, pole] of SPINDLE.poles.entries()) {
-        const side = i ? 1 : -1;
-        glowAt(D, pole, 1.1, FI.pole, .5); glowAt(D, pole, .45, FI.poleCore, .5, .3);
-        D.k(add(pole, [side * .05, -.22, -.05]), .12, add(pole, [side * .05, .23, -.05]), .12, FI.centriole, { bias: .5, alpha: cen });
-        D.k(add(pole, [side * .2, .02, .03]), .12, add(pole, [side * .2, .07, .48]), .12, FI.centriole2, { bias: .5, alpha: cen });
-      }
+    L.f([0, 0, 0], ctx => { clear(ctx); back(ctx); }, -MCELL); L.f([0, 0, 0], web, .2 - MCELL);
+    for (let from = 0; from < list.length; from += 9) { const to = Math.min(list.length, from + 9); L.f(list[PLATE_ORDER[(from + to) >> 1]].cen, ctx => group(ctx, from, to)); }
+    for (const [i, pole] of SPINDLE.poles.entries()) {
+      const side = i ? 1 : -1;
+      glowAt(D, pole, 1.1, FI.pole, .5); glowAt(D, pole, .45, FI.poleCore, .5, .3);
+      D.k(add(pole, [side * .05, -.22, -.05]), .12, add(pole, [side * .05, .23, -.05]), .12, FI.centriole, { bias: .5, alpha: cen });
+      D.k(add(pole, [side * .2, .02, .03]), .12, add(pole, [side * .2, .07, .48]), .12, FI.centriole2, { bias: .5, alpha: cen });
     }
     // Chromosome 2's own two fibres, at its depth.
     for (const fb of SPINDLE.fibres) if (fb.mine) L.f(fb.axis[4], ctx => { ctx.lineCap = ctx.lineJoin = 'round'; fibre(ctx, fb); });
@@ -4288,7 +4425,17 @@ const redSizes = (() => {
     if (closing > 0) C = add(times(C, 1 - closing), times(quarkAt(time), closing));
     const base = baseView(S, o.explorer && !o.end), hx = .5 * w / short(w, h), hy = .5 * h / short(w, h);
     const visitorTurn = flat(turn);
-    const view = { R: mul(visitorTurn, base), px: w / W, cx: w / 2, cy: h / 2, C, w, h, W, S, D: EYE, hx, hy, at: o.at ?? marksAt(S), end: o.end, explorer: o.explorer, bee: null };
+    let R = mul(visitorTurn, base);
+    if (o.handTurn) {
+      // Both renderers use the same bounded tilt relative to the outward normal.
+      // AIR_ROT has x right, y up and z out of the tissue; street screen y and z
+      // run oppositely. Release the viewpoint only once the focus is inside a cell.
+      const F = [1, -1, -1], local = flat(o.handTurn).map((v, i) => F[Math.floor(i / 3)] * v * F[i % 3]);
+      const tissue = mul(local, T3(AIR_ROT));
+      const wHand = narrowing(W, .65, .12) * (1 - narrowing(W, 22e-6, 7e-6));
+      if (wHand > 0) R = wHand >= 1 ? tissue : fromQuat(slerp(quatOf(R), quatOf(tissue), wHand));
+    }
+    const view = { R, px: w / W, cx: w / 2, cy: h / 2, C, w, h, W, S, D: EYE, hx, hy, at: o.at ?? marksAt(S), end: o.end, explorer: o.explorer, bee: null };
     view.particles = o.particles; view.poreFocus = poreFocus; view.surfaceLayer = o.surfaceLayer;
     view.screen = q => { const f = view.D / Math.max(view.D * .1, view.D - q[2]); return [view.cx + q[0] * view.px * f, view.cy - q[1] * view.px * f, q[2], f]; };
     // What is in the air sits round the point the zoom closes on (the droplet), moving by the

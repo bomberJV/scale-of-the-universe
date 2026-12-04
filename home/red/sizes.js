@@ -2251,7 +2251,8 @@ const redSizes = (() => {
       const exponent = String(-power).replace(/\d/g, d => '⁰¹²³⁴⁵⁶⁷⁸⁹'[d]);
       marks.push({ size: 10 ** power, kind: 'r', figure: '10⁻' + exponent + ' m', name: ['Reference radius'] });
     }
-    return rulerMarks = marks.sort((a,b) => b.size-a.size);
+    marks.sort((a,b) => b.size-a.size).forEach((m, i) => { m.alt = i & 1; });   // neighbours in size take turns: two names at once get different keys, so neither teleports to the other's place
+    return rulerMarks = marks;
   }
   const sphereMeridian = Array.from({length:73}, (_,i) => {
     const angle = i/72*TAU, y = Math.sin(angle);
@@ -2261,15 +2262,21 @@ const redSizes = (() => {
     return ease((fraction*side-3)/Math.max(9,side*.032)) * (1-ease((fraction-.52)/.32));
   }
   // The same selection drives the highlighted physical reference and any figure beside it.
-  function referenceAt(span, models, side = 480) {
-    let subject = null, best = 0;
+  function referenceAt(span, models, side = 480) { return referencesAt(span, models, side)[0]?.m ?? null; }
+  // The two best marks with their shares. The one in front keeps all of it until the next comes
+  // within half its score; from there they hand over through equal halves, so the radius line
+  // and the names of one fade out while the other's fade in (they used to swap in one step).
+  function referencesAt(span, models, side = 480) {
+    let a = null, b = null;
     for (const m of models ? explorerMarks(models) : MARKS) {
       const fraction = m.size/span, alpha = sphereAlpha(fraction,side);
       if (alpha < .012) continue;
       const score = alpha * Math.exp(-Math.abs(Math.log(fraction/.23))*.67) * (m.kind === 'r' ? .58 : 1);
-      if (score > best) { best = score; subject = m; }
+      if (!a || score > a.score) { b = a; a = { m, score }; } else if (!b || score > b.score) b = { m, score };
     }
-    return subject;
+    if (!a) return [];
+    const next = b ? .5 * ease((b.score / a.score - .5) / .5) : 0;
+    return next > .004 ? [{ m: a.m, w: 1 - next }, { m: b.m, w: next }] : [{ m: a.m, w: 1 }];
   }
   // What the frame says, by width: [from, to, words].
   const CAPTIONS = [
@@ -2307,7 +2314,7 @@ const redSizes = (() => {
     // Each sphere has a fixed radius in meters. The most legible one gets a name, one
     // radial dimension and a tap target. Smaller and passing spheres keep their depth.
     const shortSide = view.S * view.px, marks = models ? explorerMarks(models) : MARKS;
-    const subject = referenceAt(view.S, models, shortSide);
+    const subjects = referencesAt(view.S, models, shortSide);
     // Every length is a radius centred on the quark, the hypotheses' too. What a hypothesis
     // pictures (a curled-up dimension, a string) can't be drawn cleanly inside a sphere, so in
     // the explorer its picture is passed by on the side at the same size (Brandon, 2026-12-01:
@@ -2341,12 +2348,12 @@ const redSizes = (() => {
       for (const [i,v] of sphereMeridian.entries()) { const q = turn(v); i ? ctx.lineTo(mx+q[0]*r,my+q[1]*r) : ctx.moveTo(mx+q[0]*r,my+q[1]*r); }
       ctx.stroke(); ctx.setLineDash([]);
     }
-    if (subject) {
-      const m = subject, r = m.size*px, mx = cx, my = cy;
-      const alpha = show * sphereAlpha(r/shortSide,shortSide);
+    for (const { m, w: share } of subjects) {
+      const r = m.size*px, mx = cx, my = cy;
+      const alpha = show * sphereAlpha(r/shortSide,shortSide) * share;
       const e = [mx + r * .7071, my - r * .7071];
       dims.push({ a:[mx,my], b:e, A:[mx,my], B:e, text:m.figure, alpha, radius:true });
-      const label = m.kind === 't' && m.size === SIZES.gut && models ? ['Grand unification · model scale'] : m.name;
+      const label = m.kind === 't' && m.size === SIZES.gut && models ? ['Grand unification · model scale'] : m.kind === 'r' && m.alt ? [m.name[0] + '\u200a', ...m.name.slice(1)] : m.name;
       names.push({ at:[mx-r*.7071,my+r*.7071], lines:label, alpha, leader:true });
       names.push({ at:[mx,my], lines:label, alpha, hitRadius:r, pickOnly:true });
     }

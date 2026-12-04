@@ -1058,9 +1058,12 @@ const cosmicZoom = (() => {
     };
     const boxes=[];
     // Find room for a label beside a point, on whichever side is free. gap is the room the mark needs.
-    function place(text,x,y,gap,force){
+    function place(text,x,y,gap,force,prefer){
       const width=text.length*6.05+4;
-      for(const [dx,dy] of force?[[gap,0]]:[[gap,0],[-gap-width,0],[gap*.6,13],[gap*.6,-13],[-gap*.6-width,13],[-gap*.6-width,-13]]){
+      // A name keeps the side it is on while that stays free (so it does not swing back and forth).
+      const tries=force?[[gap,0]]:[[gap,0],[-gap-width,0],[gap*.6,13],[gap*.6,-13],[-gap*.6-width,13],[-gap*.6-width,-13]];
+      if(prefer)tries.unshift(prefer);
+      for(const [dx,dy] of tries){
         const b=[x+dx-2,y+dy-7,x+dx+width,y+dy+7];
         if(!force&&(b[2]>w-6||b[0]<6||b[1]<6||b[3]>h-6||boxes.some(o=>b[0]<o[2]&&b[2]>o[0]&&b[1]<o[3]&&b[3]>o[1])))continue;
         boxes.push(b);return b;
@@ -1079,11 +1082,13 @@ const cosmicZoom = (() => {
     // A label on a fixed point in space (v, in light-years). It is drawn at the end of the
     // frame, so that one which loses its place fades out and does not vanish.
     function tag(key,text,v,x,y,alpha,ink,gap,stalk=false){
-      const box=alpha>.02?place(text,x,y,gap,false):null;
       let t=tags.get(key);
-      if(!t){if(!box)return false;t={shown:0,dx:0,dy:0};tags.set(key,t)}
+      const box=alpha>.02?place(text,x,y,gap,false,t&&t.tx!==undefined?[t.tx,t.ty]:null):null;
+      if(!t){if(!box)return false;t={shown:0,dx:box[0]+2-x,dy:box[1]+7-y};tags.set(key,t)}
       Object.assign(t,{text,v,ink,stalk,frame,on:!!box,alpha:box?alpha:Math.max(alpha,t.alpha??0)});
-      if(box){t.dx=box[0]+2-x;t.dy=box[1]+7-y}
+      // Where it wants to sit beside the point. When the free side changes (another name takes the
+      // room, or an edge nears) the name glides over to it instead of jumping (end of the frame).
+      if(box){t.tx=box[0]+2-x;t.ty=box[1]+7-y}
       return !!box;
     }
     // The Sun's own label and the readout rail keep their places.
@@ -1461,6 +1466,10 @@ const cosmicZoom = (() => {
       t.shown+=clamp(want-t.shown,-step,step);
       if(t.shown<=0&&!want){tags.delete(key);continue}
       if(t.shown!==want)fading=true;
+      if(t.tx!==undefined&&(t.dx!==t.tx||t.dy!==t.ty)){
+        const k=Math.min(1,step*1.5);t.dx+=(t.tx-t.dx)*k;t.dy+=(t.ty-t.dy)*k;
+        if(Math.abs(t.tx-t.dx)<.3&&Math.abs(t.ty-t.dy)<.3){t.dx=t.tx;t.dy=t.ty}else fading=true;
+      }
       const x=sunX+dot(t.v,right)*zl,y=sunY+dot(t.v,down)*zl,alpha=t.alpha*t.shown;
       if(alpha<.01)continue;
       if(t.stalk){

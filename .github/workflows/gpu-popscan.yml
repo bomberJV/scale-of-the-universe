@@ -23,24 +23,25 @@ concurrency:
 
 jobs:
   pixels:
-    name: Pixels / ${{ matrix.device }} / ${{ matrix.light }}
+    name: Pixels / ${{ matrix.device }} / ${{ matrix.light }} / ${{ matrix.range_from }}–${{ matrix.range_to }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - device: phone
-            light: night
-          - device: pc
-            light: day
-          - device: pc
-            light: night
+        # A dedicated branch completes the local phone/day prefix without
+        # restarting the other three conditions or the fine label scan.
+        include: >-
+          ${{ fromJSON(startsWith(github.ref_name, 'qa/scale533-scan-phone-day-') &&
+          '[{"device":"phone","light":"day","range_from":480,"range_to":1000}]' ||
+          '[{"device":"phone","light":"night","range_from":0,"range_to":1000},{"device":"pc","light":"day","range_from":0,"range_to":1000},{"device":"pc","light":"night","range_from":0,"range_to":1000}]') }}
     env:
       SCALE_SOURCE_SHA: ${{ github.sha }}
       SCALE_SCAN_DEVICE: ${{ matrix.device }}
       SCALE_SCAN_LIGHT: ${{ matrix.light }}
-      SCALE_SCAN_OUT: scan-artifacts/pixels-${{ matrix.device }}-${{ matrix.light }}
+      SCALE_SCAN_FROM: ${{ matrix.range_from }}
+      SCALE_SCAN_TO: ${{ matrix.range_to }}
+      SCALE_SCAN_OUT: scan-artifacts/pixels-${{ matrix.device }}-${{ matrix.light }}-${{ matrix.range_from }}-${{ matrix.range_to }}
       WAIT: 0
     steps:
       - uses: actions/checkout@v4
@@ -66,7 +67,7 @@ jobs:
                           break
                   except OSError:
                       time.sleep(.05)
-              result = subprocess.run(['node', 'tools/dev/popscan.cjs', 'http://127.0.0.1:4173/scale/?full=all', os.environ['SCALE_SCAN_OUT'], '0', '1000', '1', os.environ['SCALE_SCAN_DEVICE'], os.environ['SCALE_SCAN_LIGHT']], timeout=1140)
+              result = subprocess.run(['node', 'tools/dev/popscan.cjs', 'http://127.0.0.1:4173/scale/?full=all', os.environ['SCALE_SCAN_OUT'], os.environ['SCALE_SCAN_FROM'], os.environ['SCALE_SCAN_TO'], '1', os.environ['SCALE_SCAN_DEVICE'], os.environ['SCALE_SCAN_LIGHT']], timeout=1140)
               raise SystemExit(result.returncode)
           finally:
               server.terminate()
@@ -94,12 +95,13 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: scale-533-pixels-${{ matrix.device }}-${{ matrix.light }}-${{ github.sha }}
+          name: scale-533-pixels-${{ matrix.device }}-${{ matrix.light }}-${{ matrix.range_from }}-${{ matrix.range_to }}-${{ github.sha }}
           path: ${{ env.SCALE_SCAN_OUT }}/
           retention-days: 3
           if-no-files-found: warn
 
   labels:
+    if: ${{ !startsWith(github.ref_name, 'qa/scale533-scan-phone-day-') }}
     name: Labels / PC / 530–770 at 0.25
     runs-on: ubuntu-24.04
     timeout-minutes: 25

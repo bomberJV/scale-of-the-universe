@@ -16,15 +16,18 @@ const { chromium, webkit, devices } = require('playwright');
   if (output) fs.mkdirSync(output, { recursive: true });
   const results = [];
   try {
-    for (const mode of ['default', 'full', 'off', 'webgl1']) {
+    for (const mode of (process.argv.includes('--published') ? ['full', 'cpu-night'] : ['default', 'full', 'off', 'webgl1', 'cpu-night'])) {
       const page = await browser.newPage({ ...devices['iPhone 13 Pro Max'], reducedMotion: 'reduce' });
       page.setDefaultTimeout(90000);
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
-      await page.addInitScript(old => {
+      page.on('console', message => {
+        if (message.type() === 'error' && /Scale scene could not draw|SecurityError|tainted by cross-origin/.test(message.text())) errors.push(message.text());
+      });
+      await page.addInitScript(mode => {
         const original = HTMLCanvasElement.prototype.getContext;
         HTMLCanvasElement.prototype.getContext = function (type, options) {
-          if (type === 'webgl2' && old) return null;
+          if ((mode === 'webgl1' && type === 'webgl2') || (mode === 'cpu-night' && /^(webgl2?|experimental-webgl)$/.test(type))) return null;
           // Only permit software rendering in this correctness fixture; the
           // application's own switches and Safari policy remain in force.
           if (/^(webgl2?|experimental-webgl)$/.test(type)) {
@@ -32,13 +35,16 @@ const { chromium, webkit, devices } = require('playwright');
           }
           return original.call(this, type, options);
         };
-      }, mode === 'webgl1');
+      }, mode);
       const url = new URL(base);
       url.searchParams.delete('gpu'); url.searchParams.delete('full');
       if (mode !== 'default') url.searchParams.set('full', 'all');
-      if (mode === 'off') url.searchParams.set('gpu', 'off');
-      url.searchParams.set('time', '2026-12-04T17:00:00Z');
+      if (mode === 'off' || mode === 'cpu-night') url.searchParams.set('gpu', 'off');
+      url.searchParams.set('time', mode === 'cpu-night' ? '2026-12-04T05:00:00Z' : '2026-12-04T17:00:00Z');
       await page.goto(url.href);
+      // The public preview host may show its external-content notice first.
+      const notice = page.getByRole('button', { name: 'Open the page', exact: true });
+      if (await notice.isVisible()) await notice.click();
       await page.waitForFunction(() => document.querySelector('#here')?.textContent === 'Times Square' && document.querySelector('#stage')?.classList.contains('has-frame'));
       const state = await page.evaluate(() => {
         const c = document.querySelector('#view'), r = c.getBoundingClientRect();
@@ -54,14 +60,17 @@ const { chromium, webkit, devices } = require('playwright');
       assert.equal(state.exclusions, 'lanes');
       assert.equal(state.lanes, false, 'the excluded lane preview cannot slip into all');
       assert.ok(state.milkyway && state.haze && state.starcolor, 'homepage defaults survive bundling');
-      if (mode === 'off' || mode === 'webgl1') assert.ok(state.density <= 1.655, `${mode} keeps the 2D cap: ${state.density}`);
+      if (mode === 'off' || mode === 'webgl1' || mode === 'cpu-night') assert.ok(state.density <= 1.655, `${mode} keeps the 2D cap: ${state.density}`);
       if (mode === 'off') assert.ok(state.surfaces.every(line => !/\bcard on\b/.test(line)), 'gpu=off disables all registered card surfaces');
-      const stops = mode === 'full' ? ['Dividing cell', 'Chromosome', 'Earth', 'Milky Way', 'Local Group', 'Everything we can see'] : ['Earth'];
+      const stops = mode === 'full' ? ['Dividing cell', 'Chromosome', 'Earth', 'Milky Way', 'Local Group', 'Everything we can see'] : mode === 'cpu-night' ? ['Earth', 'Milky Way'] : ['Earth'];
       for (const name of stops) {
         await page.getByRole('button', { name, exact: true }).evaluate(button => button.click());
         await page.waitForFunction(text => document.querySelector('#here')?.textContent === text, name);
-        await page.waitForTimeout(400);
+        await page.waitForTimeout(mode === 'cpu-night' ? 1800 : 400);
         assert.ok(await page.locator('#stage').evaluate(el => el.classList.contains('has-frame')), `${name} renders`);
+        // A caught render exception can leave has-frame on a stale scene. Read a
+        // pixel too: redirected raster assets must never taint the main canvas.
+        await page.locator('#view').evaluate(canvas => canvas.getContext('2d').getImageData(0, 0, 1, 1));
         if (output && mode === 'full' && ['Dividing cell', 'Milky Way', 'Local Group'].includes(name)) {
           await page.locator('.scene-window').screenshot({ path: path.join(output, name.toLowerCase().replaceAll(' ', '-') + '.png') });
         }

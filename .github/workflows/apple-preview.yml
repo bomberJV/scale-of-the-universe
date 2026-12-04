@@ -48,6 +48,8 @@ jobs:
           node-version: 22
       - run: npm install --no-save --package-lock=false playwright@1.56.1
       - run: npx playwright install webkit
+      - name: Check redirected image assets and CPU night lights
+        run: node tests/browser/asset-cors.cjs --webkit
       - name: Verify preview defaults, full quality, and old-device fallback
         env:
           SCALE_TEST_URL: http://127.0.0.1:4173/scale/phone.html
@@ -55,6 +57,11 @@ jobs:
         run: |
           python3 -m http.server 4173 --bind 127.0.0.1 > /tmp/scale-preview-http.log 2>&1 &
           node tests/browser/preview-contract.cjs --webkit
+      - name: Verify the published preview and night fallback
+        env:
+          SCALE_TEST_URL: https://rawcdn.githack.com/${{ github.repository }}/${{ needs.build.outputs.preview_sha }}/scale/phone.html
+          PREVIEW_OUTPUT: preview-evidence/published
+        run: node tests/browser/preview-contract.cjs --webkit --published
       - name: Check phone sound and foreground recovery
         env:
           SCALE_TEST_URL: http://127.0.0.1:4173/scale/phone.html?full=all

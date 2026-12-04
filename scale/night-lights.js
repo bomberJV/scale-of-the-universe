@@ -34,8 +34,8 @@
 import { now, sunDirection } from './sun.js';
 import { boroughMapImage, BOROUGH_MAP_EXTENT as BM } from './boroughs.js';
 
-// Where each image comes from. The single-file phone build sets globalThis.SCALE_ASSETS, e.g.
-// { 'earth-lights-4096': 'data:image/webp;base64,...' }, before the page's scripts run.
+// Where each image comes from. A bundled host may override a map with SCALE_ASSETS,
+// e.g. { 'earth-lights-4096': 'data:image/webp;base64,...' }, before the scripts run.
 const FILES = {
   'earth-lights-4096': '../data/night-lights/earth-lights-4096.webp',
   'earth-lights-8192': '../data/night-lights/earth-lights-8192.webp',
@@ -103,6 +103,9 @@ function want(name) {
   if (e) return e.state === 'ready' ? e : null;
   e = images[name] = { state: 'loading', img: null };
   const img = new Image(); img.decoding = 'async';
+  // A preview CDN can redirect a same-origin URL to its asset host. Request CORS
+  // before src so both WebGL uploads and the CPU fallback keep an origin-clean image.
+  img.crossOrigin = 'anonymous';
   img.onload = () => { if (images[name] !== e) return; e.state = 'ready'; e.img = img; wake(); };
   img.onerror = () => { if (images[name] === e) e.state = 'failed'; };
   img.src = assetURL(name);

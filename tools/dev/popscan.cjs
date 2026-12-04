@@ -32,7 +32,8 @@ async function run() {
     pacing: 'level 0 pinned in test harness', reducedMotion: true,
     clockMode: virtualClock ? 'virtual fades; real background work budgets' : 'real rendering clock; fixed sun/street; reduced motion',
     virtualStepMs: virtualClock ? Number(process.env.POP_STEP_MS || Math.abs(step) * 66.7) : null,
-    waitMs: Number(process.env.WAIT || 60), samples: [], errors: [], failedRequests: []
+    waitMs: Number(process.env.WAIT || 60), warmMs: Number(process.env.POP_WARM_MS || 6000),
+    settleMs: Number(process.env.POP_SETTLE_MS || 2000), samples: [], errors: [], failedRequests: []
   };
   const save = () => fs.writeFileSync(path.join(out, 'scan.json'), JSON.stringify(report, null, 2));
   const stage = name => { report.stage = name; save(); console.log(`${device} ${light}: ${name}`); };
@@ -99,10 +100,10 @@ async function run() {
     // Load the far surveys and let deferred galaxy pictures start before scanning.
     stage('warming far view');
     await set(1000);
-    await page.waitForTimeout(Number(process.env.POP_WARM_MS || 6000));
+    await page.waitForTimeout(report.warmMs);
     stage('settling first scan width');
     await set(from);
-    await page.waitForTimeout(2000);
+    await page.waitForTimeout(report.settleMs);
     report.viewport = page.viewportSize();
     report.scene = await page.locator('.scene-window').boundingBox();
     report.cardAtStart = await page.evaluate(() => typeof studioCard === 'undefined' ? [] : studioCard.report());
@@ -120,6 +121,7 @@ async function run() {
         width: document.querySelector('#width')?.textContent,
         here: document.querySelector('#here')?.textContent,
         hasFrame: document.querySelector('#stage')?.classList.contains('has-frame'),
+        skinTiles: typeof redSizes === 'undefined' ? null : redSizes.skinTiles?.(),
         card: typeof studioCard === 'undefined' ? [] : studioCard.report()
       }));
       const filename = `${String(i).padStart(5, '0')}-${value.toFixed(3)}.jpg`;

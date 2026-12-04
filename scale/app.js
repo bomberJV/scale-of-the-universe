@@ -688,13 +688,16 @@ function openNote(note, label = "") {
   list.replaceChildren(...note.read.map(([text, href]) => { const li = document.createElement("li"), a = document.createElement("a"); a.href = href; a.textContent = text; a.rel = "noopener"; a.target = "_blank"; li.append(a); return li; }));
   read.hidden = !note.read.length;
   if (panel.hidden) opener = document.activeElement;
-  panel.hidden = false; requestAnimationFrame(() => panel.classList.add("open"));
+  panel.hidden = false; requestAnimationFrame(() => { if (shown === noteShown) panel.classList.add("open"); });
   panel.scrollTop = 0; $("#note-close").focus({ preventScroll: true });
   if (note.key === "moon" || note.title === "The Moon") sound.howl();
 }
 function closeNote() {
+  // Invalidate both a pending open frame and an earlier close timer. A note can
+  // be reopened before that timer fires, even if its next frame is delayed.
+  const shown = ++noteShown;
   noteModelFigure = null;
-  panel.classList.remove("open"); setTimeout(() => { if (!panel.classList.contains("open")) panel.hidden = true; }, 220);
+  panel.classList.remove("open"); setTimeout(() => { if (shown === noteShown) panel.hidden = true; }, 220);
   (opener?.isConnected ? opener : canvas).focus({ preventScroll: true });
 }
 $("#note-close").addEventListener("click", closeNote);

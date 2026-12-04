@@ -70,7 +70,10 @@ async function run() {
       };
       globalThis.__t = [];
       globalThis.__labelFrames = 0;
-      globalThis.__labelCounts = { native: 0, card: 0 };
+      // `card` counts calls through the card facade, including text it deliberately
+      // delegates to Canvas2D (for example, slightly unequal x/y pixel scales).
+      globalThis.__labelCounts = { native: 0, card: 0, cardAtlas: 0, cardFallback: 0 };
+      globalThis.__labelFacadeDepth = 0;
       const real = performance.now.bind(performance); let virtual = null;
       globalThis.__labelRealNow = real;
       performance.now = () => virtual === null ? real() : virtual;
@@ -97,7 +100,8 @@ async function run() {
       for (const method of ['fillText', 'strokeText']) {
         const original = P[method];
         P[method] = function (text, x, y) {
-          globalThis.__labelRecord(this, method[0], text, x, y, 'native');
+          if (globalThis.__labelFacadeDepth && this.canvas.id === 'view') globalThis.__labelCounts.cardFallback++;
+          else globalThis.__labelRecord(this, method[0], text, x, y, 'native');
           return original.apply(this, arguments);
         };
       }
@@ -105,11 +109,13 @@ async function run() {
     await page.goto(url);
     await page.waitForFunction(() => document.querySelector('#here')?.textContent === 'Times Square' && document.querySelector('#stage')?.classList.contains('has-frame'), null, { timeout: 120000 });
     // pullback.js creates its surface on the first cosmic view, after the initial street.
-    // Its GPU text never calls the main canvas's fillText; preserve its original text hook
-    // and record the same coordinates before it runs. Native fallbacks are caught above.
+    // Record facade calls before its atlas-or-native decision. The atlas hook alone is
+    // insufficient: rounded backing dimensions can give a slightly anisotropic transform,
+    // which sends every label through native text. Keep those paths as separate counts.
+    meta.coverageMethod = 'native canvas plus card facade; cardAtlas and cardFallback identify the facade text path';
     meta.cardHook = await page.evaluate(() => {
       if (typeof studioCanvas2D === 'undefined') return false;
-      const create = studioCanvas2D.surface, wrapped = new WeakSet();
+      const create = studioCanvas2D.surface, wrapped = new WeakSet(), apis = new WeakSet();
       studioCanvas2D.surface = function (...args) {
         const surface = create.apply(this, args);
         if (!surface || wrapped.has(surface)) return surface;
@@ -117,10 +123,23 @@ async function run() {
         const begin = surface.begin;
         surface.begin = function (ctx, hooks = {}) {
           if (ctx.canvas.id !== 'view') return begin.call(this, ctx, hooks);
-          return begin.call(this, ctx, { ...hooks, text(c, text, x, y, maxWidth) {
-            globalThis.__labelRecord(c, 'f', text, x, y, 'card');
+          const api = begin.call(this, ctx, { ...hooks, text(c, text, x, y, maxWidth) {
+            globalThis.__labelCounts.cardAtlas++;
             hooks.text?.(c, text, x, y, maxWidth);
           } });
+          if (!apis.has(api)) {
+            apis.add(api);
+            for (const method of ['fillText', 'strokeText']) {
+              const original = api[method];
+              api[method] = function (text, x, y) {
+                globalThis.__labelRecord(this, method[0], text, x, y, 'card');
+                globalThis.__labelFacadeDepth++;
+                try { return original.apply(this, arguments); }
+                finally { globalThis.__labelFacadeDepth--; }
+              };
+            }
+          }
+          return api;
         };
         return surface;
       };
@@ -150,11 +169,11 @@ async function run() {
       if (i % 25 === 0) save();
     }
     meta.coverage = await page.evaluate(() => ({ ...globalThis.__labelCounts, frames: globalThis.__labelFrames, surfaces: typeof studioCard === 'undefined' ? [] : studioCard.report() }));
-    // Counts include both hooks separately, so a GPU scan cannot silently pass while seeing
-    // only the ruler. The sidecar keeps this visible for review alongside the events.
-    meta.completed = true;
-    if (process.env.EXPECT_CARD_TEXT === '1' && !meta.coverage.card) throw Error('Expected graphics-card text was not observed; this run does not cover GPU labels');
+    // Require facade coverage, not atlas coverage: a valid facade can draw all its text
+    // through the native fallback. The path counts make that distinction reviewable.
+    if (process.env.EXPECT_CARD_TEXT === '1' && !meta.coverage.card) throw Error('Expected card-facade text was not observed; this run does not cover pullback labels');
     if (meta.errors.length) throw Error(meta.errors.slice(0, 3).join('; '));
+    meta.completed = true;
     console.log(JSON.stringify({ samples: meta.samples, frame: meta.frame, coverage: meta.coverage, errors: meta.errors }));
   } catch (error) {
     meta.errors.push(error.message);

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark"><title>Scale of the Universe · visual review</title>
+<style>
+*{box-sizing:border-box}html{background:#0b1410;color:#f2f0e4;font:16px/1.5 Inter,system-ui,sans-serif}body{margin:0}main{max-width:880px;margin:auto;padding:clamp(22px,5vw,56px)}h1,h2,h3,p{margin:0}h1{font-weight:500;letter-spacing:-.05em;font-size:clamp(32px,6vw,62px);line-height:1.05}h2{font-size:clamp(22px,4vw,30px);font-weight:550;letter-spacing:-.03em}p{color:#c9cfbf}section{border-top:1px solid #354334;margin-top:28px;padding-top:21px}header p{margin:.65rem 0 1.1rem}.open{display:inline-block;background:#ceef86;color:#12190b;text-decoration:none;font-weight:580;border-radius:3px;padding:.67rem 1rem}.clips,.pair,.references{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:14px}.references{grid-template-columns:repeat(3,minmax(0,1fr))}figure{margin:0}video,img{background:#09110e;display:block;max-width:100%;width:100%;height:auto;border:1px solid #33423a}figcaption{color:#dadfcf;padding:.4rem 0;font-size:.9rem}button{padding:.63rem .8rem;font:inherit;cursor:pointer;background:transparent;color:#e2e9db;border:1px solid #50634e;border-radius:3px}button[aria-pressed="true"]{border-color:#cfec91;color:#d2f194;background:#222e1e}.widths{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px}footer{margin-top:24px}a:focus-visible,button:focus-visible{outline:2px solid #f0ffb4;outline-offset:3px}@media(max-width:540px){.clips{grid-template-columns:1fr}video{max-width:360px}.references{grid-template-columns:repeat(2,minmax(0,1fr))}.pair,.references{gap:9px}}
+</style>
+</head><body><main>
+<header><h1>Scale of the Universe</h1><p>Review the skin transition, the passing structures and the subatomic scale.</p><a class="open" href="../scale/phone.html?full=all">Open the interactive preview</a></header>
+<section><h2>Zoom into the hand</h2><p>Each clip follows the zoom slider inward and back out. The upper left shows the frame width.</p>
+<div class="clips"><figure><video controls muted playsinline loop preload="none" poster="skin-poster.webp" width="352" height="404" aria-label="Skin focus from 360 to 145 micrometers and back"><source src="skin.mp4" type="video/mp4"></video><figcaption>Surface cells to living cells · 360 to 145 µm</figcaption></figure><figure><video controls muted playsinline loop preload="none" poster="hand-poster.webp" width="352" height="404" aria-label="Hand texture from 3.2 centimeters to 5 millimeters and back"><source src="hand.mp4" type="video/mp4"></video><figcaption>Hand texture · 3.2 cm to 5 mm</figcaption></figure></div></section>
+<section><h2>Compare the same frame width</h2><div class="widths" role="group" aria-label="Frame width"><button type="button" data-key="290" aria-pressed="false">290 µm</button><button type="button" data-key="220" aria-pressed="true">220 µm</button><button type="button" data-key="180" aria-pressed="false">180 µm</button><button type="button" data-key="145" aria-pressed="false">145 µm</button></div>
+<div class="pair"><figure><img id="before" src="before-220.webp" alt="Previous preview at 220 micrometers"><figcaption>Previous preview</figcaption></figure><figure><img id="now" src="now-220.webp" alt="Revised preview at 220 micrometers"><figcaption>Revised preview</figcaption></figure></div></section>
+<section><h2>Centered size references</h2><div class="references">
+<figure><img src="quark.webp" loading="lazy" alt="Up quark and its concentric size guides"><figcaption>Up quark</figcaption></figure>
+<figure><img src="compact.webp" loading="lazy" alt="Compact dimension centered on its reference sphere"><figcaption>Compact dimension</figcaption></figure>
+<figure><img src="seesaw.webp" loading="lazy" alt="Centered reference sphere for the seesaw scale"><figcaption>Seesaw neutrino</figcaption></figure>
+<figure><img src="gut.webp" loading="lazy" alt="Concentric radii at the grand unification scale"><figcaption>Grand unification</figcaption></figure>
+<figure><img src="string.webp" loading="lazy" alt="Standing wave on a bare closed string"><figcaption>Closed string</figcaption></figure>
+<figure><img src="planck.webp" loading="lazy" alt="The shaded Planck length reference sphere"><figcaption>Planck length</figcaption></figure></div></section>
+<section><h2>Passing structures</h2><div class="pair"><figure><img src="poppy.webp" loading="lazy" alt="Texture of the poppy seed as the camera passes over the hand"><figcaption>Poppy seed over the hand</figcaption></figure><figure><img src="chromatin.webp" loading="lazy" alt="DNA wraps and histone cores on neighboring chromatin loops"><figcaption>Neighboring chromatin loops</figcaption></figure></div></section>
+<footer><a class="open" href="../scale/phone.html?full=all">Open the interactive preview</a></footer>
+</main><script>
+for(const b of document.querySelectorAll('[data-key]'))b.addEventListener('click',()=>{
+  const k=b.dataset.key;for(const button of document.querySelectorAll('[data-key]'))button.setAttribute('aria-pressed',String(button===b));
+  for(const [id,stem,caption] of [['before','before','Previous'],['now','now','Revised']]){
+    const img=document.getElementById(id);img.src=stem+'-'+k+'.webp';img.alt=caption+' preview at '+k+' micrometers';
+  }
+});</script></body></html>

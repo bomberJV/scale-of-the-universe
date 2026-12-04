@@ -3901,6 +3901,35 @@ const redSizes = (() => {
       if (pts.length > 4) out.push({ n, p: pts }); }
     return out; })();
 
+  // Follow the columns of dead, flattened cells between the exposed flakes and
+  // the first living layer. Interpolating adjacent layers keeps their shared
+  // boundaries registered while the focus moves through a cell's thickness.
+  function drawCorneumSection(g, B, view, focal, alpha) {
+    const layer = clamp((focal - CORNEUM[0].z) / 1.15, 0, CORNEUM.length - 1);
+    const i = Math.floor(layer), a = CORNEUM[i], b = CORNEUM[Math.min(i + 1, CORNEUM.length - 1)], t = layer - i;
+    const dx = mix(a.dx,b.dx,t), dy = mix(a.dy,b.dy,t), scale = mix(a.k,b.k,t);
+    const z = -mix(a.z,b.z,t), M = planeMap(B,z), sight = sightAt(B,view,z);
+    const box = planeBox(M,view,sight,sight.R * 2.6);
+    const flakes = flakesIn((box[0]-dx)/scale, (box[1]-dy)/scale, (box[2]-dx)/scale, (box[3]-dy)/scale);
+    g.save();
+    g.globalCompositeOperation = 'source-over';
+    g.globalAlpha = alpha; g.fillStyle = TONE_INK; g.fillRect(0,0,view.w,view.h);
+    g.transform(...M); g.translate(dx,dy); g.scale(scale,scale); g.lineJoin = 'round';
+    const k = B.px * scale;
+    for (const f of flakes) {
+      g.beginPath();
+      for (const [j, pt] of f.cell.entries()) {
+        if (j) g.lineTo(pt[0],pt[1]); else g.moveTo(pt[0],pt[1]);
+      }
+      g.closePath();
+      g.fillStyle = f.tilt > 0 ? '#ecd3b8' : '#8d5e48';
+      g.globalAlpha = alpha * (.07 + .16 * Math.abs(f.tilt)); g.fill();
+      g.strokeStyle = '#845d47'; g.lineWidth = Math.max(.38,.75 / k);
+      g.globalAlpha = alpha * .30; g.stroke();
+    }
+    g.restore();
+  }
+
   function epidermis(B, t, view) {
     if (HAZE2 && !haze2Used && HAZE2.width > 1) HAZE2.width = HAZE2.height = 1;
     haze2Used = false;
@@ -3924,8 +3953,12 @@ const redSizes = (() => {
     B.f(mid, ctx => {
       if (!PAINT) return;
       if (hidden) { ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = A0; ctx.fillStyle = rgb(cell.ink); ctx.fillRect(0, 0, view.w, view.h); return; }
-      const M = planeMap(B, -z), sight = sightAt(B, view, -z), box = planeBox(M, view, sight, sight.R * 2.6);
-      drawSection(ctx, cutOf(z, box), M, box, k, A0, cell, ease((focal - 17) / 9));
+      const cornified = 1 - ease((focal - 9) / 13);
+      if (cornified < .999) {
+        const M = planeMap(B, -z), sight = sightAt(B, view, -z), box = planeBox(M, view, sight, sight.R * 2.6);
+        drawSection(ctx, cutOf(z, box), M, box, k, A0, cell, ease((focal - 17) / 9));
+      }
+      if (cornified > .001) drawCorneumSection(ctx, B, view, focal, A0 * cornified);
       ctx.globalAlpha = 1;
     });
     // Each layer named at a fixed point of its own while the focus is in it.

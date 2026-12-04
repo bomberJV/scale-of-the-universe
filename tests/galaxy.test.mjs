@@ -215,7 +215,7 @@ test('each device draws as many stars as it can, found by timing it', () => {
   // device's own drawing is timed.
   assert.match(journey, /const budget=10,pixel=new Uint8Array\(4\),sets=\[\];/);
   assert.match(journey, /gl\.readPixels\(0,0,1,1,gl\.RGBA,gl\.UNSIGNED_BYTE,pixel\);samples\.push\(performance\.now\(\)-from\);/);
-  assert.match(journey, /if\(cost>budget&&have>1\)\{unload\(sets\.pop\(\)\);growing=false;/);
+  assert.match(journey, /if\(cost>budget&&have>1\)\{retire\(sets\.pop\(\)\);growing=false;/);
   assert.match(journey, /else if\(cost>budget&&drawn>least\)drawn=Math\.max\(least,Math\.floor\(drawn\*budget\/cost\)\);/);
   // More sets only where the screen has the pixels to show them: its density squared.
   assert.match(journey, /const sharp=Math\.hypot\(t\.a,t\.b\);/);

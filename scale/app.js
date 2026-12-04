@@ -19,10 +19,11 @@ import { air } from "./small.js";
 import { THEORY_STOPS, theoryCompanion, theoryFigure } from "./theory.js";
 import { waves, waveNote, waveRoom, waveAt } from "./waves.js";
 import { giants } from "./giants.js";
+import { rulerBars } from "./ruler.js";
 import { fullSwitches, frameDensity, placement, enlargePlan, blurRadius, createStreetBlur } from "./street-blur.js";
 // The shared zoom's words keep clear of this frame's edges; it has no header or rail over it.
 redInk.links(t => { const n = waveNote(t) || noteFor(t, cosmicZoom.galaxies || []); return !!(n && n.body); });
-redSizes.layout({ chrome: 0, press: true }); redInk.fit(40, 40);                 // names keep off the frame's top line and the ruler at its foot (the readout is taken in draw)
+redInk.gentle(true); redSizes.layout({ chrome: 0, press: true }); redInk.fit(40, 40);                 // names keep off the frame's top line and the ruler at its foot (the readout is taken in draw)
 import * as far from "./far.js";
 import { viaCard, setPullBack } from "./pullback.js";
 
@@ -406,14 +407,28 @@ function onBack(view, W) {
   return [right, down, ahead];
 }
 // The wavelengths that fit this frame, in their strip.
-function drawWaves() { wavesMove = waves(sctx, w, stripTall, 10 ** lw, reduced ? 0 : clock); }
+function drawWaves() { wavesMove = waves(sctx, w, stripTall, 10 ** lw, reduced ? 0 : clock, reduced); }
 let streetOnCard = false, backVersion = 0, vignette = null, back = null, backMid = null, backFound = null, backCost = 0, backHeld = 0, backD = 0, cityFound = null, wavesMove = false, settling = false, stripTall = 0;
-// A ruler in the corner: a round length and how long it is at this width.
+// The ruler in the corner (ruler.js): round lengths, each fading out as the next shorter fades in.
 function rule(W) {
-  const want = W * Math.min(.22, 150 / w), e = 10 ** Math.floor(Math.log10(want)), len = [5, 2, 1].map(m => m * e).find(m => m <= want * 1.0001), px = len / W * w, x = 16, y = h - 18;
-  ctx.save(); ctx.strokeStyle = "#dfe8dc"; ctx.fillStyle = "#dfe8dc"; ctx.globalAlpha = .8; ctx.lineWidth = 1; ctx.beginPath();
-  ctx.moveTo(x + .5, y - 5); ctx.lineTo(x + .5, y + .5); ctx.lineTo(x + px - .5, y + .5); ctx.lineTo(x + px - .5, y - 5); ctx.stroke();
-  ctx.font = "10px ui-monospace, Consolas, monospace"; if ("letterSpacing" in ctx) ctx.letterSpacing = ".9px"; ctx.fillText(human(len).replace(/^1 (\w+)s$/, "1 $1").toUpperCase(), x + px + 8, y + 1); ctx.restore();
+  const x = 16, y = h - 18, bars = rulerBars(W, w);
+  // Where the figures and the units go: one place for all, so while two rulers cross-fade their words
+  // lie over each other (a figure ends where the unit begins, in the weighted mean of the two).
+  const ruled = bars.map(b => { const t = human(b.len).replace(/^1 (\w+)s$/, "1 $1").toUpperCase(), i = t.indexOf(" ") + 1; return { ...b, fig: (i ? t.slice(0, i - 1) : t), unit: t.slice(i) }; });
+  ctx.save(); ctx.strokeStyle = "#dfe8dc"; ctx.fillStyle = "#dfe8dc"; ctx.lineWidth = 1; ctx.lineJoin = "round";
+  ctx.font = "10px ui-monospace, Consolas, monospace"; if ("letterSpacing" in ctx) ctx.letterSpacing = ".9px";
+  let at = 0, sum = 0, fw = 0; for (const b of ruled) { at += b.a * b.px; sum += b.a; fw += b.a * ctx.measureText(b.fig).width; }
+  at = x + 8 + (sum ? at / sum : 0); fw = sum ? fw / sum : 0;
+  const word = (t, px, a, align) => {
+    ctx.textAlign = align; ctx.globalAlpha = .8 * a * .6; ctx.lineWidth = 2.6; ctx.strokeStyle = "#091210"; ctx.strokeText(t, px, y + 1);
+    ctx.globalAlpha = .8 * a; ctx.lineWidth = 1; ctx.strokeStyle = "#dfe8dc"; ctx.fillText(t, px, y + 1);
+  };
+  for (const { fig, unit, px, a } of ruled) {
+    ctx.globalAlpha = .8 * a; ctx.beginPath();
+    ctx.moveTo(x + .5, y - 5); ctx.lineTo(x + .5, y + .5); ctx.lineTo(x + px - .5, y + .5); ctx.lineTo(x + px - .5, y - 5); ctx.stroke();
+    word(fig, at + fw, a, "right"); word(unit, at + fw + 6, a, "left");
+  }
+  ctx.restore();
 }
 
 const widthText = $("#width"), powerText = document.createElement("sup"), here = $("#here"), hereNote = $("#here-note");

@@ -13,8 +13,12 @@ const redInk = (() => {
   // A size for the words that follow, as a share of the usual (the zoom writes a big thing's
   // name bigger than a small one's); in steps of a twentieth, so a name grows without jitter.
   let K = 1;
+  // The scale page asks for `gentle` (a name never changes size in visible steps, appears from
+  // nothing and fades out where it loses its place); red's film keeps its own way.
+  let GENTLE = false;
+  const gentle = on => { GENTLE = !!on; };
   function scale(s = 1) {
-    const k = Math.round(clamp(s, .8, 1.8) * 20) / 20; if (k === K) return; K = k;
+    const k = GENTLE ? Math.round(clamp(s, .8, 1.8) * 200) / 200 : Math.round(clamp(s, .8, 1.8) * 20) / 20; if (k === K) return; K = k;
     FONT = (10 * k).toFixed(1) + 'px ui-monospace, Consolas, monospace'; LINE = 16 * k; PX = 8 * k; PY = 3 * k;
   }
   const INK = '#f2f1e7', DIM = '#a9b7ae', SOFT = '#c3d1c5', PLATE = '#091210', LEADER = '#d9efd7', ACCENT = '#c4fa79';
@@ -44,7 +48,7 @@ const redInk = (() => {
     if (frames - k.last > 3) k.since = now;                         // not written for a frame or two (a scene may begin twice a frame)
     return k;
   }
-  function shown(k) { k.last = frames; const a = Math.min(1, .15 + (now - k.since) / 260); if (a < 1) fading = true; return a; }
+  function shown(k) { k.last = frames; const a = Math.min(1, (GENTLE ? .02 : .15) + (now - k.since) / 260); if (a < 1) fading = true; return a; }
   function take(x, y, w, h) { if (count >= MAX) return; const o = count++ * 4; taken[o] = x; taken[o + 1] = y; taken[o + 2] = w; taken[o + 3] = h; }
   function free(x, y, w, h) {
     for (let i = 0; i < count; i++) { const o = i * 4; if (x < taken[o] + taken[o + 2] && taken[o] < x + w && y < taken[o + 1] + taken[o + 3] && taken[o + 1] < y + h) return false; }
@@ -137,9 +141,23 @@ const redInk = (() => {
     let left = align === 'center' ? x - tw / 2 : x;
     if (within) left = clamp(left, 10 + PX, within - 10 - PX - tw);
     const bx = left - PX, by = y - LINE / 2 - PY, bw = tw + 2 * PX, bh = plateH(lines.length);
-    if (avoid && !free(bx, by, bw, bh)) { ctx.restore(); return false; }
+    if (avoid && !free(bx, by, bw, bh)) { if (GENTLE) ghost(ctx, keptOf(lines[0]), alpha); ctx.restore(); return false; }
     const k = avoid ? keptOf(lines[0]) : null;
-    take(bx, by, bw, bh); lines_(ctx, lines, left, y, alpha * (k ? shown(k) : 1), strong, tw, plain); ctx.restore(); return true;
+    take(bx, by, bw, bh); const a = alpha * (k ? shown(k) : 1);
+    if (k && GENTLE) { k.ghost = { lines, left, y, strong, tw, plain, a, ax: NaN }; k.lost = undefined; }
+    lines_(ctx, lines, left, y, a, strong, tw, plain); ctx.restore(); return true;
+  }
+  // A name that has just lost its place (another name has the room, or the frame's edge has taken
+  // it) fades out where it stood over a fifth of a second instead of vanishing in a frame. It
+  // takes no room, so what has taken its place is not moved by it. Expects style(ctx) and ctx.save().
+  function ghost(ctx, k, alpha) {
+    const g = k.ghost; if (!g || frames - k.seen > 3 && frames - k.last > 3) return;
+    if (k.lost === undefined) k.lost = now;
+    const u = (now - k.lost) / 200; if (u >= 1 || alpha < .02) { k.ghost = null; return; }
+    fading = true;
+    const a = g.a * (1 - u);
+    if (g.ax === g.ax) { leader(ctx, g.ax, g.ay, g.end, g.y, g.plate, a); dot(ctx, g.ax, g.ay, a); }
+    lines_(ctx, g.lines, g.left, g.y, a, g.strong, g.tw, g.plain);
   }
   // A name for a point on the picture (ax, ay): a dot, a leader and the words on a plate beside
   // it, up and to the right where there is room, else in the next free place round it. Within
@@ -166,10 +184,12 @@ const redInk = (() => {
       Kept.at = k; Kept.dx = ox + gx; Kept.dy = oy + gy; Kept.seen = frames;
       const L = left + gx, Y = y + gy, BX = L - PX;
       const a = alpha * shown(Kept), end = L < ax ? BX + bw : BX;         // the plate's near side
+      if (GENTLE) { Kept.ghost = { lines, left: L, y: Y, strong, tw, plain: false, a, ax, ay, end: end + (L < ax ? 8 : -8), plate: end }; Kept.lost = undefined; }
       leader(ctx, ax, ay, end + (L < ax ? 8 : -8), Y, end, a); dot(ctx, ax, ay, a);
       lines_(ctx, lines, L, Y, a, strong, tw);
       ctx.restore(); return true;
     }
+    if (GENTLE) ghost(ctx, Kept, alpha);
     ctx.restore(); return false;
   }
   // A name in a column beside the picture (the engine apart): a leader from the part's dot to
@@ -242,6 +262,6 @@ const redInk = (() => {
     out = { lines, strong: strongOut }; wrapMemo.set(key, out); return out;
   }
 
-  return { FONT, LINE, PX, PY, scale, links, opens, whole, INK, DIM, SOFT, PLATE, LEADER, ACCENT, PLATE_ALPHA, LEADER_ALPHA, room, fit, margin, begin, settling, take, free, caps, style, measure,
+  return { FONT, LINE, PX, PY, scale, gentle, links, opens, whole, INK, DIM, SOFT, PLATE, LEADER, ACCENT, PLATE_ALPHA, LEADER_ALPHA, room, fit, margin, begin, settling, take, free, caps, style, measure,
     block, tag, aside, caption, note, figure, figureWidth, dot, leader };
 })();

@@ -403,16 +403,17 @@ function drawWaves() { wavesMove = waves(sctx, w, stripTall, 10 ** lw, reduced ?
 let streetOnCard = false, backVersion = 0, vignette = null, back = null, backMid = null, backFound = null, backCost = 0, backHeld = 0, backD = 0, cityFound = null, wavesMove = false, settling = false, stripTall = 0;
 // The ruler in the corner (ruler.js): round lengths, each fading out as the next shorter fades in.
 function rule(W) {
-  const x = 16, y = h - 18;
+  const x = 16, y = h - 18, bars = rulerBars(W, w);
+  // Where the figures go: after the end of the rulers, the one place for all while two cross-fade.
+  let at = 0, sum = 0; for (const b of bars) { at += b.a * b.px; sum += b.a; } at = x + 8 + (sum ? at / sum : 0);
   ctx.save(); ctx.strokeStyle = "#dfe8dc"; ctx.fillStyle = "#dfe8dc"; ctx.lineWidth = 1; ctx.lineJoin = "round";
   ctx.font = "10px ui-monospace, Consolas, monospace"; if ("letterSpacing" in ctx) ctx.letterSpacing = ".9px";
-  for (const { len, px, a } of rulerBars(W, w)) {
+  for (const { len, px, a } of bars) {
     ctx.globalAlpha = .8 * a; ctx.beginPath();
     ctx.moveTo(x + .5, y - 5); ctx.lineTo(x + .5, y + .5); ctx.lineTo(x + px - .5, y + .5); ctx.lineTo(x + px - .5, y - 5); ctx.stroke();
-    // (A dark edge on the figure, so a longer ruler's line does not run through a shorter one's.)
     const text = human(len).replace(/^1 (\w+)s$/, "1 $1").toUpperCase();
-    ctx.globalAlpha = .8 * a * .6; ctx.lineWidth = 2.6; ctx.strokeStyle = "#091210"; ctx.strokeText(text, x + px + 8, y + 1);
-    ctx.globalAlpha = .8 * a; ctx.lineWidth = 1; ctx.strokeStyle = "#dfe8dc"; ctx.fillText(text, x + px + 8, y + 1);
+    ctx.globalAlpha = .8 * a * .6; ctx.lineWidth = 2.6; ctx.strokeStyle = "#091210"; ctx.strokeText(text, at, y + 1);
+    ctx.globalAlpha = .8 * a; ctx.lineWidth = 1; ctx.strokeStyle = "#dfe8dc"; ctx.fillText(text, at, y + 1);
   }
   ctx.restore();
 }

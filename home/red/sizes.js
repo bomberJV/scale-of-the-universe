@@ -1976,12 +1976,14 @@ const redSizes = (() => {
     // Until a nanometer is 40 px, the strands go as short lines four base pairs long and each
     // base as a thin line, flat: a rod for every base pair of everything in the frame is
     // thousands of shaded shapes a frame, too many for a phone.
-    if (detail > 0 && B.px < 40 && !FULL) {
+    // (The two do not swap at one width: the rods come in over the short lines between 24 and 46 px a nanometer.)
+    const rods = FULL ? 1 : ease((B.px - 24) / 22), flat = FULL ? 0 : 1 - ease((B.px - 34) / 22);
+    if (detail > 0 && flat > .01) {
       const bases = ease((B.px * .14 - .6) / .6);
       for (let i = 4; i < path.length; i += 4) {
         const s = path[i]; if (!on(s) && !on(path[i - 4])) continue;
         const k = alphaOf(s) * (1 - .72 * pairness); if (k < .01) continue;
-        const al = B.alpha * strands * detail * k, A = [], Z = [], ink = [];
+        const al = B.alpha * strands * detail * k * flat, A = [], Z = [], ink = [];
         for (let j = i - 4; j <= i; j++) { A.push(B.pl.s(strandAt(path[j], 0))); Z.push(B.pl.s(strandAt(path[j], 1))); ink.push(path[j].base); }
         const lw = Math.max(.8, .36 * B.px), bw = Math.max(.5, .14 * B.px);
         // One shape for the run: the bases first, then both strands over them.
@@ -1992,10 +1994,11 @@ const redSizes = (() => {
           for (const [pts, colour] of [[A, '#9fd0ff'], [Z, '#ff9d8a']]) { ctx.strokeStyle = colour; ctx.beginPath(); pts.forEach((q, n) => n ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.stroke(); }
         });
       }
-    } else if (detail > 0) {
+    }
+    if (detail > 0 && rods > .01) {
       for (let i = 1; i < path.length; i++) {
         const s = path[i]; if (!on(s)) continue;
-        const own = i === CHAIN.middle, k = alphaOf(s) * (own ? 1 - narrowing(S, 9e-10, 5e-10) : (1 - .72 * pairness) * (1 - narrowing(S, 2.6e-9, 1.6e-9))); if (k < .01) continue;
+        const own = i === CHAIN.middle, k = alphaOf(s) * (own ? 1 - narrowing(S, 9e-10, 5e-10) : (1 - .72 * pairness) * (1 - narrowing(S, 2.6e-9, 1.6e-9))) * rods; if (k < .01) continue;
         const D = B.as(B.alpha * strands * detail * k), pa = strandAt(path[i - 1], 0), qa = strandAt(s, 0), pb = strandAt(path[i - 1], 1), qb = strandAt(s, 1), m = times(add(qa, qb), .5);
         // Shaded rods for the DNA the zoom goes into; flat lines for the rest, which is faint.
         const R = s.mine || FULL ? D.k : (p, ra, q, rb, ink) => D.l([p, q], ra * 2, ink, { min: .6 });

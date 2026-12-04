@@ -36,6 +36,8 @@ jobs:
           '[{"device":"phone","light":"day","range_from":480,"range_to":1000}]' ||
           startsWith(github.ref_name, 'qa/scale533-scan-remainders-') &&
           '[{"device":"phone","light":"night","range_from":840,"range_to":1000},{"device":"pc","light":"night","range_from":590,"range_to":1000},{"device":"pc","light":"day","range_from":490,"range_to":540},{"device":"pc","light":"day","range_from":530,"range_to":1000}]' ||
+          startsWith(github.ref_name, 'qa/scale533-scan-pc-day-tail-') &&
+          '[{"device":"pc","light":"day","range_from":820,"range_to":920},{"device":"pc","light":"day","range_from":910,"range_to":1000}]' ||
           '[{"device":"phone","light":"night","range_from":0,"range_to":1000},{"device":"pc","light":"day","range_from":0,"range_to":1000},{"device":"pc","light":"night","range_from":0,"range_to":1000}]') }}
     env:
       SCALE_SOURCE_SHA: ${{ github.sha }}
@@ -104,7 +106,7 @@ jobs:
           if-no-files-found: warn
 
   labels:
-    if: ${{ !startsWith(github.ref_name, 'qa/scale533-scan-phone-day-') && !startsWith(github.ref_name, 'qa/scale533-scan-remainders-') }}
+    if: ${{ !startsWith(github.ref_name, 'qa/scale533-scan-phone-day-') && !startsWith(github.ref_name, 'qa/scale533-scan-remainders-') && !startsWith(github.ref_name, 'qa/scale533-scan-pc-day-tail-') }}
     name: Labels / PC / 530–770 at 0.25
     runs-on: ubuntu-24.04
     timeout-minutes: 25

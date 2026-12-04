@@ -2978,7 +2978,7 @@ const redSizes = (() => {
     else { ctx.fillStyle = '#000'; ctx.globalAlpha = alpha; }
     ctx.fillRect(x, y, w, h);
   }
-  const OPS = [];
+  const OPS = [], CHILD_BACKING = new Map();
   function drawSurface(ctx, M, box, sight, w, h, alpha, patch = null, main = false, cut = false, relief = 1, surfaceLayer = null) {
     if (!PAINT) return;
     const m = ctx.getTransform(), dev = Math.hypot(m.a, m.b) || 1, k = Math.max(Math.hypot(M[0], M[1]), Math.hypot(M[2], M[3]));
@@ -3022,21 +3022,48 @@ const redSizes = (() => {
     // or in its place, the nearest coarser one painted; failing that (the frame widening faster
     // than the coarser level is painted), the four finer ones the last frames showed there.
     OPS.length = 0; let bare = relief <= .004, moving = false;
+    // Remember only the last frame's backing choices, so reversing a gesture while
+    // a coarse tile arrives cannot discard the children still showing beneath it.
+    for (const [key, frame] of CHILD_BACKING) if (frame < tileFrame - 1) CHILD_BACKING.delete(key);
     const put = (t, sx, sy, sw, x, y, w, a, rank) => { t.used = tileFrame; OPS.push(t, sx, sy, sw, x, y, w, a, rank); };
     const fading = t => { if (t.seen !== tileFrame) { t.fade = Math.min(1, t.fade + FADE_STEP); t.seen = tileFrame; } if (t.fade < 1) moving = true; return t.fade; };
+    const childrenAt = (i, j) => {
+      const children = [];
+      for (let c = 0; c < 4; c++) { const q = TILES.get(tileKey(L + 1, 2 * i + (c & 1), 2 * j + (c >> 1))); if (!q || q.fade < 1) return null; children.push(q); }
+      return children;
+    };
+    const putChildren = (children, i, j, rank) => { for (let c = 0; c < 4; c++) put(children[c], 0, 0, TILE, (2 * i + (c & 1)) * T / 2, (2 * j + (c >> 1)) * T / 2, T / 2, 1, rank); };
+    // Fade a whole front-to-back stack over its previous picture. Scaling each
+    // layer's alpha alone would compound the fades and expose a distant ancestor.
+    const fadeStack = (from, fade) => {
+      let remaining = 1, fadedRemaining = 1;
+      for (let o = from; o < OPS.length; o += 9) {
+        const weight = remaining * OPS[o + 7], visible = fade * weight;
+        OPS[o + 7] = fadedRemaining > 0 ? Math.min(1, Math.max(0, visible / fadedRemaining)) : 0;
+        remaining = Math.max(0, remaining - weight); fadedRemaining = Math.max(0, fadedRemaining - visible);
+      }
+    };
     if (relief > .004) for (let i = a0; i <= a1; i++) for (let j = b0; j <= b1; j++) {
       if (!squareShows(M, i * T, j * T, T, w / 2, h / 2, w / 2 + 8, h / 2 + 8)) continue;
-      const t = TILES.get(tileKey(L, i, j)); let rank = 0, covered = false;
-      if (t) { const f = fading(t);
-        // (Over the level before it where that is painted; where it is not, there is nothing to come in over.)
-        const a = coming < 1 && L > 1 && TILES.has(tileKey(L - 1, i >> 1, j >> 1)) ? Math.min(f, coming) : f; put(t, 0, 0, TILE, i * T, j * T, T, a, rank++); covered = a >= 1; }
-      else MISSING.push([L, i, j, Math.hypot((i + .5) * T - cx, (j + .5) * T - cy)]);
-      for (let up = 1; !covered && L - up >= 1 && rank < 3; up++) {
-        const A = TILES.get(tileKey(L - up, i >> up, j >> up)); if (!A) continue;
-        const n = 2 ** up, sw = TILE / n, f = fading(A); put(A, (i - (i >> up) * n) * sw, (j - (j >> up) * n) * sw, sw, i * T, j * T, T, f, rank++); covered = f >= 1;
+      const key = tileKey(L, i, j), t = TILES.get(key), f = t ? fading(t) : 0;
+      const children = f < 1 && (outward || CHILD_BACKING.get(key) === tileFrame - 1) ? childrenAt(i, j) : null, first = OPS.length;
+      let rank = 0, covered = false, parentAlpha = null;
+      if (t) {
+        const from = children ? 1 : f, parent = coming < 1 && L > 1 ? TILES.get(tileKey(L - 1, i >> 1, j >> 1)) : null;
+        const pf = parent ? fading(parent) : 0, goal = Math.min(from, coming);
+        // A newly painted parent must arrive by its fade, not by its mere presence.
+        // Normalize its alpha beneath the fine tile so no third, coarser level flashes in.
+        const a = parent ? (pf >= 1 ? goal : from - (from - goal) * pf) : from;
+        if (parent) parentAlpha = pf >= 1 || (from === 1 && pf > 0) ? 1 : a < 1 ? Math.min(1, Math.max(0, pf * (1 - goal) / (1 - a))) : 0;
+        put(t, 0, 0, TILE, i * T, j * T, T, a, rank++); covered = a >= 1;
       }
-      if (!covered && !t) { let all = 0; for (let c = 0; c < 4; c++) { const q = TILES.get(tileKey(L + 1, 2 * i + (c & 1), 2 * j + (c >> 1))); if (q && q.fade >= 1) all++; }
-        if (all === 4) { for (let c = 0; c < 4; c++) { const q = TILES.get(tileKey(L + 1, 2 * i + (c & 1), 2 * j + (c >> 1))); put(q, 0, 0, TILE, (2 * i + (c & 1)) * T / 2, (2 * j + (c >> 1)) * T / 2, T / 2, 1, rank); } covered = true; } }
+      else MISSING.push([L, i, j, Math.hypot((i + .5) * T - cx, (j + .5) * T - cy)]);
+      for (let up = 1; (!children || t) && !covered && L - up >= 1 && rank < 3; up++) {
+        const A = TILES.get(tileKey(L - up, i >> up, j >> up)); if (!A) continue;
+        const n = 2 ** up, sw = TILE / n, a = up === 1 && parentAlpha !== null ? parentAlpha : fading(A); put(A, (i - (i >> up) * n) * sw, (j - (j >> up) * n) * sw, sw, i * T, j * T, T, a, rank++); covered = a >= 1;
+      }
+      if (children) { fadeStack(first, f); putChildren(children, i, j, rank); CHILD_BACKING.set(key, tileFrame); covered = true; }
+      else if (!covered && !t) { const fallback = childrenAt(i, j); if (fallback) { putChildren(fallback, i, j, rank); CHILD_BACKING.set(key, tileFrame); covered = true; } }
       if (!covered) { bare = true; TILE_STATS.bare++; }
     }
     if (MISSING.length > 1) MISSING.sort((a, b) => a[3] - b[3]);

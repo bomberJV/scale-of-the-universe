@@ -276,7 +276,10 @@ function draw() {
     const streetShown = (W >= streetFocus || soft < .35) && W <= REGIONAL_WIDTH;
     // The street can be culled once the back of the hand fills the frame. The
     // lit hand mesh itself continues down to the optical close-up.
-    const underSkin = W <= .022;
+    // A tilted camera can still see the street past the far knuckles. Keep the
+    // background at that angle until the detailed surface covers those corners.
+    const oblique = handCamera ? clamp((1 - handCamera.local[2][2]) / .14, 0, 1) : 0;
+    const underSkin = W <= .022 - .016 * oblique;
     const streetCentre = () => aim(cityViews.midtown.centre.map((v, i) => v + (mapCentre[i] - v) * mapWeight(W)));
     const earth = 1 - below(W, 6e4, 3e5);
     if (earth > .01) {
@@ -361,11 +364,10 @@ function draw() {
       }
       // A veil, so what is in focus stands out.
       ctx.save(); ctx.globalAlpha = clamp(soft / 14, 0, .45) * (1 - .5 * daylight().day); ctx.fillStyle = "#0a120f"; ctx.fillRect(0, 0, w, h); ctx.restore();
-      // The walker and his dog stay sharp: the lens is focused on his hand. They are drawn whole
-      // until the skin of his hand (drawn over them by the shared zoom) covers the frame, then
-      // not at all: no fade, so no extra full-size layer for Safari to hold, and their hidden
-      // sides never show through.
-      const pair = street(ctx, w, h, W, clock, 1, streetV, streetLens, barking(), true, aim(cityViews.midtown.centre), 'pair');
+      // At a few centimeters the back of the hand occludes the dog and walker.
+      // Keep the street behind any exposed edge, and only shade the hand itself.
+      const focused = W <= .033 - .018 * oblique;
+      const pair = street(ctx, w, h, W, clock, 1, streetV, streetLens, barking(), true, aim(cityViews.midtown.centre), focused ? 'hand' : 'pair');
       if (pair.objects?.length) { const base = cityFound; cityFound = { ...pair, pick: (x, y) => pair.pick(x, y) || (base && base.pick(x, y)) }; seenPuppy = pair.puppy || seenPuppy; }
     }
     else if (underSkin) {

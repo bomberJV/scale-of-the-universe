@@ -131,3 +131,18 @@ test('dragging on either zoom direction stays in front of the hand until the cel
     assert.deepEqual(c.handView(.028, normal), new SurfaceCamera().handView(.028, normal));
   }
 });
+
+test('dragging through half a revolution during the hand approach keeps the camera turning continuously', () => {
+  const normal = [.6, .5, Math.sqrt(.39)];
+  for (const width of [.45, .32, .25, .2, .08]) {
+    const camera = new SurfaceCamera();
+    let previous = camera.handView(width, normal).street;
+    for (let i = 0; i < 1100; i++) {
+      camera.turn(i < 550 ? 4 : -4, .4, width);
+      const next = camera.handView(width, normal).street;
+      const trace = next.reduce((n, row, j) => n + row.reduce((sum, v, k) => sum + v * previous[j][k], 0), 0);
+      assert.ok(trace > 1 + 2 * Math.cos(.05), 'four pixels of drag move the lens less than three degrees');
+      previous = next;
+    }
+  }
+});

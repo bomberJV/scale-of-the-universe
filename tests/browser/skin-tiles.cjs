@@ -70,6 +70,30 @@ async function run() {
       assert.equal(seen.magenta, 0, `nothing shows behind the skin at ${seen.width}`);
     }
 
+    // At an oblique angle the street may still show around a knuckle. The
+    // distant scene and hand must meet there on the way out as well as in.
+    const atWidth = (width) => under.reduce((best, row) =>
+      Math.abs(Math.log(meters(row.width) / width)) < Math.abs(Math.log(meters(best.width) / width)) ? row : best).at;
+    const canvas = page.locator('#view');
+    await canvas.scrollIntoViewIfNeeded();
+    const box = await canvas.boundingBox(), x = box.x + box.width / 2, y = box.y + box.height / 2;
+    for (const direction of [1, -1]) {
+      for (const width of direction > 0 ? [.013, .001] : [.001, .013]) {
+        await page.locator('#scale').evaluate((el, at) => { el.value = at; el.dispatchEvent(new Event('input', { bubbles: true })); }, atWidth(width));
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x + direction * 180, y - direction * 160, { steps: 5 });
+        await page.mouse.up();
+        await page.waitForTimeout(150);
+        const voidVisible = await canvas.evaluate(c => {
+          const p = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+          for (let i = 0; i < p.length; i += 16) if (p[i] > 200 && p[i + 1] < 70 && p[i + 2] > 200) return true;
+          return false;
+        });
+        assert.equal(voidVisible, false, `oblique hand has a complete background at ${width} m`);
+      }
+    }
+
     const bands = new Map();
     for (const r of record) { const m = meters(r.width), k = m > .1 ? 'over 10 cm' : m > .022 ? '10 cm to 2.2 cm' : m > .002 ? '2.2 cm to 2 mm' : 'under 2 mm'; const b = bands.get(k) || { n: 0, sum: 0, worst: 0 }; b.n++; b.sum += r.zoom; b.worst = Math.max(b.worst, r.zoom); bands.set(k, b); }
     for (const [k, b] of bands) console.log(`${k.padEnd(16)} ${String(b.n).padStart(4)} frames  zoom mean ${(b.sum / b.n).toFixed(1).padStart(5)} ms  worst ${b.worst.toFixed(1).padStart(6)} ms`);

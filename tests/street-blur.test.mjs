@@ -64,8 +64,8 @@ test('the street is out of focus from 54 cm down, and the card draws it until th
   assert.equal(at(.5), 'under');
   assert.equal(at(.2), 'under');
   assert.equal(at(.1), null, 'the skin is cutting its hole: 2D');
-  assert.equal(at(.1, { blur: true }), 'copy', 'the preview copies the card\'s picture in');
-  assert.equal(at(.03, { blur: true }), 'copy');
+  assert.equal(at(.1, { blur: true }), 'skin', 'the preview keeps the card under the masked skin');
+  assert.equal(at(.03, { blur: true }), 'skin');
   assert.equal(at(.02, { blur: true }), null, 'under 2.2 cm there is no street');
   // A phone in portrait: the frame is as wide as its shorter side, so the skin comes at 10.5 cm.
   assert.equal(placement(.12, 348, 348), 'under');

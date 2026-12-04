@@ -1,6 +1,6 @@
 # Development tools (hub #533)
 
-Not served. Playwright must be installed. `labels.cjs` and `popscan.cjs` use its managed Chromium or `CHROME_BIN`; the older still/film tools expect `/usr/bin/google-chrome`. WebGL runs in software (SwiftShader), so use these for pictures and correctness, never for speed. Add `?gpu=on` to force the card in headless.
+Development tools; Playwright must be installed. `labels.cjs` and `popscan.cjs` use its managed Chromium or `CHROME_BIN`; the older still/film tools expect `/usr/bin/google-chrome`. WebGL runs in software (SwiftShader), so use these for pictures and correctness, never for speed. The current scanners permit software contexts internally while preserving the actual `?full=all` surface policy. Use `?gpu=on` only when deliberately testing forced GPU behavior.
 
 | File | Use |
 |---|---|
@@ -15,11 +15,11 @@ Not served. Playwright must be installed. `labels.cjs` and `popscan.cjs` use its
 | `dt.cjs` | `node dt.cjs <url> <from> <to> [frames]`: frame intervals during a glide. |
 | `benchmark.html` / `benchmark.js` | Open `tools/dev/benchmark.html` on the same static server or immutable repository preview, then press **Run all comparisons** on the actual device. `?entry=phone` selects generated `scale/phone.html`. Copy/Save JSON preserves raw results. |
 
-Slider: 1000 steps over the range, 0.062 decades each. 0 ≈ Planck length, 474 ≈ 6 µm, 486 ≈ 31 µm, 503 ≈ 330 µm, 533 ≈ 2.2 cm, 557.5 ≈ 71 cm, 591 ≈ 90 m, 608 ≈ 1 km, 619 ≈ 5 km, 629 ≈ 20 km, 950 ≈ 160 Mly, 1000 the far end.
+Slider: 1000 steps over the range, about 0.062 decades each. Approximate reference widths: 0 ≈ Planck length, 474 ≈ 6 µm, 486 ≈ 31 µm, 503 ≈ 330 µm, 533 ≈ 2.2 cm, 557.5 ≈ 71 cm, 591 ≈ 90 m, 608 ≈ 1 km, 619 ≈ 5 km, 629 ≈ 20 km, 950 ≈ 160 Mly, 1000 the far end. The endpoints depend on frame geometry, so use the scan's recorded width for the actual viewport.
 
 For a whole-range pixel pass, run 0–1000 at step 1 in all four phone/PC and day/night combinations, then revisit suspicious intervals at 0.25 or finer. The scanner pins test-only GPU pacers to level 0 so software rendering cannot silently reduce quality. The sun and street clocks are fixed, reduced motion stops autonomous animation, and the rendering clock remains real so fades and browser capture can finish normally. Optional `POP_VIRTUAL=1` uses virtual fades (66.7 ms per slider step, overridden by `POP_STEP_MS`) while keeping background skin and galaxy work budgets on real time; it is slower in some software renderers. `WAIT` controls extra settling time (default 60 ms). The scan captures the entire scene window, including WebGL layers beneath the main canvas. It hides the DOM width readout and sound control, recording the width in JSON instead, so those controls do not dominate pixel differences. Never report a clean ranking as proof that nothing pops between samples or on a real device.
 
-`.github/workflows/gpu-popscan.yml` runs the other three pixel conditions alongside a local phone/day pass, plus the missing PC label range at 0.25. Each scan is bounded to 19 minutes and each job to 25. Artifacts contain the checked-out source SHA, all frame measurements, candidate contact sheets and the candidates' neighboring images; unflagged full images are omitted to keep storage small, and artifacts expire after three days. `SCALE_SOURCE_SHA` records an explicitly supplied source revision in local scan JSON too. These software-renderer checks provide visual evidence, never real-device speed measurements.
+`.github/workflows/gpu-popscan.yml` runs on `qa/scale533-scan-*` branch pushes or manual dispatch. It runs the other three pixel conditions alongside a local phone/day pass, plus the missing PC label range at 0.25. Each scan is bounded to 19 minutes and each job to 25. Artifacts contain the checked-out source SHA, all frame measurements, candidate contact sheets and the candidates' neighboring images; unflagged full images are omitted to keep storage small, and artifacts expire after three days. `SCALE_SOURCE_SHA` records an explicitly supplied source revision in local scan JSON too. These software-renderer checks provide visual evidence, never real-device speed measurements.
 
 ## Real-device frame costs
 

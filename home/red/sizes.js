@@ -2973,8 +2973,13 @@ const redSizes = (() => {
   // nothing past r2), or null for all of it. On the frame's own canvas (`main`) the skin is put
   // under a hole cut in what is drawn already, so that no layer the size of the frame is needed
   // for it to come in softly.
+  function surfaceMask(ctx, patch, alpha, x, y, w, h) {
+    if (patch) { const gr = ctx.createRadialGradient(0, 0, patch.r1, 0, 0, patch.r2); for (let n = 0; n <= 8; n++) gr.addColorStop(n / 8, `rgba(0,0,0,${(alpha * (1 - smooth(n / 8))).toFixed(4)})`); ctx.fillStyle = gr; ctx.globalAlpha = 1; }
+    else { ctx.fillStyle = '#000'; ctx.globalAlpha = alpha; }
+    ctx.fillRect(x, y, w, h);
+  }
   const OPS = [];
-  function drawSurface(ctx, M, box, sight, w, h, alpha, patch = null, main = false, cut = false, relief = 1) {
+  function drawSurface(ctx, M, box, sight, w, h, alpha, patch = null, main = false, cut = false, relief = 1, surfaceLayer = null) {
     if (!PAINT) return;
     const m = ctx.getTransform(), dev = Math.hypot(m.a, m.b) || 1, k = Math.max(Math.hypot(M[0], M[1]), Math.hypot(M[2], M[3]));
     if (main) DEVPX = dev;
@@ -2986,6 +2991,24 @@ const redSizes = (() => {
     const far = !patch && cut, f0 = far ? -1e8 : x0, f1 = far ? -1e8 : y0, fw = far ? 2e8 : x1 - x0, fh = far ? 2e8 : y1 - y0;
     // relief: the texture's contrast (see reliefOn); short of 1, the plain tone is mixed in.
     const under = main && (patch || alpha < .995);
+    // With a separately composited background, destination-over cannot fill the
+    // transparent main canvas. Build the exact same tile stack in the caller-owned
+    // layer, mask it there, then source-over it: (1-mask)*old + mask*skin.
+    if (under && surfaceLayer) {
+      surfaceLayer.paint(ctx, layer => {
+        drawSurface(layer, M, box, sight, w, h, alpha, patch, true, cut, relief);
+        layer.save();
+        try {
+          layer.transform(M[0], M[1], M[2], M[3], M[4], M[5]);
+          layer.globalCompositeOperation = 'destination-in';
+          surfaceMask(layer, patch, alpha, f0, f1, fw, fh);
+        } finally { layer.restore(); }
+        ctx.save();
+        try { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.drawImage(layer.canvas, 0, 0); }
+        finally { ctx.restore(); }
+      });
+      return;
+    }
     const fine = Math.log2(T0 * k * dev / TILE) - .45 + LEAD; let L = clamp(Math.ceil(fine), 1, 16);
     const span = L => { const T = T0 / 2 ** L; return [Math.floor(x0 / T), Math.floor(y0 / T), Math.floor(x1 / T), Math.floor(y1 / T)]; };
     while (L > 1) { const s = span(L); if ((s[2] - s[0] + 1) * (s[3] - s[1] + 1) <= 90) break; L--; }
@@ -3023,9 +3046,7 @@ const redSizes = (() => {
       // The hole, soft at the patch's edge; then, each under what is there: the plain tone for the
       // contrast the relief does not have yet, the tiles (finest first), the plain tone where none is painted.
       ctx.globalCompositeOperation = 'destination-out';
-      if (patch) { const gr = ctx.createRadialGradient(0, 0, patch.r1, 0, 0, patch.r2); for (let n = 0; n <= 8; n++) gr.addColorStop(n / 8, `rgba(0,0,0,${(alpha * (1 - smooth(n / 8))).toFixed(4)})`); ctx.fillStyle = gr; ctx.globalAlpha = 1; }
-      else { ctx.fillStyle = '#000'; ctx.globalAlpha = alpha; }
-      ctx.fillRect(f0, f1, fw, fh);
+      surfaceMask(ctx, patch, alpha, f0, f1, fw, fh);
       ctx.globalCompositeOperation = 'destination-over'; ctx.fillStyle = TONE_INK;
       if (relief < .995) { ctx.globalAlpha = 1 - relief; ctx.fillRect(f0, f1, fw, fh); }
       for (let rank = 0; rank <= 3; rank++) for (let o = 0; o < OPS.length; o += 9) if (OPS[o + 8] === rank) blit(o, OPS[o + 7]);
@@ -3178,7 +3199,7 @@ const redSizes = (() => {
     if (on < .01) return;
     let K = B.as(B.alpha * on);
     const surfaceAlpha = K.alpha;
-    B.f([sight.x, sight.y, 0], ctx => { if (blur < 2) { drawSurface(ctx, M, box, sight, view.w, view.h, surfaceAlpha, patch, true, cut, reliefOn(S)); return; }
+    B.f([sight.x, sight.y, 0], ctx => { if (blur < 2) { drawSurface(ctx, M, box, sight, view.w, view.h, surfaceAlpha, patch, true, cut, reliefOn(S), view.surfaceLayer); return; }
       const m = ctx.getTransform(), dev = Math.hypot(m.a, m.b) || 1; blurred(ctx, dev * Math.min(blur, 18), g => drawSurface(g, M, box, sight, view.w, view.h, 1, null, false, cut), 'source-over', surfaceAlpha); }, -.2);
     // What stands off the surface (hairs, lifting flakes, bacteria) blurs away with it, a little sooner.
     { const crisp = 1 - ease((blur - 1.5) / 6); if (crisp < 1) K = K.as(K.alpha * crisp); }
@@ -4241,7 +4262,7 @@ const redSizes = (() => {
     const base = baseView(S, o.explorer && !o.end), hx = .5 * w / short(w, h), hy = .5 * h / short(w, h);
     const visitorTurn = flat(turn);
     const view = { R: mul(visitorTurn, base), px: w / W, cx: w / 2, cy: h / 2, C, w, h, W, S, D: EYE, hx, hy, at: o.at ?? marksAt(S), end: o.end, explorer: o.explorer, bee: null };
-    view.particles = o.particles; view.poreFocus = poreFocus;
+    view.particles = o.particles; view.poreFocus = poreFocus; view.surfaceLayer = o.surfaceLayer;
     view.screen = q => { const f = view.D / Math.max(view.D * .1, view.D - q[2]); return [view.cx + q[0] * view.px * f, view.cy - q[1] * view.px * f, q[2], f]; };
     // What is in the air sits round the point the zoom closes on (the droplet), moving by the
     // clock; it is named while it is inside the frame.

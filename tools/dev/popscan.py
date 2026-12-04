@@ -29,18 +29,19 @@ def run():
         raise ValueError("At least three screenshots are needed")
     delta = [0.] + [float(np.abs(b - a).mean()) for a, b in zip(frames, frames[1:])]
     events = []
-    for index in range(1, len(samples) - 1):
+    for index in range(1, len(samples)):
         # Exclude the ranked edge and its next edge: one flash can affect both.
         neighbors = delta[max(1, index - 6):index] + delta[index + 2:min(len(delta), index + 8)]
         baseline = float(np.median(neighbors)) if neighbors else 0.
         ratio = delta[index] / max(.35, baseline)
-        transient = float(np.maximum(0., np.abs(frames[index] - frames[index - 1]) +
-                                      np.abs(frames[index + 1] - frames[index]) -
-                                      np.abs(frames[index + 1] - frames[index - 1])).mean() / 2)
+        transient = (float(np.maximum(0., np.abs(frames[index] - frames[index - 1]) +
+                                       np.abs(frames[index + 1] - frames[index]) -
+                                       np.abs(frames[index + 1] - frames[index - 1])).mean() / 2)
+                     if index + 1 < len(samples) else None)
         events.append({"index": index, "value": samples[index]["value"],
                        "width": samples[index]["width"], "here": samples[index]["here"],
                        "meanDelta": round(delta[index], 5), "localMedian": round(baseline, 5),
-                       "ratio": round(ratio, 5), "transient": round(transient, 5),
+                       "ratio": round(ratio, 5), "transient": round(transient, 5) if transient is not None else None,
                        "score": round(max(0., delta[index] - baseline) * max(1., ratio), 5)})
     # Keep separate candidates so one broad handover does not fill every row.
     ranked = []
@@ -49,7 +50,8 @@ def run():
             ranked.append(event)
             if len(ranked) >= top:
                 break
-    summary = {"scope": {key: scan.get(key) for key in ("url", "device", "light", "from", "to", "step", "complete", "renderer", "scene")},
+    summary = {"scope": {key: scan.get(key) for key in ("url", "device", "light", "from", "to", "step", "complete", "sourceCommit", "renderer", "scene")},
+               "recordedRange": {"from": samples[0]["value"], "to": samples[-1]["value"]},
                "sampleCount": len(samples), "errors": scan["errors"], "failedRequests": scan["failedRequests"],
                "warning": "Candidates require visual review. Zoom, projection, cached images and labels can cause a high score. These samples do not prove no pop-in.",
                "meanAdjacentDelta": float(np.mean(delta[1:])), "candidates": ranked, "allEdges": events}
@@ -61,7 +63,7 @@ def run():
         sheet = Image.new("RGB", (tile_w * 3, tile_h * len(group)), (245, 245, 245))
         pen = ImageDraw.Draw(sheet)
         for row, event in enumerate(group):
-            for col, index in enumerate((event["index"] - 1, event["index"], event["index"] + 1)):
+            for col, index in enumerate((event["index"] - 1, event["index"], min(len(samples) - 1, event["index"] + 1))):
                 sample = samples[index]
                 with Image.open(root / sample["file"]) as image:
                     image.thumbnail((tile_w, tile_h - 44))

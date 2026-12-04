@@ -8,12 +8,9 @@
 // Where the result goes. The walker and his dog, the veil, the vignette and the skin of his hand
 // are drawn in 2D on #view, so the blurred street is a WebGL canvas stacked UNDER #view, and #view
 // is left transparent where the street shows. Nothing is read back: the browser lays the two
-// canvases over each other. The one place this cannot work is where the skin of the hand arrives
-// (the frame's shorter side under about 10 cm): sizes.js cuts a hole in what #view holds and
-// paints the skin under the rest, and over a transparent #view it would paint the skin across the
-// whole frame. There the 2D drawing stays (it costs little there: the street is drawn at a tenth
-// of the frame's resolution), unless the preview switch `blur` asks for the street at full
-// resolution, which is then copied into #view once a frame (a read-back; a preview only).
+// canvases over each other. In the full-blur preview, as the skin arrives, the app passes an
+// optional 2D mask layer to sizes.js so the skin can source-over the transparent main canvas.
+// If that layer cannot be allocated, the complete existing 2D/stage-1 path remains available.
 //
 // Preview switches, all under one address parameter, `?full=dpr,blur` (`?full=all` is every one):
 //   dpr   the frame and the waves' strip at the device's own density instead of 1.65
@@ -67,13 +64,13 @@ export const STREET_FOCUS = .65, SOFT_FROM = .35, UNDER_SKIN = .022, SKIN_FROM =
 export const softFor = W => W < STREET_FOCUS ? Math.max(0, Math.min(14, Math.log10(STREET_FOCUS / W) * 4.5)) : 0;
 
 // Where the blurred street is drawn at frame width W, for a frame w wide whose shorter side the
-// shared zoom counts as `short`: 'under' (a canvas under #view), 'copy' (drawn on the card and
-// copied into #view, only with `blur`), or null (the 2D drawing).
+// shared zoom counts as `short`: 'under' (a canvas under #view), 'skin' (the same underlay
+// plus the optional skin mask layer, only with `blur`), or null (the 2D drawing).
 export function placement(W, w, short, { blur = false } = {}) {
   if (!(W < STREET_FOCUS) || W <= UNDER_SKIN || softFor(W) < SOFT_FROM) return null;
   const side = W * short / w;                       // the frame's shorter side, meters: how far the skin has come
   if (side >= SKIN_FROM) return 'under';
-  return blur ? 'copy' : null;
+  return blur ? 'skin' : null;
 }
 
 // What the 2D drawing's `spread` does, as the card does it: the picture is laid down five times,
@@ -286,10 +283,8 @@ export function createStreetBlur({ view, redraw = () => {}, full = { blur: false
     get ok() { return ok; },
     canvas: glc,
     show, enlarge, blur, pacer, stats,
-    // After a failure mid-frame: the 2D drawing from the next frame.
+    // After a failure mid-frame the app redraws through the 2D fallback.
     fail() { ok = false; why = 'failed'; show(false); },
-    // Copy what the card drew into a 2D context (the preview's near-skin frames only; a read-back).
-    copyTo(ctx, w, h) { ctx.drawImage(glc, 0, 0, w, h); },
     get frames() { return drawn; },
   };
 }

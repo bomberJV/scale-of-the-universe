@@ -62,6 +62,10 @@ jobs:
           SCALE_TEST_URL: https://rawcdn.githack.com/${{ github.repository }}/${{ needs.build.outputs.preview_sha }}/scale/phone.html
           PREVIEW_OUTPUT: preview-evidence/published
         run: node tests/browser/preview-contract.cjs --webkit --published
+      - name: Check skin compositing without per-frame street readback
+        env:
+          SCALE_TEST_URL: http://127.0.0.1:4173/scale/phone.html
+        run: node tests/browser/skin-layer.cjs --webkit
       - name: Check phone sound and foreground recovery
         env:
           SCALE_TEST_URL: http://127.0.0.1:4173/scale/phone.html?full=all

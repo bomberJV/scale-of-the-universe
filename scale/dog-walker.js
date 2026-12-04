@@ -233,7 +233,7 @@ class Painter {
       lit(k0, back); lit(k1, back); lit(k2, back); lit(k3, back);
       // One record for each quad, kept from frame to frame.
       const id = i * nT + j, q = quads[id] || (quads[id] = { z: 0, m, k0, k1, k2, k3, back: false, tex: 0, turn: 0 });
-      q.z = mz / 4 - bias - (rowBias ? rowBias[i] : 0); q.back = back; q.tex = texMask ? texMask[id] * texAlpha : 0; q.turn = turn;
+      q.z = mz / 4 - bias - (rowBias ? rowBias[i] : 0); q.back = back; q.relief = m.relief; q.tex = texMask ? texMask[id] * texAlpha : 0; q.turn = turn;
       if (x0 < box[0]) box[0] = x0; if (x1 < box[0]) box[0] = x1; if (x2 < box[0]) box[0] = x2; if (x3 < box[0]) box[0] = x3;
       if (y0 < box[1]) box[1] = y0; if (y1 < box[1]) box[1] = y1; if (y2 < box[1]) box[1] = y2; if (y3 < box[1]) box[1] = y3;
       if (x0 > box[2]) box[2] = x0; if (x1 > box[2]) box[2] = x1; if (x2 > box[2]) box[2] = x2; if (x3 > box[2]) box[2] = x3;
@@ -375,16 +375,41 @@ function tilePattern(ctx) {
   if (skinTile && !skinTile.setTransform) skinTile = false;
   return skinTile;
 }
+// Express the dive site's skin axes in hand coordinates. Each vertex keeps
+// its material coordinates as the hand moves, the camera turns, or the mesh
+// gains detail. The center of the baked field is the microscope's origin.
+let reliefPattern = null;
+function handMaterial(H) {
+  const basis = globalThis.redSizes?.handTextureBasis;
+  if (!basis || typeof document === 'undefined') return null;
+  const image = document.getElementById('hand-furrows');
+  if (!image?.complete || !image.naturalWidth) return null;
+  const normal = DIVE_ROUND[0].slice(3);
+  const right = unit3(cross3([H.a[2], H.b[2], H.n[2]], normal));
+  const up = cross3(normal, right), scale = image.naturalWidth / .032768;
+  const axis = i => right.map((r,j) => (r * basis[i] + up[j] * basis[i+1]) * scale);
+  return { image, u:axis(0), v:axis(3), middle:image.naturalWidth / 2 };
+}
 function texture(ctx, q, alpha) {
-  const pat = tilePattern(ctx); if (!pat) return;
+  const relief = q.relief;
+  const pat = relief ? (reliefPattern ??= ctx.createPattern(relief.image, 'repeat')) : tilePattern(ctx);
+  if (!pat?.setTransform) return;
   const { P, S } = q.m, a = q.k0, b = q.k1, c = q.k3;
-  // Pattern pixels for the hand's meters: 30 pixels to the millimeter.
-  const u0 = P[3 * a] * 30000, v0 = P[3 * a + 1] * 30000, u1 = P[3 * b] * 30000 - u0, v1 = P[3 * b + 1] * 30000 - v0, u3 = P[3 * c] * 30000 - u0, v3 = P[3 * c + 1] * 30000 - v0;
+  const at = (n, axis) => {
+    const k = 3 * n;
+    if (!relief) return P[k + axis] * 30000;
+    const row = axis ? relief.v : relief.u;
+    return relief.middle + row[0] * (P[k] - DIVE[0]) + row[1] * (P[k+1] - DIVE[1]) + row[2] * (P[k+2] - DIVE[2]);
+  };
+  const u0 = at(a,0), v0 = at(a,1), u1 = at(b,0) - u0, v1 = at(b,1) - v0, u3 = at(c,0) - u0, v3 = at(c,1) - v0;
   const det = u1 * v3 - u3 * v1; if (Math.abs(det) < 1e-9) return;
   const sx0 = S[2 * a], sy0 = S[2 * a + 1], x1 = S[2 * b] - sx0, y1 = S[2 * b + 1] - sy0, x3 = S[2 * c] - sx0, y3 = S[2 * c + 1] - sy0;
   const A = (x1 * v3 - x3 * v1) / det, C = (x3 * u1 - x1 * u3) / det, B = (y1 * v3 - y3 * v1) / det, D = (y3 * u1 - y1 * u3) / det;
   pat.setTransform(new DOMMatrix([A, B, C, D, sx0 - A * u0 - C * v0, sy0 - B * u0 - D * v0]));
-  ctx.globalAlpha = alpha * q.tex; ctx.fillStyle = pat; ctx.fill(); ctx.globalAlpha = alpha;
+  ctx.globalAlpha = alpha * q.tex; ctx.fillStyle = pat;
+  const compose = ctx.globalCompositeOperation;
+  if (relief) ctx.globalCompositeOperation = 'soft-light';
+  ctx.fill(); ctx.globalCompositeOperation = compose; ctx.globalAlpha = alpha;
 }
 const byte = x => x <= 0 ? 0 : x >= 1 ? 255 : Math.round(x * 255);
 const HEX = Array.from({ length: 256 }, (_, i) => (i < 16 ? '0' : '') + i.toString(16));
@@ -855,7 +880,9 @@ function paintHand(pt, H, poseName, mirror, sleeve, lead = false) {
   }
   // The mesh snapshots its texture weight while queuing the quads. Set it for
   // this frame, including the first one after a jump or a mesh detail change.
-  parts.dorsum.texAlpha = .76 * ease((px - 245) / 1300) * (lead && pt.gain ? 1 - pt.even.plain : 1);
+  parts.dorsum.relief = lead && px > 90 ? handMaterial(H) : null;
+  parts.dorsum.texAlpha = parts.dorsum.relief ? ease((px - 90) / 720)
+    : .76 * ease((px - 245) / 1300) * (lead && pt.gain ? 1 - pt.even.plain : 1);
   pt.mesh(fr, parts.dorsum, skin);
   // Where the fingers meet the back of the hand, the painter needs to know which lies in front:
   // seen from the back of the hand, the back of the hand; from anywhere else, the knuckles.

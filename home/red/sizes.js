@@ -525,8 +525,18 @@ const redSizes = (() => {
     for (let k = 0; k <= 44; k++) { const u = k / 44, half = L * .3 * Math.sin(Math.PI * Math.min(1, u * 1.04) ** .85) ** .6 * (.42 + .58 * Math.abs(Math.sin(u * Math.PI * 4.5 + .2)) ** .7); side.push([half, u * L]); }
     return { L, out: [...side, ...side.slice().reverse().map(([x, y]) => [-x, y])] };
   })();
+  // In the explorer the camera can pass a flier at any angle. Its silhouette
+  // resolves from its actual screen size and leaves through the viewport or
+  // the focal depth, independently of when its caption has room.
+  function flierOpacity(B, length) {
+    const center = B.pl.s([0, 0, 0]), pixels = length * B.px * center[3];
+    const depth = Math.abs(center[2]) / B.pl.view.W;
+    return ease((pixels - .35) / 3.2) * (1 - ease((depth - 1.2) / 1.8));
+  }
   function leaf(B, t, view) {
-    const a = between(view.S, 2, 1.2, .14, .1); if (a < .01) return;
+    const a = view.explorer ? flierOpacity(B, OAK.L) : between(view.S, 2, 1.2, .14, .1);
+    const center = B.pl.s([0, 0, 0]);
+    if (a < .005 || !inView(view, center[0], center[1], OAK.L * 1.15 * B.px * center[3])) return;
     const H = B.as(B.alpha * a), L = OAK.L;
     H.p(OAK.out.map(([x, y]) => [x, y, 0]), '#b9722c', { edge: '#7c4718', edgeAlpha: .8, edgeWidth: 1 });
     H.l([[0, -.025, .0004], [0, L * .97, .0004]], .0014, '#7c4718', { min: .6 });
@@ -536,7 +546,7 @@ const redSizes = (() => {
   }
   // An acorn, the oak's seed: about 2.5 cm long, in millimeters, its cup uppermost, falling.
   function acorn(B, t, view) {
-    const a = between(view.S, .5, .3, .03, .022); if (a < .01) return;
+    const a = view.explorer ? flierOpacity(B, 25) : between(view.S, .5, .3, .03, .022); if (a < .01) return;
     const H = B.as(B.alpha * a);
     H.e([0, -3, 0], [8, 11, 8], '#9a6a32'); H.e([0, -13.4, 0], [1.2, 1.6, 1.2], '#6e4a22');
     H.e([0, 5.5, 0], [9, 5.2, 9], '#6b5234', { bias: .5 }); H.k([0, 9, 0], 1, [.6, 13.5, 0], .8, '#5a4428');
@@ -550,7 +560,7 @@ const redSizes = (() => {
   const PAPPUS_ALL = fib(320).filter(d => d[1] > .12 && d[1] < .75).slice(0, 100);
   function dandelion(B, t, view) {
     // In the explorer it leaves the frame as the zoom passes it, at about 2 cm, rather than fading.
-    const a = view.explorer ? narrowing(view.S, .25, .13) : between(view.S, .25, .13, 9e-3, 6e-3); if (a < .01) return;
+    const a = view.explorer ? flierOpacity(B, 12) : between(view.S, .25, .13, 9e-3, 6e-3); if (a < .01) return;
     const H = B.as(B.alpha * a);
     for (const d of FULL ? PAPPUS_ALL : PAPPUS) H.l([[0, 0, 0], times(unit([d[0], d[1] * .6, d[2]]), 6.2)], .05, '#f4f1e6', { min: .5, alpha: .75 });
     H.l([[0, 0, 0], [0, -8.2, 0]], .09, '#d9d2b8', { min: .6 });
@@ -757,17 +767,25 @@ const redSizes = (() => {
         for (const [W, root] of [[FOREWING, [2.45, 1.42, s * 1.32]], [HINDWING, [1.6, 1.32, s * 1.2]]]) for (const [u, v] of W.out) pts.push(add(root, add(times(span, u), times(chord, v)))); } }
     return pts; })();
   function beeNear(B, t, view) {
-    const S = view.S, H = B.as(B.alpha * narrowing(S, .6, .3)); if (H.alpha < .01) return;
+    let H = B.as(B.alpha * flierOpacity(B, 13)); if (H.alpha < .01) return;
     const pl = B.pl, k = B.px, o = pl.s([0, 0, 0]), sizePx = 13 * k * o[3];
     {
       const pan = 2 * o[0] / view.w - 1, vert = 2 * o[1] / view.h - 1;
-      const level = H.alpha * (1 - ease((Math.max(Math.abs(pan), Math.abs(vert)) - .76) / .38)) * (1 - ease((sizePx / Math.min(view.w, view.h) - 9) / 9));
+      const level = H.alpha * narrowing(view.S, .6, .3) * (1 - ease((Math.max(Math.abs(pan), Math.abs(vert)) - .76) / .38)) * (1 - ease((sizePx / Math.min(view.w, view.h) - 9) / 9));
       if (level > .008) view.bee = { pan: clamp(pan, -1, 1), depth: 1 - ease(Math.log(sizePx / Math.min(view.w, view.h) / .022) / Math.log(16)), level };
     }
     // Nothing of it in the frame: nothing to draw (every part is within 10 mm of its middle; close
     // in, where that says little, by the box round its outermost points).
     if (!inView(view, o[0], o[1], 10 * k * o[3])) return;
     if (20 * k * o[3] > Math.min(view.w, view.h) && !reachShows(pl, view, BEE_REACH, .9 * k * o[3] + 6)) return;
+    if (sizePx < 10) {
+      const far = H.as(H.alpha * (1 - ease((sizePx - 3) / 7)));
+      far.e([-3.4,-.3,0], [3.65,1.95,1.95], BEE.amber);
+      far.e([1.9,.2,0], [2.3,1.9,1.9], '#705029');
+      far.e([4.7,.1,0], [1,1.65,1.85], BEE.cuticle);
+      H = H.as(H.alpha * ease((sizePx - 3) / 7));
+      if (H.alpha < .005) return;
+    }
     const N = pl.N, facing = n => apply(N, n)[2];
     // Close in, most of it is off the frame: whether the part within r mm of c shows at all.
     const shows = (c, r) => { const q = pl.s(c); return inView(view, q[0], q[1], r * k * q[3]); };
@@ -958,7 +976,7 @@ const redSizes = (() => {
         for (const [u, v] of [[3.2, 0], [2.4, .4], [2.4, -.4], [.8, .4], [.8, -.4]]) pts.push(add([.6, .55, s * .2], add(times(span, u), times(chord, v)))); } }
     return pts; })();
   function mosquitoNear(B, t, view) {
-    const S = view.S, H = B.as(B.alpha * narrowing(S, .2, .1)); if (H.alpha < .01) return;
+    const H = B.as(B.alpha * flierOpacity(B, 5)); if (H.alpha < .01) return;
     const pl = B.pl, k = B.px, o = pl.s([0, 0, 0]); if (!inView(view, o[0], o[1], 7 * k * o[3])) return;
     if (14 * k * o[3] > Math.min(view.w, view.h) && !reachShows(pl, view, MOSQUITO_REACH, .5 * k * o[3] + 6)) return;
     const brown = '#7a6448', dark = '#3e3326', pale = '#d9ccb0';
@@ -1657,34 +1675,51 @@ const redSizes = (() => {
       }
       flanks.push(pts);
     }
+    // Two returns on this face of the chromatid fold back past the chosen locus.
+    // Their root and return stay on the same arm as the micron-scale loops.
+    // These coordinates describe the fold once, in nanometers, in its own frame.
+    const localFold = T3(mul(DEEP, CHAIN_ROT));
+    const bendTo = (index, points) => {
+      const original = flanks[index];
+      flanks[index] = smooth([original[0], ...points.map(p => apply(localFold, p)), original.at(-1)]);
+    };
+    bendTo(1, [[75,4,-80], [45,28,-47], [23,19,-27], [0,20,-31],
+      [-28,29,-47], [-49,6,-61], [-41,-54,-57], [18,-201,-18]]);
+    bendTo(2, [[-96,230,-93], [-68,83,-76], [-47,15,-53], [-25,-8,-39],
+      [-16,-22,-30], [11,-24,-26], [27,-9,-24], [41,19,-41], [-30,68,-24]]);
     // Resolve the selected loop and the five flanking loops into core-and-DNA beads.
     // The central stretch has the explicit base-pair path.
-    const beads = [];
+    const beads = [], linkers = [];
     for(const pts of [approach,departure,...flanks]) {
-      let next=12;
+      const flank = flanks.includes(pts);
+      let next=12, previous = pts[0];
       for(let i=1;i<pts.length;i++) {
         const d=sub(pts[i],pts[i-1]), length=Math.hypot(...d), along=unit(d);
         while(next<length) {
           const c=add(pts[i-1],times(along,next));
           const x=unit(cross(along,Math.abs(along[2])<.85 ? [0,0,1] : [1,0,0])), y=cross(along,x);
           const wrap=[];
-          for(let j=0;j<=20;j++) {
-            const t=j/20, angle=t*TAU*1.65;
+          for(let j=0;j<=40;j++) {
+            const t=j/40, angle=t*TAU*1.65;
             wrap.push(add(c,add(times(along,(t-.5)*4),add(times(x,4.3*Math.cos(angle)),times(y,4.3*Math.sin(angle))))));
           }
           const lobes = Array.from({length:8}, (_, j) => {
             const a = (j % 4) * TAU / 4 + (j < 4 ? 0 : .59);
             return add(c, add(times(along, j < 4 ? -.9 : .9), add(times(x, 1.7 * Math.cos(a)), times(y, 1.7 * Math.sin(a)))));
           });
-          beads.push({c,wrap,lobes,flank:flanks.includes(pts)}); next+=18+5*hash(i,beads.length);
+          beads.push({c,wrap,lobes,flank});
+          linkers.push({p:previous, q:wrap[0], flank});
+          previous = wrap.at(-1);
+          next += 18 + 5*hash(i,beads.length);
         }
         next-=length;
       }
+      linkers.push({p:previous, q:pts.at(-1), flank});
     }
     const backbone = CHAIN.path.filter((_,i)=>i%3===0 || i===CHAIN.path.length-1).map(p=>p.p);
     // Each sister's kinetochore sits on its outer face at the centromere, facing a pole.
     const kinetochores = [-1,1].map(side => local(surface(side,0,side>0 ? 0 : Math.PI)));
-    return {middle,centromere,arms,approach,departure,flanks,beads,backbone,kinetochores,
+    return {middle,centromere,arms,approach,departure,flanks,beads,linkers,backbone,kinetochores,
       armCentre:local(axis(1,.31)),loopCentre:apply(axes,[10,8,24])};
   })();
   const TERRITORY_CENTRE = chromosome.middle;
@@ -2008,6 +2043,9 @@ const redSizes = (() => {
     const F = B.as(stage*(1-narrowing(S,13e-9,4e-9)));
     const detail = narrowing(S,2.3e-6,450e-9);
     const loopWidth=1-narrowing(S,660e-9,150e-9);
+    const individual = narrowing(S,240e-9,80e-9);
+    const windingInk = hexMix('#e9c399','#a6bcd1',individual);
+    const linkerInk = hexMix('#ffe0a7','#acc9de',individual);
     // A long flank can cross the screen in projection while lying well beyond the
     // current slice of the chromosome. Section its individual segments in depth.
     const nm = S / 1e-9;
@@ -2024,21 +2062,32 @@ const redSizes = (() => {
         if (strength > .005) F.l([pts[i-1],pts[i]],width,color,{alpha:strength,min});
       }
     }
-    for (const pts of chromosome.flanks) {
-      loopStroke(pts,6+9*loopWidth,'#ae7857',detail*.68,1.2);
-      loopStroke(pts,2+3*loopWidth,'#e1b689',detail,.85);
+    if (individual < .995) {
+      for (const pts of chromosome.flanks) {
+        loopStroke(pts,6+9*loopWidth,'#ae7857',detail*.68*(1-individual),1.2);
+        loopStroke(pts,2+3*loopWidth,'#e1b689',detail*(1-individual),.85);
+      }
+      for (const pts of [chromosome.approach,chromosome.departure]) {
+        loopStroke(pts,6+11*loopWidth,'#d68b50',.28*(1-individual),1.4);
+        loopStroke(pts,2.3+3.2*loopWidth,'#ffce82',1-individual,1.1);
+      }
     }
-    for (const pts of [chromosome.approach,chromosome.departure]) {
-      loopStroke(pts,6+11*loopWidth,'#d68b50',.28,1.4);
-      loopStroke(pts,2.3+3.2*loopWidth,'#ffce82',1,1.1);
+    // Follow DNA from the exit of one wrap to the entry of the next. At close
+    // range there is no extra centerline through the middle of the histones.
+    if (individual > .005) for (const {p,q,flank} of chromosome.linkers) {
+      const a = F.pl.s(p), b = F.pl.s(q), pad = 2 * F.px;
+      if (Math.max(a[0],b[0]) < -pad || Math.min(a[0],b[0]) > view.w+pad ||
+          Math.max(a[1],b[1]) < -pad || Math.min(a[1],b[1]) > view.h+pad) continue;
+      const alpha = individual * inSlab((a[2]+b[2])*5e8);
+      F.k(p,.9,q,.9,flank ? windingInk : linkerInk,{alpha});
     }
     if(detail>.015) for(const {c,wrap,lobes,flank} of chromosome.beads) {
       const [x,y,z,perspective] = F.pl.s(c), pad = 7*F.px*perspective;
       if (x < -pad || y < -pad || x > view.w+pad || y > view.h+pad) continue;
       const alpha=detail*mix(1,inSlab(z*1e9),narrowing(S,350e-9,180e-9));
       if (alpha < .005) continue;
-      F.e(c,[3.5,3.5,3],flank?'#9f7159':'#af7e66',{alpha});
       const resolved = ease((pad - 5) / 10);
+      F.e(c,[3.5,3.5,3],flank?'#9f7159':'#af7e66',{alpha:alpha*(1-.65*resolved)});
       if (resolved > .005) {
         for (let j = 0; j < lobes.length; j++) {
           F.e(lobes[j], [1.6,1.6,1.45], HISTONE_INKS[j % 4], {alpha:alpha * resolved});
@@ -2046,10 +2095,14 @@ const redSizes = (() => {
       }
       // Depth-sort successive arcs around the core so the rear winding goes
       // behind the proteins and the front winding crosses them.
-      const fiberInk = flank ? '#e9c399' : '#ffe0a7';
+      const fiberInk = flank ? windingInk : linkerInk;
       if (resolved < .995) F.l(wrap,1.75,fiberInk,{alpha:alpha * (1 - resolved),min:.65});
-      if (resolved > .005) for (let i = 0; i < wrap.length - 1; i += 4) {
-        F.l(wrap.slice(i, i + 5),1.75,fiberInk,{alpha:alpha * resolved,min:.65});
+      const round = ease((F.px * perspective * 1.75 - 3) / 3);
+      if (resolved > .005 && round < 1) for (let i = 0; i < wrap.length - 1; i += 4) {
+        F.l(wrap.slice(i, i + 5),1.75,fiberInk,{alpha:alpha * resolved * (1-round),min:.65});
+      }
+      if (round > 0) for (let i = 2; i < wrap.length; i += 2) {
+        F.k(wrap[i-2],.875,wrap[i],.875,fiberInk,{alpha:alpha * resolved * round});
       }
     }
     const coarse = 1-narrowing(S,370e-9,92e-9);
@@ -2666,7 +2719,9 @@ const redSizes = (() => {
   function patchAt(S, cover) {
     if (!(S > ARRIVE[2])) return null;
     const u = clamp(Math.log(ARRIVE[0] / S) / Math.log(ARRIVE[0] / ARRIVE[1])), t = smooth(clamp(Math.log(ARRIVE[1] / S) / Math.log(ARRIVE[1] / ARRIVE[2])));
-    const a1 = 600 * 3 ** u, a2 = 2200 * 2 ** u;
+    // The focal point sits well inside the back of the hand. Blend over that
+    // anatomical area from the outset, including the margins of a phone frame.
+    const a1 = mix(7500, 11000, u), a2 = mix(13000, 16400, u);
     return { r1: a1 * (Math.max(cover, a1) / a1) ** t, r2: a2 * (Math.max(cover * 1.6, a2) / a2) ** t };
   }
   // How blurred the surface is, in pixels, with the plane in focus `focal` µm under it.
@@ -2920,15 +2975,15 @@ const redSizes = (() => {
     if (spent()) yield;
     // Corneocytes, once they are a few pixels across.
     const fp = FLAKE / texel;
-    if (fp > 7) {
-      const fl = [], fj0 = Math.floor((y0 - FLAKE) / FLAKE_ROW), fj1 = Math.ceil((y1 + FLAKE) / FLAKE_ROW), edgeA = ease((fp - 7) / 14), full = ease((fp - 18) / 14);
+    if (fp > 2.5) {
+      const fl = [], fj0 = Math.floor((y0 - FLAKE) / FLAKE_ROW), fj1 = Math.ceil((y1 + FLAKE) / FLAKE_ROW), edgeA = ease((fp - 2.5) / 10), full = ease((fp - 12) / 24);
       for (let j = fj0; j <= fj1; j++) for (let i = Math.floor((x0 - FLAKE) / FLAKE) - 1, i1 = Math.ceil((x1 + FLAKE) / FLAKE); i <= i1; i++) { fl.push(flakeAt(i, j)); if (fl.length % 8 === 0 && spent()) yield; }
       fl.sort((a, b) => a.order - b.order);
       if (full < 1) {
         // Their outlines: each flake owns three of its six sides.
         const p = new Path2D(); for (const f of fl) { p.moveTo(f.cell[5][0], f.cell[5][1]); for (let k = 0; k < 3; k++) p.lineTo(f.cell[k][0], f.cell[k][1]); }
         g.lineWidth = Math.max(.5, texel * .7);
-        g.strokeStyle = `rgba(105,58,40,${(.1 * edgeA * (1 - full)).toFixed(3)})`; g.stroke(p);
+        g.strokeStyle = `rgba(105,58,40,${(.17 * edgeA * (1 - full)).toFixed(3)})`; g.stroke(p);
         g.save(); g.translate(L[0] * texel * .8, L[1] * texel * .8); g.strokeStyle = `rgba(255,238,224,${(.07 * edgeA * (1 - full)).toFixed(3)})`; g.stroke(p); g.restore(); rasterNow(g);
         if (spent()) yield;
       }
@@ -2994,11 +3049,11 @@ const redSizes = (() => {
   // Device pixels to a CSS pixel on the frame's canvas: the page's cap until the first frame drawn says.
   let DEVPX = Math.min(1.65, (typeof devicePixelRatio === 'number' && devicePixelRatio) || 1);
   const TILE_STATS = { painted: 0, turns: 0, long: 0, worst: 0, bare: 0 };
-  const tileKey = (L, i, j) => L * 1e8 + (i + 5000) * 1e4 + (j + 5000), LEAD = .25;
+  const tileKey = (L, i, j) => L * 1e8 + (i + 5000) * 1e4 + (j + 5000), LEAD = 1;
   // Four world-aligned tiles at each of these scales share one decoded image.
   // A fast or cold approach therefore already has the skin's own furrows and
   // corneocyte boundaries under the live tiles, including at the frame edges.
-  const RELIEF_LEVELS = [1, 3, 5, 7, 9], bakedTiles = new Map();
+  const RELIEF_LEVELS = [1, 2, 3, 4, 5, 6, 7, 8, 9], bakedTiles = new Map();
   const reliefImage = PAINT ? document.getElementById('skin-relief') : null;
   const tileAt = key => TILES.get(key) ?? bakedTiles.get(key);
   function prepareRelief() {
@@ -3169,9 +3224,7 @@ const redSizes = (() => {
     const fine = Math.log2(T0 * k * density / TILE) - .45 + LEAD; let L = clamp(Math.ceil(fine), 1, 16);
     const span = L => { const T = T0 / 2 ** L; return [Math.floor(x0 / T), Math.floor(y0 / T), Math.floor(x1 / T), Math.floor(y1 / T)]; };
     while (L > 1) { const s = span(L); if ((s[2] - s[0] + 1) * (s[3] - s[1] + 1) <= 90) break; L--; }
-    // A level comes in over the one before it as the frame narrows by a sixth, not all at once at one
-    // width: the relief sharpens with the zoom, whichever way it moves. It is whole where it used to
-    // take over (a tile's pixel 0.68 of the screen's), so the picture is never softer than it was.
+    // Blend adjacent levels throughout a full doubling of magnification in either direction.
     const coming = L === Math.ceil(fine) ? smooth((fine - (L - 1)) / LEAD) : 1;
     ctx.save(); ctx.transform(M[0], M[1], M[2], M[3], M[4], M[5]); ctx.imageSmoothingEnabled = true;
     const T = T0 / 2 ** L, [a0, b0, a1, b1] = span(L), cx = sight.x, cy = sight.y;
@@ -3385,11 +3438,15 @@ const redSizes = (() => {
     let K = B.as(B.alpha * on);
     const surfaceAlpha = K.alpha;
     B.f([sight.x, sight.y, 0], ctx => {
-      if (blur < 2) {
-        drawSurface(ctx, M, box, sight, view.w, view.h, surfaceAlpha, patch, true, cut, view.surfaceLayer, density);
-      } else {
+      const soft = ease((blur - 1.1) / 2.2);
+      if (soft < 1) {
+        const sharpAlpha = surfaceAlpha * (1 - soft) / (1 - surfaceAlpha * soft);
+        drawSurface(ctx, M, box, sight, view.w, view.h, sharpAlpha, patch, true, cut, view.surfaceLayer, density);
+      }
+      if (soft > 0) {
         const m = ctx.getTransform(), dev = Math.hypot(m.a, m.b) || 1;
-        blurred(ctx, dev / density, g => drawSurface(g, M, box, sight, view.w, view.h, 1, null, false, cut, null, density), 'source-over', surfaceAlpha);
+        // Composite one surface at the requested overall opacity as it moves out of focus.
+        blurred(ctx, dev / density, g => drawSurface(g, M, box, sight, view.w, view.h, 1, null, false, cut, null, density), 'source-over', surfaceAlpha * soft);
       }
     }, -.2);
     // What stands off the surface (hairs, lifting flakes, bacteria) blurs away with it, a little sooner.
@@ -3464,7 +3521,7 @@ const redSizes = (() => {
   // ringing the dark dermal papillae (Rajadhyaksha and others, J. Invest. Dermatol. 1999;
   // Calzavara-Pinton and others, Photochem. Photobiol. 2008).
   // The depth in focus against the frame's shorter side, [meters, µm down]: the surface until the
-  // frame is 340 µm, the granular layer at 170 µm, the spinous layer at 90 µm (its stop), the
+  // frame is 460 µm, the granular layer at 220 µm, the spinous layer at 90 µm (its stop), the
   // basal layer from 43 µm on (in focus from about 50): each layer is in focus where about five of its cells span the
   // frame, so each reads as a tissue of cells. That is four and a half to five steps of the
   // slider from each layer to the next, the focus moving all the way and slowing a little as it
@@ -3472,7 +3529,7 @@ const redSizes = (() => {
   // comes into focus over those steps while the one before goes out (Brandon, 2026-12-01: "it
   // needs to be film style level high framerate stuff"; 2026-11-30: "the shift into the skin cell
   // is not smooth at all").
-  const DIVE_KNOTS = [[3.4e-4, 0], [1.7e-4, 24], [9e-5, 48], [4.3e-5, 71]], DWELL = .5;
+  const DIVE_KNOTS = [[4.6e-4, 0], [2.2e-4, 24], [9e-5, 48], [4.3e-5, 71]], DWELL = .5;
   // [where the dive begins, the frame from which the path itself stays in the basal layer (its stop), its depth]
   const DIVE = [DIVE_KNOTS[0][0], 4e-5, 71];
   // Below about 2 µm the zoom passes the reach of light: the warm tissue and cytoplasm give way,
@@ -3598,7 +3655,12 @@ const redSizes = (() => {
       const inr = Math.min(...poly.map((A, k) => { const Bp = poly[(k + 1) % poly.length], ex = Bp[0] - A[0], ey = Bp[1] - A[1]; return Math.abs((cx - A[0]) * ey - (cy - A[1]) * ex) / (Math.hypot(ex, ey) || 1); }));
       // The nucleus kept inside the cut through its cell.
       const n = p.nuc, dn = (z - n.z) / n.rz, nx = p.neighbor ? n.x : cx + (n.x - p.x) * .5, ny = p.neighbor ? n.y : cy + (n.y - p.y) * .5;
-      const nr = Math.abs(dn) < 1 ? Math.min(n.r * Math.sqrt(1 - dn * dn), (p.neighbor ? 1 : .85) * inr - Math.hypot(nx - cx, ny - cy)) : 0;
+      // A thin optical slice includes the near and far shoulders of the nucleus.
+      // Integrate its cross-sectional area so individual nuclei grow into focus.
+      const disk = d => Math.max(0, 1 - d * d);
+      const dz = 1.1 / n.rz;
+      const areaFraction = p.neighbor ? disk(dn) : (disk(dn - dz) + 2 * disk(dn) + disk(dn + dz)) / 4;
+      const nr = Math.min(n.r * Math.sqrt(areaFraction), (p.neighbor ? 1 : .85) * inr - Math.hypot(nx - cx, ny - cy));
       cells.push({ p: Float32Array.from(poly.flat()), cx, cy, area: Math.abs(area) / 2, edge, out: Math.max(...poly.map(A => Math.hypot(A[0] - cx, A[1] - cy))), inr, q: p, band: Math.min(2, Math.floor(p.h * 3)),
         nuc: nr > .3 ? { x: nx, y: ny, r: nr, ry: nr * n.e, a: n.a, ux: Math.cos(n.a) * nr, uy: Math.sin(n.a) * nr } : null, dots: null, cap: null });
     }
@@ -3955,7 +4017,7 @@ const redSizes = (() => {
       if (hidden) { ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = A0; ctx.fillStyle = rgb(cell.ink); ctx.fillRect(0, 0, view.w, view.h); return; }
       if (cornified < .999) {
         const M = planeMap(B, -z), sight = sightAt(B, view, -z), box = planeBox(M, view, sight, sight.R * 2.6);
-        drawSection(ctx, cutOf(z, box), M, box, k, A0, cell, ease((focal - 17) / 9));
+        drawSection(ctx, cutOf(z, box), M, box, k, A0, cell, ease((focal - 17) / 4.5));
       }
       if (cornified > .001) {
         ctx.globalAlpha = A0 * cornified; ctx.fillStyle = TONE_INK; ctx.fillRect(0,0,view.w,view.h);
@@ -3965,7 +4027,7 @@ const redSizes = (() => {
     // The outer relief can be out of focus while the cell edges immediately
     // beneath it are sharp. Composite those edges over the blurred surface at
     // its own depth, still behind the raised flakes and the objects in the air.
-    const edgeFocus = cornified * ease((surfaceBlur(focal,k) - .7) / 2.6);
+    const edgeFocus = cornified * ease((focal - .3) / 7);
     if (edgeFocus > .002) {
       const sight = sightAt(B,view,0);
       B.f([sight.x,sight.y,0], ctx => {
@@ -4144,6 +4206,9 @@ const redSizes = (() => {
   // The air over the hand in the explorer (see NEAR): x to the right of the frame and y up it as
   // the zoom looks into the skin, z out of the skin toward the eye.
   const AIR_ROT = (() => { const R = fromQuat(Q_DIVE), Z = SKIN.U, r = [R[0], R[1], R[2]], X = unit(sub(r, times(Z, dot(r, Z)))); return columns(X, cross(Z, X), Z); })();
+  // Skin-plane coordinates of the neutral camera's right and up vectors.
+  // The hand mesh and the optical section share the same origin and orientation.
+  const handTextureBasis = mul(T3(SKIN.rot), AIR_ROT);
   const EXPLORER_SCENES = [['nearhand', EXPLORER_AIR, AIR_ROT, nearHand, 4e-3], ['skin', SKIN.P0, SKIN.rot, skinSurface, 4e-3], ['epidermis', SKIN.P0, SKIN.rot, epidermis, 4e-5], ['mitosis', SKIN.M, SKIN.spindle, mitosis, 1.5e-5]];
   // The dividing cell is drawn as it is, unstained, in the tissue's own colors (no fluorescence):
   // its cytoplasm added as light like the cells round it, a little brighter and more even (a
@@ -4669,16 +4734,17 @@ const redSizes = (() => {
     const captions = o.only ? names.filter(n=>!n.pickOnly) : priority.concat(fewest(candidates, w < 600 ? 3 : PRESS ? 5 : 4, S, n => n.lines[0]));
     for (const n of captions) { sized(n); if (label(ctx, n, w, h)) written.add(n.lines[0]); }
     redInk.scale(1);
-    // A named thing whose name is not written is marked with the dot a name's leader starts from: pressing it opens its note.
+    // Scale keeps invisible hit areas on the objects and draws dots only on caption leaders.
+    // The homepage can also mark a named thing whose caption did not fit.
     // (With a dark edge, so it shows on a thing of its own colour.) Off the words written, toward the frame's middle,
     // while that is still on the thing.
-    for (const p of picks) if (p.marker > .04 && !written.has(p.text)) for (let k = 0, fx = p.x, fy = p.y; k < 12 && !redInk.free(fx - 7, fy - 7, 14, 14); k++) {
+    if (!o.explorer) for (const p of picks) if (p.marker > .04 && !written.has(p.text)) for (let k = 0, fx = p.x, fy = p.y; k < 12 && !redInk.free(fx - 7, fy - 7, 14, 14); k++) {
       const dx = w / 2 - fx, dy = h / 2 - fy, d = Math.hypot(dx, dy); if (d < 12) break;
       fx += dx / d * 12; fy += dy / d * 12;
       if (Math.hypot(fx - p.at[0], fy - p.at[1]) > p.reach) break;
       if (redInk.free(fx - 7, fy - 7, 14, 14)) { p.x = fx; p.y = fy; }
     }
-    if (PRESS) { ctx.save(); for (const p of picks) if (p.marker>.04 && !written.has(p.text)) { ctx.globalAlpha = .75*p.marker; ctx.fillStyle = redInk.PLATE; ctx.beginPath(); ctx.arc(p.x, p.y, 4.5, 0, TAU); ctx.fill(); redInk.dot(ctx, p.x, p.y, .9*p.marker); } ctx.restore(); }
+    if (PRESS && !o.explorer) { ctx.save(); for (const p of picks) if (p.marker>.04 && !written.has(p.text)) { ctx.globalAlpha = .75*p.marker; ctx.fillStyle = redInk.PLATE; ctx.beginPath(); ctx.arc(p.x, p.y, 4.5, 0, TAU); ctx.fill(); redInk.dot(ctx, p.x, p.y, .9*p.marker); } ctx.restore(); }
     // The grid's square, in the corner.
     if (grid && grid.show > .05 && !o.only) redInk.note(ctx, 'Grid ' + lengthName(grid.step), w - redInk.margin(w), redInk.room.top + 10, grid.show * .8, 'right', redInk.DIM);
     if (HAZE && !hazeUsed && HAZE.width > 1) HAZE.width = HAZE.height = 1;
@@ -4700,7 +4766,7 @@ const redSizes = (() => {
     zoom(ctx, w, h, W, 2.2, null, { centre: P.centre, only: ['pair', 'nucleosome'], measured: ['pair'] });
   }
 
-  return { zoom, get drawn() { return last; }, still, layout, short, first, pick, named, referenceAt, referencesAt, STOPS, explorerStops, SIZES, THINGS, centreAt, busy, skinTone: SKIN_TONE.slice(),
+  return { zoom, get drawn() { return last; }, still, layout, short, first, pick, named, referenceAt, referencesAt, STOPS, explorerStops, handTextureBasis, SIZES, THINGS, centreAt, busy, skinTone: SKIN_TONE.slice(),
     // For the tests: how the skin's tiles stand (kept; lacking in the last frame drawn; asked for and not yet painted; painted so far;
     // the turns of painting, those over 8 ms and the longest; squares drawn with no tile).
     skinTiles: () => ({ kept: TILES.size, lacking, waiting: WANT.filter(w => !tileAt(tileKey(w[0], w[1], w[2]))).length, painting: !!JOB, ...TILE_STATS }) };

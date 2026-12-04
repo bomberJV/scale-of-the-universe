@@ -75,6 +75,26 @@ test('a named thing in the frame can be pressed, whether or not its name is writ
   assert.equal(sizes.pick(-500, -500), null);
 });
 
+test('an unlabeled dust particle retains its hit area without a floating marker in the explorer', () => {
+  const w = 386, h = 500;
+  const markers = [];
+  const ctx = new Proxy({}, { get(obj,key) {
+    if (key === 'arc') return (x,y,r) => {
+      if (r === 4.5 && obj.fillStyle === ink.PLATE) markers.push([x,y]);
+    };
+    return obj[key] ?? any();
+  }});
+  sizes.layout({ chrome: 0, press: true });
+  ink.begin();
+  sizes.zoom(ctx,w,h,.0014,43,null,{explorer:true});
+  assert.deepEqual(markers,[]);
+  const hits = [];
+  for (let x = 0; x < w; x += 4) for (let y = 0; y < h; y += 4) {
+    if (sizes.pick(x,y)?.startsWith('Fine dust')) hits.push([x,y]);
+  }
+  assert.ok(hits.length > 0);
+});
+
 // Draw one subject at a time with the real projection and materials but no labels.
 function subject(key, width, turn = null) {
   const data = { fill: 0, rim: 0 };
@@ -108,6 +128,12 @@ test('the projected pore rim persists as individual subunits resolve', () => {
     assert.ok(rim > .2, 'missing aperture at ' + pixels + ' px');
     if (previous !== null) assert.ok(Math.abs(rim - previous) < .14, 'abrupt rim change at ' + pixels + ' px');
     previous = rim;
+  }
+});
+
+test('the leaf, bee and mosquito can be seen as soon as their silhouettes resolve', () => {
+  for (const [key, width] of [['leaf',2.4], ['bee',.72], ['mosquito',.25]]) {
+    assert.ok(subject(key,width).fill > .1, key + ' missing at ' + width + ' m');
   }
 });
 

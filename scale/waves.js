@@ -97,7 +97,8 @@ export function waveAt(x, y) { const r = rows.find(r => y >= r.top && y < r.top 
 // Draws the strip (w by h pixels) for a frame W meters wide; says whether any of the waves moves.
 export function waves(ctx, w, h, W, time) {
   const I = redInk, px = w / W, { narrow, count, amp, pitch, head } = waveRoom(w), edge = narrow ? 14 : 24;
-  const strength = v => { const l = v.length * px; return ease((l - 16) / 16) * (1 - ease((l - .68 * w) / (.2 * w))); };
+  // A wave fades in over a doubling of its length past 16 px, and out over the stretch from three fifths of the strip to all of it.
+  const strength = v => { const l = v.length * px; return ease((l - 16) / 16) * (1 - ease((l - .6 * w) / (.4 * w))); };
   const score = v => { const a = strength(v); return a <= 0 ? 0 : a * (1 - Math.min(1, Math.abs(Math.log(v.length * px / (w * .2))) / 3) * .5); };
   // Keep the waves that still show; give free lanes to the best of the rest; let a strong
   // newcomer take the lane of one that has all but gone.
@@ -131,13 +132,15 @@ export function waves(ctx, w, h, W, time) {
     marks.push({ v, a, l, y0, yb, x1 }); rows.push({ top, tall: pitch, text: v.text });
   }
   // When no wave fits the frame, the nearest shorter and longer ones are named, to press.
-  if (!marks.length) {
-    const fits = v => v.length * px, shorter = WAVES.filter(v => fits(v) < 32).sort((a, b) => b.length - a.length)[0], longer = WAVES.filter(v => fits(v) > .68 * w).sort((a, b) => a.length - b.length)[0];
+  // They fade in as the last wave goes and out as the next one comes, so neither list pops.
+  const vacancy = 1 - ease(WAVES.reduce((m, v) => Math.max(m, strength(v)), 0) / .35);
+  if (vacancy > .01) {
+    const fits = v => v.length * px, shorter = WAVES.filter(v => fits(v) < 24).sort((a, b) => b.length - a.length)[0], longer = WAVES.filter(v => fits(v) > .8 * w).sort((a, b) => a.length - b.length)[0];
     [[shorter, 'Next shorter'], [longer, 'Next longer']].filter(e => e[0]).forEach(([v, lead], k) => {
       const top = head + k * pitch, ty = top + 13, lw = I.measure(ctx, I.caps(lead));
-      I.note(ctx, lead, edge, ty, .8, 'left', I.DIM);
-      if (narrow) I.block(ctx, v.lines.slice(0, 1), edge + I.PX, ty + 21, .85); else I.block(ctx, [v.text], edge + lw + 12 + I.PX, ty, .85);
-      rows.push({ top, tall: pitch, text: v.text });
+      I.note(ctx, lead, edge, ty, .8 * vacancy, 'left', I.DIM);
+      if (narrow) I.block(ctx, v.lines.slice(0, 1), edge + I.PX, ty + 21, .85 * vacancy); else I.block(ctx, [v.text], edge + lw + 12 + I.PX, ty, .85 * vacancy);
+      if (!marks.length) rows.push({ top, tall: pitch, text: v.text });
     });
   }
   const clear = (x, y) => plates.every(p => x < p[0] || x > p[0] + p[2] || y < p[1] || y > p[1] + p[3]);

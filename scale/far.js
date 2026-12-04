@@ -334,6 +334,46 @@ function dots(ctx, w, h, right, down, px, ox, oy, W, alpha) {
 }
 
 const SIDE = new Map();
+// A ring's name stays on its ring. It stands at a place of its own along the circle (a fraction of the way between two of
+// the 120 points) and slides along the circle toward the best place (the point farthest toward the upper right that is
+// in the frame), at most about 1,500 px a second, however big the circle: the best place can pass from one part of a
+// large circle to another between two frames, and the name used to be carried across the frame in a few of them. It
+// fades over the 30 px before the frame's edge. Where it has run out of sight, the old name fades out there and a new
+// one comes up at the new place. The two ends of the visible arc can score nearly the same: the name keeps its place
+// while that is within thirty points of the best.
+const RING_NAME = new Map();
+let ringSliding = false, ringGen = 0;
+function ringName(name, path, w, h, spent) {
+  const n = path.length - 1, now = performance.now();
+  const at = u => { const i = Math.floor(u), t = u - i, a = path[(i % n + n) % n], b = path[((i + 1) % n + n) % n]; return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; };
+  const zones = [x => x > 70 && x < w - 70, y => y > 60 && y < h - 90], wide = [x => x > 40 && x < w - 40, y => y > 30 && y < h - 60];
+  let here = null, best = null, bestU = -1;
+  for (const [okX, okY] of [zones, wide]) {
+    here = p => okX(p[0]) && okY(p[1]) ? p : null;
+    for (let i = 0; i < n; i++) { const p = here(path[i]); if (p && (!best || p[0] - p[1] * .4 > best[0] - best[1] * .4)) { best = p; bestU = i; } }
+    if (best) {
+      const centre = bestU;
+      for (const side of [-1, 1]) for (let k = 1; k < 8; k++) { const u = centre + side * k / 8, p = here(at(u)); if (p && p[0] - p[1] * .4 > best[0] - best[1] * .4) { best = p; bestU = u; } }
+      break;
+    }
+  }
+  let on = RING_NAME.get(name);
+  if (best && on && now - on.t <= 400) { const c = here(at(on.u)); if (c && c[0] - c[1] * .4 > best[0] - best[1] * .4 - 30) { best = c; bestU = on.u; } }
+  if (!on || now - on.t > 400) { if (!best) { RING_NAME.delete(name); return null; } on = { u: bestU, t: now, gen: ++ringGen }; RING_NAME.set(name, on); }
+  const edge = u => { const [x, y] = at(u); return [x, y, ease(Math.min(x - 40, w - 40 - x, y - 30, h - 60 - y) / 30)]; };
+  if (best && edge(on.u)[2] < .005) { on.u = bestU; on.gen = ++ringGen; }
+  else if (best) {
+    let d = bestU - on.u; d -= n * Math.round(d / n);
+    if (spent > 0) {
+      const [x0, y0] = at(on.u), [x1, y1] = at(on.u + Math.sign(d || 1)), pixels = Math.hypot(x1 - x0, y1 - y0) || 1, most = 330 * spent / pixels;
+      on.u += Math.max(-most, Math.min(most, d * Math.min(1, spent * 1.9)));
+    }
+    if (Math.abs(d) > .02) ringSliding = true;
+  }
+  on.t = now;
+  const [x, y, inside] = edge(on.u);
+  return { key: name + '\u0002' + on.gen, x, y, inside };
+}
 // Each name keeps how far it has faded in (p) and where it was last written, so one that finds no
 // room, or leaves the places it may be written, fades out where it was over a fifth of a second
 // instead of vanishing in a frame; and one that comes back fades in again. Clock in milliseconds.
@@ -376,12 +416,14 @@ export function draw(ctx, w, h, W, R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], onSour
 
   // Circles of fixed radius around the Milky Way, in its plane.
   ctx.save(); ctx.lineWidth = .8; ctx.strokeStyle = '#9fb3c8';
+  const spent = nameAt ? clamp((performance.now() - nameAt) / NAME_FADE, 0, .34) : .34; ringSliding = false;
   for (const [r, name] of RINGS) {
-    const alpha = between(r * px, 34, 1.25 * largest) * notes; if (alpha < .02) continue;
-    ctx.globalAlpha = alpha * .3; ctx.setLineDash([2, 5]); ctx.beginPath(); let best = null;
-    for (let i = 0; i <= 120; i++) { const [x, y] = at(pointing(i * 3, 0, r).map((c, j) => c + CENTRE[j])); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); if (x > 70 && x < w - 70 && y > 60 && y < h - 90 && (!best || x - y * .4 > best[0] - best[1] * .4)) best = [x, y]; }
+    const alpha = between(r * px, 34, 1.25 * largest) * notes; if (alpha < .02) { RING_NAME.delete(name); continue; }
+    ctx.globalAlpha = alpha * .3; ctx.setLineDash([2, 5]); ctx.beginPath(); const path = [];
+    for (let i = 0; i <= 120; i++) { const p = at(pointing(i * 3, 0, r).map((c, j) => c + CENTRE[j])); path.push(p); if (i) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); }
     ctx.stroke(); ctx.setLineDash([]);
-    if (best) labels.push({ text: name, x: best[0], y: best[1] - 9, alpha: alpha * .8, ink: '#aebfd2', gap: 6, rank: 5 });
+    const spot = ringName(name, path, w, h, spent);
+    if (spot) labels.push({ text: name, key: spot.key, x: spot.x, y: spot.y - 9, alpha: alpha * .8 * spot.inside, ink: '#aebfd2', gap: 6, rank: 5 });
   }
   ctx.restore();
 
@@ -493,7 +535,7 @@ export function draw(ctx, w, h, W, R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], onSour
     ctx.globalAlpha = captioned * .9; ctx.lineWidth = 2.6; ctx.strokeStyle = '#12121ca8'; ctx.strokeText(text, w - 16 - tw, ty); ctx.fillStyle = '#c9d3e6'; ctx.fillText(text, w - 16 - tw, ty);
   }
   const clock = performance.now(); if (clock - nameAt > 1500) NAMES.clear();
-  const dt = nameAt ? clamp((clock - nameAt) / NAME_FADE, 0, .34) : .34; nameAt = clock; namesBusy = false;   // (never more than a third of the fade in one frame: a slow frame does not make it a jump)
+  const dt = nameAt ? clamp((clock - nameAt) / NAME_FADE, 0, .34) : .34; nameAt = clock; namesBusy = ringSliding;   // (never more than a third of the fade in one frame: a slow frame does not make it a jump)
   const written = new Set();
   const write = (text, e) => {
     if (e.a < .01) return;
@@ -506,28 +548,30 @@ export function draw(ctx, w, h, W, R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], onSour
     const edge = ease(Math.min(l.x - 4, w - 4 - l.x, l.y - 4, h - 4 - l.y) / 30), alpha = l.alpha * edge;
     if (alpha < .03) continue;
     // The side it had last frame first, so names do not jump from side to side.
-    const width = ctx.measureText(l.text).width + 4, g = l.gap, from = SIDE.get(l.text) || 0;
+    const key = l.key || l.text, width = ctx.measureText(l.text).width + 4, g = l.gap, from = SIDE.get(key) || 0;
     const sides = [[g, 0], [-g - width, 0], [g * .6, 13], [g * .6, -13], [-g * .6 - width, 13], [-g * .6 - width, -13], [-width / 2, g + 9], [-width / 2, -g - 9]];
     for (let n = 0; n < sides.length; n++) {
       const k = (from + n) % sides.length, [dx, dy] = sides[k], b = [l.x + dx - 2, l.y + dy - 7, l.x + dx + width, l.y + dy + 7];
       if (b[2] > w - 6 || b[0] < 6 || b[1] < 6 || b[3] > h - 6 || boxes.some((o, i) => !(l.free && i === 3) && b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1])) continue;
-      SIDE.set(l.text, k); boxes.push(b);
-      let e = NAMES.get(l.text); if (!e) { e = { a: 0, ox: dx, oy: dy }; NAMES.set(l.text, e); }
+      SIDE.set(key, k); boxes.push(b);
+      let e = NAMES.get(key); if (!e) { e = { a: 0, ox: dx, oy: dy, text: l.text }; NAMES.set(key, e); }
       // A name that changes sides glides to the new one, and one that fades does so at a pace of a fifth of a second
       // from nothing to full, so neither a jump of place nor a jump of strength shows (back from a fade-out, from the level it had).
       // (A mark that itself jumps, as a ring's name does where the ring leaves the places a name may stand, keeps its name where it was and glides it over.)
       if (e.mx !== undefined && Math.hypot(l.x - e.mx, l.y - e.my) > 30) { e.ox += e.mx - l.x; e.oy += e.my - l.y; }
       e.mx = l.x; e.my = l.y;
-      const glide = Math.min(1, dt * 3.2); e.ox += (dx - e.ox) * glide; e.oy += (dy - e.oy) * glide;
+      // (At most about 1,500 px a second: a name that crosses its mark, from the right of a big disc to its left, used to cover a third of the way in its first frame.)
+      const glide = Math.min(1, dt * 3.2); let mx = (dx - e.ox) * glide, my = (dy - e.oy) * glide; const run = Math.hypot(mx, my), most = 330 * dt; if (run > most) { mx *= most / run; my *= most / run; }
+      e.ox += mx; e.oy += my;
       e.a += clamp(alpha - e.a, -dt, dt); e.bx = l.x + e.ox - 2; e.by = l.y + e.oy - 7; e.width = width; e.ink = l.ink; e.plate = mapped;
-      written.add(l.text); write(l.text, e); if (Math.abs(alpha - e.a) > .005 || Math.hypot(dx - e.ox, dy - e.oy) > .5) namesBusy = true; break;
+      written.add(key); write(l.text, e); if (Math.abs(alpha - e.a) > .005 || Math.hypot(dx - e.ox, dy - e.oy) > .5) namesBusy = true; break;
     }
   }
   // Names not written this frame fade out where they were.
-  for (const [text, e] of NAMES) {
-    if (written.has(text)) continue;
-    e.a -= dt; if (e.a <= .005) { NAMES.delete(text); continue; }
-    write(text, e); namesBusy = true;
+  for (const [key, e] of NAMES) {
+    if (written.has(key)) continue;
+    e.a -= dt; if (e.a <= .005) { NAMES.delete(key); continue; }
+    write(e.text, e); namesBusy = true;
   }
   ctx.restore();
 }

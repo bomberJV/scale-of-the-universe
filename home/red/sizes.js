@@ -4388,6 +4388,8 @@ const redSizes = (() => {
     { key:'hand', title:'His hand', note:'The back of the walker’s hand, holding the lead', span:.1, travel:12, hold:HOLD, centre:SKIN.P0 },
     { key:'skin', title:'Skin', note:'Furrows, fine hairs and sweat pores on the back of his hand', span:4e-3, travel:12, hold:HOLD, centre:SKIN.P0 },
     { key:'surface', title:'Skin surface', note:'Dead, flattened cells, overlapping like shingles', span:3.2e-4, travel:12, hold:HOLD, centre:depthPoint(diveDepth(3.2e-4), -3, 2) },
+    // A stop on the existing camera path, at the granular layer's focal width.
+    { key:'granular', title:'Granular layer', note:'Nuclei and keratohyalin granules are visible in the living cells beneath the surface.', span:DIVE_KNOTS[1][0] },
     { key:'spinous', title:'Spinous layer', note:'Living skin cells, joined to each other by desmosomes', span:9e-5, travel:12, hold:HOLD, centre:depthPoint(diveDepth(9e-5), -2, 3) },
     { key:'basal', title:'Basal layer', note:'Where new skin cells are made', span:DIVE[1], travel:12, hold:HOLD, centre:add(depthPoint(71), times(SKIN.T2, 5e-6)) },
     { key:'mitosis', title:'Dividing cell', note:'A basal cell in metaphase: rounded up, its nucleus gone, its 46 chromosomes lined up on the spindle', span:1.5e-5, travel:12, hold:HOLD, centre:SKIN.M },
@@ -4433,7 +4435,7 @@ const redSizes = (() => {
   // goes past them. `end`: the path stops at that thing after the last one before it (red's
   // homepage ends on the electron).
   const PATH = THINGS.filter(t => !t.aside), ENDS = new Map();
-  const explorerPath = [PATH[0], ...HAND_STOPS, chromosomeStop, chromatidStop, loopStop, chromatinStop,
+  const explorerPath = [PATH[0], ...HAND_STOPS.filter(stop => stop.centre), chromosomeStop, chromatidStop, loopStop, chromatinStop,
     ...PATH.slice(PATH.findIndex(s => s.key === 'nucleosome')).map(s => s.key === 'nucleosome' ? {...s,centre:molecularPoint(CHAIN.cores[1])} : s)];
   const pathTo = end => { if (!end) return PATH; if (!ENDS.has(end)) ENDS.set(end, THINGS.slice(0, index[end]).filter(t => !t.aside).concat(THINGS[index[end]])); return ENDS.get(end); };
   function centreAt(S, PATH = pathTo()) {

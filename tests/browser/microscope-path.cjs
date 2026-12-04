@@ -19,6 +19,11 @@ module.exports = async function checkMicroscopePath(page, stop) {
     }, value);
   }
 
+  await stop('Skin surface');
+  await stop('Granular layer');
+  await read('Granular layer');
+  await stop('Spinous layer');
+  await stop('Granular layer');
   await stop('Chromosome');
   await read('Chromosome 2');
   await stop('Nuclear pore');

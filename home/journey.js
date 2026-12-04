@@ -1273,27 +1273,35 @@ const cosmicZoom = (() => {
         const i=Math.floor(u),t=u-i,a=P[(i%n+n)%n],b=P[((i+1)%n+n)%n];
         return [a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t];
       };
-      const here=v=>{const x=sunX+dot(v,right)*zl,y=sunY+dot(v,down)*zl;return onScreen(x,y,70)&&y<h-110?[x,y]:null};
-      let best=null,bestU=-1;
-      for(let i=0;i<n;i++){const p=here(P[i]);if(p&&(!best||p[0]-p[1]*.4>best[0]-best[1]*.4)){best=p;bestU=i}}
-      if(best){
-        const centre=bestU;
-        for(const side of [-1,1])for(let k=1;k<8;k++){
-          const u=centre+side*k/8,p=here(at(u));
-          if(p&&p[0]-p[1]*.4>best[0]-best[1]*.4){best=p;bestU=u}
+      let here=null,best=null,bestU=-1;
+      // The best place is in the full-strength zone (44 px in from the edges, 100 up from the foot); where the circle
+      // has no point there, in the fading zone just outside it.
+      for(const [inset,foot] of [[44,100],[24,80]]){
+        here=v=>{const x=sunX+dot(v,right)*zl,y=sunY+dot(v,down)*zl;return onScreen(x,y,inset)&&y<h-foot?[x,y]:null};
+        for(let i=0;i<n;i++){const p=here(P[i]);if(p&&(!best||p[0]-p[1]*.4>best[0]-best[1]*.4)){best=p;bestU=i}}
+        if(best){
+          const centre=bestU;
+          for(const side of [-1,1])for(let k=1;k<8;k++){
+            const u=centre+side*k/8,p=here(at(u));
+            if(p&&p[0]-p[1]*.4>best[0]-best[1]*.4){best=p;bestU=u}
+          }
+          break;
         }
       }
+      // The two ends of the circle's visible arc can score nearly the same, and which is better flips from frame to
+      // frame: the name keeps the place it is at while that is within thirty points of the best.
+      if(best&&ring.on&&frame-ring.on.frame<=2){const c=here(at(ring.on.u));if(c&&c[0]-c[1]*.4>best[0]-best[1]*.4-30){best=c;bestU=ring.on.u}}
       let on=ring.on;
       if(!on||frame-on.frame>2){if(!best)continue;on=ring.on={u:bestU,frame}}
-      // Within the full-strength zone (70 px in from the edges, 110 up from the foot) the name is as bright as
-      // the ring's; it fades over the next 40 px toward the edge.
-      const edge=u=>{const x=sunX+dot(at(u),right)*zl,y=sunY+dot(at(u),down)*zl;return [x,y,ease(Math.min(x-30,w-30-x,y-30,h-70-y)/40)]};
-      if(best&&edge(on.u)[2]<.05){on.u=bestU;on.gen=(on.gen||0)+1}     // it is out of sight where it stands: the old one fades out there and a new one comes up at the new place
+      // Within the full-strength zone (44 px in from the edges, 100 up from the foot) the name is as bright as
+      // the ring's; it fades over the next 30 px toward the edge.
+      const edge=u=>{const x=sunX+dot(at(u),right)*zl,y=sunY+dot(at(u),down)*zl;return [x,y,ease(Math.min(x-14,w-14-x,y-14,h-70-y)/30)]};
+      if(best&&edge(on.u)[2]<.005){on.u=bestU;on.gen=(on.gen||0)+1}     // out of sight where it stands: the old name fades out there, a new one comes up at the new place
       else if(best){
         let d=bestU-on.u;d-=n*Math.round(d/n);
         if(step>0){
-          // At most about 600 px a second along the circle, whatever its size.
-          const [x0,y0]=edge(on.u),[x1,y1]=edge(on.u+Math.sign(d||1)),pixels=Math.hypot(x1-x0,y1-y0)||1,most=156*step/pixels;
+          // At most about 1,500 px a second along the circle, whatever its size.
+          const [x0,y0]=edge(on.u),[x1,y1]=edge(on.u+Math.sign(d||1)),pixels=Math.hypot(x1-x0,y1-y0)||1,most=390*step/pixels;
           on.u+=Math.max(-most,Math.min(most,d*Math.min(1,step*2.2)));
         }
         if(Math.abs(d)>.02)sliding=true;

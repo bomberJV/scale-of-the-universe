@@ -1,0 +1,76 @@
+name: Compare the released and preceding Scale previews on Intel WebKit
+on:
+  push:
+    branches: [qa/scale-533-intel-canvas-pair]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: macos-15-intel
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: b380e68a6d852fb931c4b702017a79d025252866
+          path: previous
+      - uses: actions/checkout@v4
+        with:
+          ref: 271c8bc76e382ce4b6b06769aaf6a1b11957b712
+          path: current
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save --package-lock=false playwright@1.56.1 && npx playwright install webkit
+      - name: Compare the skin renderer and the 10,000-light-year captions
+        run: |
+          set -e
+          python3 -m http.server 4173 --bind 127.0.0.1 > /tmp/scale-comparison.log 2>&1 &
+          curl --retry 6 --retry-connrefused --max-time 45 --fail --silent --show-error http://127.0.0.1:4173/current/scale/phone.html --output /dev/null
+          node <<'JS'
+          const { webkit, devices } = require('playwright');
+          const assert = require('node:assert/strict');
+          (async () => {
+            const browser = await webkit.launch();
+            const results = {};
+            try {
+              for (const revision of ['previous', 'current']) {
+                const page = await browser.newPage({ ...devices['iPhone 13'], deviceScaleFactor: 1, reducedMotion: 'reduce' });
+                await page.addInitScript(() => {
+                  const get = HTMLCanvasElement.prototype.getContext;
+                  HTMLCanvasElement.prototype.getContext = function(kind, options) {
+                    if (/^(webgl2?|experimental-webgl)$/.test(kind)) {
+                      options = { ...options }; delete options.failIfMajorPerformanceCaveat;
+                    }
+                    return get.call(this, kind, options);
+                  };
+                });
+                await page.goto('http://127.0.0.1:4173/' + revision + '/scale/phone.html?benchmark=1&full=all&gpu=auto&tier=off&clock=43&time=2026-12-04T17%3A00%3A00Z', { waitUntil: 'domcontentloaded' });
+                await page.waitForFunction(() => globalThis.scaleBenchmark && document.querySelector('#here')?.textContent === 'Times Square');
+                const report = await page.evaluate(async () => {
+                  const skin = [.14, .104, .07, .04, .0221].map(width => {
+                    scaleBenchmark.setWidth(width); for (let i = 0; i < 3; i++) scaleBenchmark.warm();
+                    return [width, scaleBenchmark.status().streetLayer];
+                  });
+                  const surfaces = scaleBenchmark.status().card;
+                  let shades = 0; const draw = cosmicZoom.draw;
+                  cosmicZoom.draw = function (ctx, ...args) {
+                    const image = ctx.drawImage;
+                    ctx.drawImage = function (sprite, x, y, w, h) {
+                      if (sprite.width === 128 && sprite.height === 24 && h === 18) shades++;
+                      return image.apply(this, arguments);
+                    };
+                    try { return draw.call(this, ctx, ...args); } finally { ctx.drawImage = image; }
+                  };
+                  scaleBenchmark.setWidth(10000 * 9.46073047258e15);
+                  for (let i=0; i<12; i++) { await new Promise(r => setTimeout(r,50)); scaleBenchmark.warm(); }
+                  return { skin, surfaces, shades };
+                });
+                console.log(revision, JSON.stringify(report));
+                results[revision] = report; await page.close();
+              }
+              assert.deepEqual(results.current.skin, results.previous.skin);
+              assert.equal(results.previous.shades, 0);
+              assert.ok(results.current.shades > 0);
+            } finally { await browser.close(); }
+          })().catch(error => {console.error(error); process.exitCode = 1;});
+          JS

@@ -3913,7 +3913,6 @@ const redSizes = (() => {
     const flakes = flakesIn((box[0]-dx)/scale, (box[1]-dy)/scale, (box[2]-dx)/scale, (box[3]-dy)/scale);
     g.save();
     g.globalCompositeOperation = 'source-over';
-    g.globalAlpha = alpha; g.fillStyle = TONE_INK; g.fillRect(0,0,view.w,view.h);
     g.transform(...M); g.translate(dx,dy); g.scale(scale,scale); g.lineJoin = 'round';
     const k = B.px * scale;
     for (const f of flakes) {
@@ -3950,17 +3949,29 @@ const redSizes = (() => {
     const N = mul(view.R, SKIN.spindle), kk = k * cs[3], plate = [.8, 3.9, 3.9], bx = [N[0] * plate[0] * kk, N[1] * plate[1] * kk, N[2] * plate[2] * kk], by = [-N[3] * plate[0] * kk, -N[4] * plate[1] * kk, -N[5] * plate[2] * kk];
     const xx = dot(bx, bx), xy = dot(bx, by), yy = dot(by, by), mm = (xx + yy) / 2, dd = Math.sqrt(((xx - yy) / 2) ** 2 + xy * xy);
     const cell = { x: cs[0], y: cs[1], r: cr * Math.sqrt(Math.max(0, 1 - ((71 - z) / MCELL) ** 2)), ink: cellInk(S), seam: tissueInk.wall, wide: .3 * kk, px: cs[0], py: cs[1], r1: Math.sqrt(mm + dd), r2: Math.sqrt(Math.max(0, mm - dd)), th: .5 * Math.atan2(2 * xy, xx - yy), plate: (1 - plateShows(focal, cr)) * narrowing(S, 1.4e-4, 6e-5) };
+    const cornified = 1 - ease((focal - 9) / 13);
     B.f(mid, ctx => {
       if (!PAINT) return;
       if (hidden) { ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = A0; ctx.fillStyle = rgb(cell.ink); ctx.fillRect(0, 0, view.w, view.h); return; }
-      const cornified = 1 - ease((focal - 9) / 13);
       if (cornified < .999) {
         const M = planeMap(B, -z), sight = sightAt(B, view, -z), box = planeBox(M, view, sight, sight.R * 2.6);
         drawSection(ctx, cutOf(z, box), M, box, k, A0, cell, ease((focal - 17) / 9));
       }
-      if (cornified > .001) drawCorneumSection(ctx, B, view, focal, A0 * cornified);
+      if (cornified > .001) {
+        ctx.globalAlpha = A0 * cornified; ctx.fillStyle = TONE_INK; ctx.fillRect(0,0,view.w,view.h);
+      }
       ctx.globalAlpha = 1;
     });
+    // The outer relief can be out of focus while the cell edges immediately
+    // beneath it are sharp. Composite those edges over the blurred surface at
+    // its own depth, still behind the raised flakes and the objects in the air.
+    const edgeFocus = cornified * ease((surfaceBlur(focal,k) - .7) / 2.6);
+    if (edgeFocus > .002) {
+      const sight = sightAt(B,view,0);
+      B.f([sight.x,sight.y,0], ctx => {
+        if (PAINT) drawCorneumSection(ctx, B, view, focal, A0 * edgeFocus);
+      }, -.1);
+    }
     // Each layer named at a fixed point of its own while the focus is in it.
     const within = { corneum: ease((focal - 2) / 3) * (1 - ease((focal - 14) / 4)), granular: ease((focal - 15) / 4) * (1 - ease((focal - 31) / 5)),
       spinous: ease((focal - 38) / 5) * (1 - ease((focal - 57) / 5)), basal: ease((focal - 63) / 4) * (1 - narrowing(S, 1.7e-5, 1.2e-5)) };

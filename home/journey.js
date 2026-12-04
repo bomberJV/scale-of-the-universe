@@ -600,6 +600,25 @@ const cosmicZoom = (() => {
   }
   const lightYears=d=>(d>=1e6?(Math.round(d/1e5)/10)+' million':d<20?d.toFixed(1):Math.round(d).toLocaleString('en-US'))+' ly';
   const font='10px ui-monospace, Consolas, monospace';
+  let nameShadeSprite = null;
+  function makeNameShade() {
+    const image = document.createElement('canvas');
+    image.width = 128; image.height = 24;
+    const g = image.getContext('2d');
+    // Feather the space immediately behind the letters on all four sides.
+    function feather(gradient, edge) {
+      gradient.addColorStop(0, '#10121c00');
+      gradient.addColorStop(edge, '#10121c');
+      gradient.addColorStop(1 - edge, '#10121c');
+      gradient.addColorStop(1, '#10121c00');
+      g.fillStyle = gradient;
+      g.fillRect(0, 0, image.width, image.height);
+    }
+    feather(g.createLinearGradient(0, 0, 0, image.height), .33);
+    g.globalCompositeOperation = 'destination-in';
+    feather(g.createLinearGradient(0, 0, image.width, 0), .05);
+    return kept(image);
+  }
   // Visible while a feature is between two sizes on screen.
   // The share of the disc's radius that reads as the bright galaxy.
   const bright=.8;
@@ -996,8 +1015,8 @@ const cosmicZoom = (() => {
   // The drawing without a graphics card: how many stars it last drew, what that cost, and how
   // many draws in a row were slow.
   const plain={shown:0,cost:0,slow:0};
-  if(typeof pageTheme!=='undefined')pageTheme.onChange(()=>{makeSprites();discDots.retheme();for(const k in pictures)delete pictures[k]});
-  function draw(ctx,w,h,fold,q,sheet,spin=0,push=1,rims=0,pose=null,turn=null,zoom=1,onSource=null,galaxyFocus=null,reserved=[]){
+  if(typeof pageTheme!=='undefined')pageTheme.onChange(()=>{makeSprites();nameShadeSprite=null;discDots.retheme();for(const k in pictures)delete pictures[k]});
+  function draw(ctx,w,h,fold,q,sheet,spin=0,push=1,rims=0,pose=null,turn=null,zoom=1,onSource=null,galaxyFocus=null,reserved=[],shadeStarNames=false){
     const reach=.4*Math.min(w,h),largest=Math.max(w,h),globe=Math.min(w*.3,h*.36),narrow=w<700;
     const now=performance.now(),step=quiet?0:clamp((now-lastTime)/260,.02,.34),spent=quiet?0:clamp((now-lastTime)/260,0,.34),twinkleOnly=quiet;lastTime=now;frame++;spoken.clear();quiet=false;
     const centre=[w/2,h/2],home=studioScenes.sunPoint(w,h,.4,true);
@@ -1073,8 +1092,15 @@ const cosmicZoom = (() => {
       }
       return null;
     }
+    const nameShade = shadeStarNames && fullStars ? .32 * between(w / zl, 2500, 20000) : 0;
     function write(text,x,y,alpha,ink){
-      ctx.save();ctx.globalAlpha=alpha;ctx.font=font;ctx.textBaseline='middle';
+      ctx.save();ctx.font=font;ctx.textBaseline='middle';
+      if (nameShade > 0) {
+        nameShadeSprite ??= makeNameShade();
+        ctx.globalAlpha = alpha * nameShade;
+        ctx.drawImage(nameShadeSprite, x - 5, y - 9, text.length * 6.05 + 10, 18);
+      }
+      ctx.globalAlpha=alpha;
       ctx.lineWidth=2.6;ctx.strokeStyle='#12121ca8';ctx.strokeText(text,x,y);ctx.fillStyle=ink;ctx.fillText(text,x,y);ctx.restore();
     }
     // A name beside a point on the picture (a planet, a ring, a galaxy). It is kept like the tags below:

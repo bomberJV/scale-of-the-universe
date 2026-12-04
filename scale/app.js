@@ -377,7 +377,8 @@ function draw() {
     // about the core by the time the intergalactic view takes over.
     const galaxyWidth = 10 ** range.galaxy, focus = 1 - below(W, galaxyWidth / 5, galaxyWidth * .9);
     // Through the card (pullback.js) where it draws this faster; the stars and the field go in one picture.
-    viaCard(ctx, c => { studioScenes.field(c, w, h, "#10121c"); Z.draw(c, w, h, 0, qFor(lw), null, 0, 1, 0, null, turnedView ? V : null, 1, source, focus, soundLabelBounds); });
+    // On Scale, soften the dense star field directly behind the names as they fade.
+    viaCard(ctx, c => { studioScenes.field(c, w, h, "#10121c"); Z.draw(c, w, h, 0, qFor(lw), null, 0, 1, 0, null, turnedView ? V : null, 1, source, focus, soundLabelBounds, true); });
     giants(ctx, w, h, W);
   } else far.draw(ctx, w, h, W / LY, V, source);
   if (field.stars.length > 16) {

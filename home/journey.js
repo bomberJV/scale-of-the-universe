@@ -1254,9 +1254,20 @@ const cosmicZoom = (() => {
       const size=ring.r*zl,alpha=between(size,34,1.25*largest)*notes;
       if(alpha<.02)continue;
       ctx.globalAlpha=alpha*.3;ctx.setLineDash([2,5]);trace(ring.path,zl);ctx.setLineDash([]);
-      let best=null;
-      for(const v of ring.path){const x=sunX+dot(v,right)*zl,y=sunY+dot(v,down)*zl;if(onScreen(x,y,70)&&y<h-110&&(!best||x-y*.4>best[0]-best[1]*.4))best=[x,y]}
-      if(best)label(ring.name,best[0],best[1]-9,alpha*.8,'#aebfd2',false,6);
+      // Where the name sits: the point of the circle farthest toward the upper right that is in the frame. Found among
+      // the path's points, then between its neighbors in eighths, so that it slides along the circle as the view
+      // changes instead of jumping from one point to the next (up to a hundred pixels on a wide circle).
+      let best=null,bestAt=-1;
+      const here=v=>{const x=sunX+dot(v,right)*zl,y=sunY+dot(v,down)*zl;return onScreen(x,y,70)&&y<h-110?[x,y]:null};
+      for(let i=0;i<ring.path.length;i++){const p=here(ring.path[i]);if(p&&(!best||p[0]-p[1]*.4>best[0]-best[1]*.4)){best=p;bestAt=i}}
+      if(best){
+        const P=ring.path,n=P.length;
+        for(const side of [-1,1])for(let k=1;k<8;k++){
+          const a=P[bestAt],b=P[(bestAt+side+n)%n],t=k/8,p=here([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t]);
+          if(p&&p[0]-p[1]*.4>best[0]-best[1]*.4)best=p;
+        }
+        label(ring.name,best[0],best[1]-9,alpha*.8,'#aebfd2',false,6);
+      }
     }
     ctx.restore();
 
@@ -1470,7 +1481,11 @@ const cosmicZoom = (() => {
         const k=Math.min(1,step*1.5);t.dx+=(t.tx-t.dx)*k;t.dy+=(t.ty-t.dy)*k;
         if(Math.abs(t.tx-t.dx)<.3&&Math.abs(t.ty-t.dy)<.3){t.dx=t.tx;t.dy=t.ty}else fading=true;
       }
-      const x=sunX+dot(t.v,right)*zl,y=sunY+dot(t.v,down)*zl,alpha=t.alpha*t.shown;
+      // A name never brightens or dims faster than it fades in (a star's name came up in two or three steps of the slider as its brightness rose).
+      let alpha=t.alpha*t.shown;
+      if(t.lvl!==undefined&&step>0){if(alpha>t.lvl+step*1.4){alpha=t.lvl+step*1.4;fading=true}else if(alpha<t.lvl-step*1.4){alpha=t.lvl-step*1.4;fading=true}}
+      t.lvl=alpha;
+      const x=sunX+dot(t.v,right)*zl,y=sunY+dot(t.v,down)*zl;
       if(alpha<.01)continue;
       if(t.stalk){
         const footX=sunX+(t.v[0]*right[0]+t.v[1]*right[1])*zl,footY=sunY+(t.v[0]*down[0]+t.v[1]*down[1])*zl;

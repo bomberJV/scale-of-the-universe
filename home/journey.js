@@ -94,7 +94,7 @@ const cosmicZoom = (() => {
   });
 
   // Labels fade in and out over about a quarter of a second, whatever the scrolling does.
-  const tags=new Map();let frame=0,lastTime=0,wake=()=>{};
+  const tags=new Map(),spoken=new Map();let frame=0,lastTime=0,wake=()=>{};
   let seed=4127;const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296};
   const normal=()=>Math.sqrt(-2*Math.log(1-random()))*Math.cos(tau*random());
   // The belt and the cloud are populations, not individual observed bodies. The points are
@@ -999,7 +999,7 @@ const cosmicZoom = (() => {
   if(typeof pageTheme!=='undefined')pageTheme.onChange(()=>{makeSprites();discDots.retheme();for(const k in pictures)delete pictures[k]});
   function draw(ctx,w,h,fold,q,sheet,spin=0,push=1,rims=0,pose=null,turn=null,zoom=1,onSource=null,galaxyFocus=null){
     const reach=.4*Math.min(w,h),largest=Math.max(w,h),globe=Math.min(w*.3,h*.36),narrow=w<700;
-    const now=performance.now(),step=quiet?0:clamp((now-lastTime)/260,.02,.34),twinkleOnly=quiet;lastTime=now;frame++;quiet=false;
+    const now=performance.now(),step=quiet?0:clamp((now-lastTime)/260,.02,.34),twinkleOnly=quiet;lastTime=now;frame++;spoken.clear();quiet=false;
     const centre=[w/2,h/2],home=studioScenes.sunPoint(w,h,.4,true);
     const finalField=discRadius*reach/home.radius,ly=auPerLightYear;
     if(pose)push+=(pose.r/(bright*home.radius)-push)*pose.fit;
@@ -1074,21 +1074,30 @@ const cosmicZoom = (() => {
       ctx.save();ctx.globalAlpha=alpha;ctx.font=font;ctx.textBaseline='middle';
       ctx.lineWidth=2.6;ctx.strokeStyle='#12121ca8';ctx.strokeText(text,x,y);ctx.fillStyle=ink;ctx.fillText(text,x,y);ctx.restore();
     }
-    function label(text,x,y,alpha,ink='#d6e2d4',force=false,gap=0){
-      const box=alpha>.02?place(text,x,y,gap,force):null;
-      if(box)write(text,box[0]+2,box[1]+7,alpha,ink);
-      return !!box;
+    // A name beside a point on the picture (a planet, a ring, a galaxy). It is kept like the tags below:
+    // it fades in and out, a name that loses its place fades out where it stood, and one that changes
+    // side glides across. Two names with the same words in one frame keep apart.
+    function label(text,x,y,alpha,ink='#d6e2d4',force=false,gap=0,prefer=null){
+      const n=(spoken.get(text)||0)+1;spoken.set(text,n);
+      return tag(n>1?'\u0001'+n+text:'\u0001'+text,text,null,x,y,alpha,ink,gap,false,prefer,force);
     }
-    // A label on a fixed point in space (v, in light-years). It is drawn at the end of the
-    // frame, so that one which loses its place fades out and does not vanish.
-    function tag(key,text,v,x,y,alpha,ink,gap,stalk=false){
+    // A label on a fixed point in space (v, in light-years), or on a point of the picture (v null). It is
+    // drawn at the end of the frame, so that one which loses its place fades out and does not vanish.
+    function tag(key,text,v,x,y,alpha,ink,gap,stalk=false,prefer=null,force=false){
       let t=tags.get(key);
-      const box=alpha>.02?place(text,x,y,gap,false,t&&t.tx!==undefined?[t.tx,t.ty]:null):null;
+      const box=alpha>.02?place(text,x,y,gap,force,prefer||(!force&&t&&t.tx!==undefined?[t.tx,t.ty]:null)):null;
       if(!t){if(!box)return false;t={shown:0,dx:box[0]+2-x,dy:box[1]+7-y};tags.set(key,t)}
       Object.assign(t,{text,v,ink,stalk,frame,on:!!box,alpha:box?alpha:Math.max(alpha,t.alpha??0)});
       // Where it wants to sit beside the point. When the free side changes (another name takes the
-      // room, or an edge nears) the name glides over to it instead of jumping (end of the frame).
-      if(box){t.tx=box[0]+2-x;t.ty=box[1]+7-y}
+      // room, or an edge nears) the name glides over to it instead of jumping (end of the frame). A
+      // small change (the gap growing with the thing named) is followed at once, so the name keeps
+      // its distance from what it names.
+      if(box){
+        const tx=box[0]+2-x,ty=box[1]+7-y;
+        if(t.tx!==undefined&&Math.hypot(tx-t.tx,ty-t.ty)<=14){t.dx+=tx-t.tx;t.dy+=ty-t.ty}
+        t.tx=tx;t.ty=ty;
+        if(!v){t.sx=x;t.sy=y}
+      }
       return !!box;
     }
     // The Sun's own label and the readout rail keep their places.
@@ -1249,25 +1258,49 @@ const cosmicZoom = (() => {
     }
 
     // Circles of fixed radius in the galactic plane give the scale and the tilt of the view.
+    let sliding=false;
     ctx.save();ctx.lineWidth=.8;ctx.strokeStyle='#9fb3c8';
     for(const ring of rings){
       const size=ring.r*zl,alpha=between(size,34,1.25*largest)*notes;
       if(alpha<.02)continue;
       ctx.globalAlpha=alpha*.3;ctx.setLineDash([2,5]);trace(ring.path,zl);ctx.setLineDash([]);
       // Where the name sits: the point of the circle farthest toward the upper right that is in the frame. Found among
-      // the path's points, then between its neighbors in eighths, so that it slides along the circle as the view
-      // changes instead of jumping from one point to the next (up to a hundred pixels on a wide circle).
-      let best=null,bestAt=-1;
+      // the path's points, then between its neighbors in eighths. The name does not jump to it: it stays on the circle
+      // at a place of its own (a fraction of the way between two points) that slides along the circle toward it, and
+      // fades as it nears the frame's edge, so that when the best place passes to another part of the circle (up to
+      // a hundred pixels away) the name runs along the circle and does not change sides.
+      const P=ring.path,n=P.length,at=u=>{
+        const i=Math.floor(u),t=u-i,a=P[(i%n+n)%n],b=P[((i+1)%n+n)%n];
+        return [a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t];
+      };
       const here=v=>{const x=sunX+dot(v,right)*zl,y=sunY+dot(v,down)*zl;return onScreen(x,y,70)&&y<h-110?[x,y]:null};
-      for(let i=0;i<ring.path.length;i++){const p=here(ring.path[i]);if(p&&(!best||p[0]-p[1]*.4>best[0]-best[1]*.4)){best=p;bestAt=i}}
+      let best=null,bestU=-1;
+      for(let i=0;i<n;i++){const p=here(P[i]);if(p&&(!best||p[0]-p[1]*.4>best[0]-best[1]*.4)){best=p;bestU=i}}
       if(best){
-        const P=ring.path,n=P.length;
+        const centre=bestU;
         for(const side of [-1,1])for(let k=1;k<8;k++){
-          const a=P[bestAt],b=P[(bestAt+side+n)%n],t=k/8,p=here([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t]);
-          if(p&&p[0]-p[1]*.4>best[0]-best[1]*.4)best=p;
+          const u=centre+side*k/8,p=here(at(u));
+          if(p&&p[0]-p[1]*.4>best[0]-best[1]*.4){best=p;bestU=u}
         }
-        label(ring.name,best[0],best[1]-9,alpha*.8,'#aebfd2',false,6);
       }
+      let on=ring.on;
+      if(!on||frame-on.frame>2){if(!best)continue;on=ring.on={u:bestU,frame}}
+      // Within the full-strength zone (70 px in from the edges, 110 up from the foot) the name is as bright as
+      // the ring's; it fades over the next 40 px toward the edge.
+      const edge=u=>{const x=sunX+dot(at(u),right)*zl,y=sunY+dot(at(u),down)*zl;return [x,y,ease(Math.min(x-30,w-30-x,y-30,h-70-y)/40)]};
+      if(best&&edge(on.u)[2]<.05){on.u=bestU;on.gen=(on.gen||0)+1}     // it is out of sight where it stands: the old one fades out there and a new one comes up at the new place
+      else if(best){
+        let d=bestU-on.u;d-=n*Math.round(d/n);
+        if(step>0){
+          // At most about 600 px a second along the circle, whatever its size.
+          const [x0,y0]=edge(on.u),[x1,y1]=edge(on.u+Math.sign(d||1)),pixels=Math.hypot(x1-x0,y1-y0)||1,most=156*step/pixels;
+          on.u+=Math.max(-most,Math.min(most,d*Math.min(1,step*2.2)));
+        }
+        if(Math.abs(d)>.02)sliding=true;
+      }
+      on.frame=frame;
+      const [lx,ly,inside]=edge(on.u),width=ring.name.length*6.05+4;
+      tag('\u0002'+ring.name+(on.gen||0),ring.name,null,lx,ly-9,alpha*.8*inside,'#aebfd2',6,false,[Math.max(-width-6,Math.min(6,w-6-width-lx)),0]);
     }
     ctx.restore();
 
@@ -1485,7 +1518,7 @@ const cosmicZoom = (() => {
       let alpha=t.alpha*t.shown;
       if(t.lvl!==undefined&&step>0){if(alpha>t.lvl+step*1.4){alpha=t.lvl+step*1.4;fading=true}else if(alpha<t.lvl-step*1.4){alpha=t.lvl-step*1.4;fading=true}}
       t.lvl=alpha;
-      const x=sunX+dot(t.v,right)*zl,y=sunY+dot(t.v,down)*zl;
+      const x=t.v?sunX+dot(t.v,right)*zl:t.sx,y=t.v?sunY+dot(t.v,down)*zl:t.sy;
       if(alpha<.01)continue;
       if(t.stalk){
         const footX=sunX+(t.v[0]*right[0]+t.v[1]*right[1])*zl,footY=sunY+(t.v[0]*down[0]+t.v[1]*down[1])*zl;
@@ -1494,7 +1527,7 @@ const cosmicZoom = (() => {
       }
       write(t.text,x+t.dx,y+t.dy,alpha,t.ink);
     }
-    if(fading)wake();
+    if(fading||sliding)wake();
     return distance(w/z);
   }
   // The finished galaxy, turning slowly, for the first shot of the reel. t runs 0 to 1.

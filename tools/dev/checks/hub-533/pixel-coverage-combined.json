@@ -1,0 +1,821 @@
+{
+  "schemaVersion": 1,
+  "updatedAtUtc": "2026-12-04T13:51:33.334789+00:00",
+  "surfacePolicy": "?full=all without ?gpu=on; phone Safari surface fallbacks preserved",
+  "method": "Step-1 composed-scene JPEGs captured at CSS resolution; local-neighbor pixel ranking; visual review of ranked triplets; narrow follow-ups for unresolved candidates.",
+  "renderer": "Chromium / SwiftShader; test-only caveat override; quality pacers held at level 0",
+  "completeFourConditionCoverage": true,
+  "completeCandidateReview": true,
+  "totalDistinctWholeStepSamples": 4004,
+  "totalRecordedWholeStepSamplesIncludingOverlap": 4091,
+  "candidateTripletsReviewed": 255,
+  "rendererErrorCount": 0,
+  "failedRequestCount": 0,
+  "conditions": {
+    "phone/day": {
+      "segments": [
+        {
+          "evidenceDirectory": "pixels-phone-day",
+          "sourceCommit": null,
+          "applicationCommit": null,
+          "artifact": null,
+          "sourceQualification": "The capture began from the e7a81e5 application checkout, before 51ce6b4 and the ad8381b ink fix. The scanner did not yet embed a SHA; helper edits were uncommitted. Treat this as baseline evidence, not post-fix coverage.",
+          "observedSourceAtStartup": "e7a81e5d20a16e75a8755bc99a702722d889ed97",
+          "requestedRange": [
+            0,
+            1000
+          ],
+          "recordedRange": [
+            0,
+            500
+          ],
+          "step": 1,
+          "sampleCount": 501,
+          "completedRequestedRange": false,
+          "stopReason": "Driver watchdog reached 1150 seconds; scan.json preserves the last periodic checkpoint.",
+          "rendererErrorCount": 0,
+          "failedRequestCount": 0,
+          "reviewFile": "pixels-phone-day/coverage-note.json",
+          "reviewedCandidateValues": [
+            399,
+            310,
+            434,
+            422,
+            461,
+            123,
+            243,
+            82,
+            490,
+            50,
+            12,
+            331,
+            240,
+            316,
+            1,
+            279,
+            257,
+            288,
+            426,
+            267,
+            120,
+            328,
+            175,
+            411
+          ],
+          "pendingCandidateValues": [],
+          "confirmedFindings": [],
+          "reviewSummary": "All 24 candidate triplets were inspected. Geometry changes match zoom, reference-sphere fades or layered DNA/cell movement. Current-source 0.25-step follow-ups at 313\u2013318 and 488\u2013491 had no renderer or request errors. Basal-cell labels were readable through ordinary side changes and fading ghosts. A gluon-field plate disappearance was resolved by a 16.7 ms virtual text trace: its alpha decayed continuously at the same position after placement loss. Slow still captures omitted that 220 ms fade. No additional production defect was confirmed in this prefix review."
+        },
+        {
+          "evidenceDirectory": "ci-pixels-581ccce/phone-day",
+          "sourceCommit": "581ccce11116e6d9c6a8899d1ef9551da88085fe",
+          "applicationCommit": "ad8381bf6de86c799ec99705c6368b17b00029fa",
+          "artifact": {
+            "workflowRun": 47338615257,
+            "artifactId": 15846390094,
+            "artifactURL": "https://github.com/bomberJV/scale-of-the-universe/actions/runs/47338615257/artifacts/15846390094",
+            "artifactRetentionDays": 3,
+            "rawArchive": "phone-day.zip"
+          },
+          "sourceQualification": null,
+          "observedSourceAtStartup": null,
+          "requestedRange": [
+            480,
+            1000
+          ],
+          "recordedRange": [
+            480,
+            1000
+          ],
+          "step": 1,
+          "sampleCount": 521,
+          "completedRequestedRange": true,
+          "stopReason": null,
+          "rendererErrorCount": 0,
+          "failedRequestCount": 0,
+          "reviewFile": "ci-pixels-581ccce/phone-day/visual-review.json",
+          "reviewedCandidateValues": [
+            899,
+            523,
+            490,
+            999,
+            528,
+            545,
+            611,
+            487,
+            896,
+            538,
+            902,
+            561,
+            548,
+            758,
+            941,
+            622,
+            615,
+            677,
+            533,
+            666,
+            600,
+            506,
+            566,
+            632
+          ],
+          "pendingCandidateValues": [],
+          "confirmedFindings": [
+            "skin-tile-backing-handover"
+          ],
+          "reviewSummary": "All 24 triplets inspected. Galaxy disk/rings shrink and change perspective, map/city/hand/street/cell detail changes through zoom and fading labels, and the far boundary recedes smoothly to the final image.  Skin texture softness at 523/528 is a confirmed tile backing handover continuity risk after fine capture and source review; fixed in dbc7f975 and verified with isolated-source outward/reverse fine captures and six focused arrival-order regressions. Other reviewed candidates have no new confirmed defect."
+        }
+      ],
+      "uniqueWholeStepSamples": 1001,
+      "coverage": [
+        [
+          0,
+          1000
+        ]
+      ],
+      "gaps": [],
+      "wholeRangeCovered": true,
+      "recordedSamplesIncludingOverlap": 1022,
+      "candidateTripletsReviewed": 48,
+      "candidateReviewComplete": true
+    },
+    "phone/night": {
+      "segments": [
+        {
+          "evidenceDirectory": "ci-pixels-a2aec7b/phone-night-840-1000",
+          "sourceCommit": "a2aec7b7d73fbc945a5ad20ffb7f9e899dcd372c",
+          "applicationCommit": "74b50c151827122a1ad4858047855ac551c47766",
+          "artifact": {
+            "workflowRun": 47341497799,
+            "artifactId": 15846846404,
+            "artifactURL": "https://github.com/bomberJV/scale-of-the-universe/actions/runs/47341497799/artifacts/15846846404",
+            "artifactRetentionDays": 3,
+            "rawArchive": "phone-night-840-1000.zip"
+          },
+          "sourceQualification": null,
+          "observedSourceAtStartup": null,
+          "requestedRange": [
+            840,
+            1000
+          ],
+          "recordedRange": [
+            840,
+            1000
+          ],
+          "step": 1,
+          "sampleCount": 161,
+          "completedRequestedRange": true,
+          "stopReason": null,
+          "rendererErrorCount": 0,
+          "failedRequestCount": 0,
+          "reviewFile": "ci-pixels-a2aec7b/phone-night-840-1000/visual-review.json",
+          "reviewedCandidateValues": [
+            899,
+            1000,
+            896,
+            902,
+            941,
+            977,
+            930,
+            858,
+            871,
+            868,
+            985,
+            877,
+            980,
+            966,
+            973,
+            905,
+            888,
+            908,
+            892,
+            990,
+            997,
+            933,
+            963,
+            911
+          ],
+          "pendingCandidateValues": [],
+          "confirmedFindings": [],
+          "reviewSummary": "All 24 candidate triplets inspected, including the final 999-to-1000 edge (the endpoint is repeated in column 3). Milky Way disk and reference boundaries shrink/change projection, local star fields persist through zoom, galaxy survey dots redistribute through the camera projection, and labels fade/reposition. No isolated geometry flash or new label defect confirmed. Dense stars behind labels remain the known readability/review item, separate from pop-in."
+        },
+        {
+          "evidenceDirectory": "ci-pixels-ad8381b/phone-night",
+          "sourceCommit": "ad8381bf6de86c799ec99705c6368b17b00029fa",
+          "applicationCommit": "ad8381bf6de86c799ec99705c6368b17b00029fa",
+          "artifact": {
+            "workflowRun": 47337377868,
+            "artifactId": 15844670615,
+            "artifactURL": "https://github.com/bomberJV/scale-of-the-universe/actions/runs/47337377868/artifacts/15844670615",
+            "artifactRetentionDays": 3,
+            "rawArchive": "phone-night.zip"
+          },
+          "sourceQualification": null,
+          "observedSourceAtStartup": null,
+          "requestedRange": [
+            0,
+            1000
+          ],
+          "recordedRange": [
+            0,
+            850
+          ],
+          "step": 1,
+          "sampleCount": 851,
+          "completedRequestedRange": false,
+          "stopReason": "1140 second watchdog; confirmed in job145056099760 logs",
+          "rendererErrorCount": 0,
+          "failedRequestCount": 0,
+          "reviewFile": "ci-pixels-ad8381b/phone-night/visual-review.json",
+          "reviewedCandidateValues": [
+            399,
+            310,
+            434,
+            461,
+            243,
+            422,
+            488,
+            123,
+            82,
+            523,
+            491,
+            50,
+            12,
+            314,
+            330,
+            528,
+            569,
+            240,
+            545,
+            267,
+            1,
+            437,
+            536,
+            414
+          ],
+          "pendingCandidateValues": [],
+          "confirmedFindings": [
+            "skin-tile-backing-handover"
+          ],
+          "reviewSummary": "All 24 triplets inspected. Reference shells and rings zoom/crossfade, proton/nucleus and atom layers fade, DNA/chromatin changes projection/occlusion, basal cells transition in depth, and the hand/street/puppy framing changes with camera zoom.  Skin texture softness at 523/528 is a confirmed tile backing handover continuity risk after fine capture and source review; fixed in dbc7f975 and verified with isolated-source outward/reverse fine captures and six focused arrival-order regressions. Other reviewed candidates have no new confirmed defect."
+        }
+      ],
+      "uniqueWholeStepSamples": 1001,
+      "coverage": [
+        [
+          0,
+          1000
+        ]
+      ],
+      "gaps": [],
+      "wholeRangeCovered": true,
+      "recordedSamplesIncludingOverlap": 1012,
+      "candidateTripletsReviewed": 48,
+      "candidateReviewComplete": true
+    },
+    "pc/day": {
+      "segments": [
+        {
+          "evidenceDirectory": "ci-pixels-a2aec7b/pc-day-490-540",
+          "sourceCommit": "a2aec7b7d73fbc945a5ad20ffb7f9e899dcd372c",
+          "applicationCommit": "74b50c151827122a1ad4858047855ac551c47766",
+          "artifact": {
+            "workflowRun": 47341497799,
+            "artifactId": 15844981881,
+            "artifactURL": "https://github.com/bomberJV/scale-of-the-universe/actions/runs/47341497799/artifacts/15844981881",
+            "artifactRetentionDays": 3,
+            "rawArchive": "pc-day-490-540.zip"
+          },
+          "sourceQualification": null,
+          "observedSourceAtStartup": null,
+          "requestedRange": [
+            490,
+            540
+          ],
+          "recordedRange": [
+            490,
+            540
+          ],
+          "step": 1,
+          "sampleCount": 51,
+          "completedRequestedRange": true,
+          "stopReason": null,
+          "rendererErrorCount": 0,
+          "failedRequestCount": 0,
+          "reviewFile": "ci-pixels-a2aec7b/pc-day-490-540/visual-review.json",
+          "reviewedCandidateValues": [
+            491,
+            535,
+            524,
+            494,
+            517,
+            507,
+            520,
+            532,
+            527,
+            504,
+            513,
+            510,
+            497,
+            500,
+            538
+          ],
+          "pendingCandidateValues": [],
+          "confirmedFindings": [],
+          "reviewSummary": "All 15 candidate triplets inspected. Skin/cell layers zoom and crossfade; hair, pores, bee and small objects move continuously relative to the framing. No isolated geometry discontinuity or new label defect confirmed in these samples."
+        },
+        {
+          "evidenceDirectory": "ci-pixels-a2aec7b/pc-day-530-1000",
+          "sourceCommit": "a2aec7b7d73fbc945a5ad20ffb7f9e899dcd372c",
+          "applicationCommit": "74b50c151827122a1ad4858047855ac551c47766",
+          "artifact": {
+            "workflowRun": 47341497799,
+            "artifactId": 15846582843,
+            "artifactURL": "https://github.com/bomberJV/scale-of-the-universe/actions/runs/47341497799/artifacts/15846582843",
+            "artifactRetentionDays": 3,
+            "rawArchive": "pc-day-530-1000.zip"
+          },
+          "sourceQualification": null,
+          "observedSourceAtStartup": null,
+          "requestedRange": [
+            530,
+            1000
+          ],
+          "recordedRange": [
+            530,
+            830
+          ],
+          "step": 1,
+          "sampleCount": 301,
+          "completedRequestedRange": false,
+          "stopReason": "Workflow watchdog; no renderer/request errors in recorded prefix.",
+          "rendererErrorCount": 0,
+          "failedRequestCount": 0,
+          "reviewFile": "ci-pixels-a2aec7b/pc-day-530-1000/visual-review.json",
+          "reviewedCandidateValues": [
+            535,
+            754,
+            546,
+            663,
+            559,
+            673,
+            532,
+            562,
+            616,
+            589,
+            676,
+            598,
+            761,
+            607,
+            584,
+            565,
+            620,
+            636,
+            592,
+            543,
+            660,
+            825,
+            633,
+            764
+          ],
+          "pendingCandidateValues": [],
+          "confirmedFindings": [],
+          "reviewSummary": "All 24 triplets inspected. Bee/hand/street framing changes, city towers and windows recede with the camera, county/map layers and globe boundaries blend during zoom, and giant-star reference shells/glows crossfade. No additional isolated geometry discontinuity or label defect confirmed in these candidates. The skin backing handover finding is tracked separately from the narrow phone strips."
+        },
+        {
+          "evidenceDirectory": "ci-pixels-ad8381b/pc-day",
+          "sourceCommit": "ad8381bf6de86c799ec99705c6368b17b00029fa",
+          "applicationCommit": "ad8381bf6de86c799ec99705c6368b17b00029fa",
+          "artifact": {
+            "workflowRun": 47337377868,
+            "artifactId": 15843222722,
+            "artifactURL": "https://github.com/bomberJV/scale-of-the-universe/actions/runs/47337377868/artifacts/15843222722",
+            "artifactRetentionDays": 3,
+            "rawArchive": "pc-day.zip"
+          },
+          "sourceQualification": null,
+          "observedSourceAtStartup": null,
+          "requestedRange": [
+            0,
+            1000
+          ],
+          "recordedRange": [
+            0,
+            500
+          ],
+          "step": 1,
+          "sampleCount": 501,
+          "completedRequestedRange": false,
+          "stopReason": "1140 second watchdog; confirmed in job145056099909 logs",
+          "rendererErrorCount": 0,
+          "failedRequestCount": 0,
+          "reviewFile": "ci-pixels-ad8381b/pc-day/visual-review.json",
+          "reviewedCandidateValues": [
+            395,
+            308,
+            422,
+            433,
+            241,
+            254,
+            328,
+            120,
+            461,
+            10,
+            425,
+            140,
+            490,
+            173,
+            123,
+            205,
+            13,
+            80,
+            244,
+            108,
+            305,
+            487,
+            47,
+            156
+          ],
+          "pendingCandidateValues": [],
+          "confirmedFindings": [],
+          "reviewSummary": "All 24 triplets inspected. Reference shells/rings shrink and crossfade; proton/nucleon and electron-cloud changes are layer/color fades; DNA/chromatin rotate and recede with neighboring strands; basal-cell detail and labels transition through zoom. No isolated geometry discontinuity or new label defect confirmed from these samples. This does not establish smoothness between samples or real-device performance."
+        },
+        {
+          "evidenceDirectory": "ci-pixels-dbc7f97/pc-day-820-920",
+          "sourceCommit": "dbc7f9751703695731f9fa8adeb67ffb4bc325d5",
+          "applicationCommit": "dbc7f9751703695731f9fa8adeb67ffb4bc325d5",
+          "artifact": {
+            "workflowRun": 47345377324,
+            "artifactId": 15848837078,
+            "artifactURL": "https://github.com/bomberJV/scale-of-the-universe/actions/runs/47345377324/artifacts/15848837078",
+            "artifactRetentionDays": 3,
+            "rawArchive": "pc-day-820-920.zip"
+          },
+          "sourceQualification": null,
+          "observedSourceAtStartup": null,
+          "requestedRange": [
+            820,
+            920
+          ],
+          "recordedRange": [
+            820,
+            920
+          ],
+          "step": 1,
+          "sampleCount": 101,
+          "completedRequestedRange": true,
+          "stopReason": null,
+          "rendererErrorCount": 0,
+          "failedRequestCount": 0,
+          "reviewFile": "ci-pixels-dbc7f97/pc-day-820-920/visual-review.json",
+          "reviewedCandidateValues": [
+            897,
+            890,
+            900,
+            906,
+            825,
+            874,
+            855,
+            868,
+            844,
+            871,
+            840,
+            828,
+            860,
+            909,
+            903,
+            913,
+            836,
+            877,
+            821,
+            831,
+            847,
+            850,
+            863,
+            880
+          ],
+          "pendingCandidateValues": [],
+          "confirmedFindings": [],
+          "reviewSummary": "All 24 triplets inspected. Oort/nearest-star fields change density and projection smoothly as scale grows; Milky Way clouds, arms, and the local stars change relative size and perspective through the pullback; companion galaxies enter and recede continuously. No new geometry discontinuity confirmed. The repeated 897-to-898 annotation disappearance matches the already-resolved short label fade, documented by the narrow virtual trace in labels/pc-895-900.json. Dense-star label readability remains the known design tradeoff from the handoff, not a new pop-in finding."
+        },
+        {
+          "evidenceDirectory": "ci-pixels-dbc7f97/pc-day-910-1000",
+          "sourceCommit": "dbc7f9751703695731f9fa8adeb67ffb4bc325d5",
+          "applicationCommit": "dbc7f9751703695731f9fa8adeb67ffb4bc325d5",
+          "artifact": {
+            "workflowRun": 47345377324,
+            "artifactId": 15845104521,
+            "artifactURL": "https://github.com/bomberJV/scale-of-the-universe/actions/runs/47345377324/artifacts/15845104521",
+            "artifactRetentionDays": 3,
+            "rawArchive": "pc-day-910-1000.zip"
+          },
+          "sourceQualification": null,
+          "observedSourceAtStartup": null,
+          "requestedRange": [
+            910,
+            1000
+          ],
+          "recordedRange": [
+            910,
+            1000
+          ],
+          "step": 1,
+          "sampleCount": 91,
+          "completedRequestedRange": true,
+          "stopReason": null,
+          "rendererErrorCount": 0,
+          "failedRequestCount": 0,
+          "reviewFile": "ci-pixels-dbc7f97/pc-day-910-1000/visual-review.json",
+          "reviewedCandidateValues": [
+            999,
+            911,
+            996,
+            964,
+            967,
+            914,
+            976,
+            940,
+            979,
+            943,
+            924,
+            961,
+            985,
+            982,
+            932,
+            988,
+            917,
+            920,
+            927,
+            935,
+            946,
+            949,
+            952,
+            955
+          ],
+          "pendingCandidateValues": [],
+          "confirmedFindings": [],
+          "reviewSummary": "All 24 triplets inspected. The Milky Way and Local Group recede with distance rings and annotation fades; Virgo and Laniakea fields grow into view then recede into Great Walls; the observable-universe boundary scales continuously through the final sample. The ranked changes follow zoom, projection, label fading, and cluster density. No new visual discontinuity confirmed in these samples."
+        }
+      ],
+      "uniqueWholeStepSamples": 1001,
+      "coverage": [
+        [
+          0,
+          1000
+        ]
+      ],
+      "gaps": [],
+      "wholeRangeCovered": true,
+      "recordedSamplesIncludingOverlap": 1045,
+      "candidateTripletsReviewed": 111,
+      "candidateReviewComplete": true
+    },
+    "pc/night": {
+      "segments": [
+        {
+          "evidenceDirectory": "ci-pixels-a2aec7b/pc-night-590-1000",
+          "sourceCommit": "a2aec7b7d73fbc945a5ad20ffb7f9e899dcd372c",
+          "applicationCommit": "74b50c151827122a1ad4858047855ac551c47766",
+          "artifact": {
+            "workflowRun": 47341497799,
+            "artifactId": 15846137931,
+            "artifactURL": "https://github.com/bomberJV/scale-of-the-universe/actions/runs/47341497799/artifacts/15846137931",
+            "artifactRetentionDays": 3,
+            "rawArchive": "pc-night-590-1000.zip"
+          },
+          "sourceQualification": null,
+          "observedSourceAtStartup": null,
+          "requestedRange": [
+            590,
+            1000
+          ],
+          "recordedRange": [
+            590,
+            1000
+          ],
+          "step": 1,
+          "sampleCount": 411,
+          "completedRequestedRange": true,
+          "stopReason": null,
+          "rendererErrorCount": 0,
+          "failedRequestCount": 0,
+          "reviewFile": "ci-pixels-a2aec7b/pc-night-590-1000/visual-review.json",
+          "reviewedCandidateValues": [
+            897,
+            754,
+            597,
+            996,
+            890,
+            629,
+            965,
+            632,
+            674,
+            999,
+            677,
+            900,
+            977,
+            601,
+            968,
+            761,
+            636,
+            659,
+            613,
+            639,
+            825,
+            616,
+            906,
+            626
+          ],
+          "pendingCandidateValues": [],
+          "confirmedFindings": [],
+          "reviewSummary": "Visual inspection of all24 ranked candidate triplets. Followed the only label-cutoff question with a narrow virtual-clock text trace; screenshots themselves use real rendering time."
+        },
+        {
+          "evidenceDirectory": "ci-pixels-ad8381b/pc-night",
+          "sourceCommit": "ad8381bf6de86c799ec99705c6368b17b00029fa",
+          "applicationCommit": "ad8381bf6de86c799ec99705c6368b17b00029fa",
+          "artifact": {
+            "workflowRun": 47337377868,
+            "artifactId": 15844645709,
+            "artifactURL": "https://github.com/bomberJV/scale-of-the-universe/actions/runs/47337377868/artifacts/15844645709",
+            "artifactRetentionDays": 3,
+            "rawArchive": "pc-night.zip"
+          },
+          "sourceQualification": null,
+          "observedSourceAtStartup": null,
+          "requestedRange": [
+            0,
+            1000
+          ],
+          "recordedRange": [
+            0,
+            600
+          ],
+          "step": 1,
+          "sampleCount": 601,
+          "completedRequestedRange": false,
+          "stopReason": null,
+          "rendererErrorCount": 0,
+          "failedRequestCount": 0,
+          "reviewFile": "ci-pixels-ad8381b/pc-night/visual-review.json",
+          "reviewedCandidateValues": [
+            395,
+            308,
+            422,
+            535,
+            433,
+            241,
+            254,
+            328,
+            120,
+            461,
+            546,
+            10,
+            425,
+            490,
+            140,
+            173,
+            123,
+            205,
+            13,
+            80,
+            244,
+            108,
+            305,
+            487
+          ],
+          "pendingCandidateValues": [],
+          "confirmedFindings": [],
+          "reviewSummary": "Visual inspection of every ranked candidate and its preceding/following retained image, with scene labels and candidate metrics. Real rendering time means a 200\u2013260 ms label fade may finish between screenshots."
+        }
+      ],
+      "uniqueWholeStepSamples": 1001,
+      "coverage": [
+        [
+          0,
+          1000
+        ]
+      ],
+      "gaps": [],
+      "wholeRangeCovered": true,
+      "recordedSamplesIncludingOverlap": 1012,
+      "candidateTripletsReviewed": 48,
+      "candidateReviewComplete": true
+    }
+  },
+  "findings": [
+    {
+      "id": "skin-tile-backing-handover",
+      "status": "fixed and verified on exact source",
+      "summary": "Skin texture can briefly lose fine detail while a coarser cached tile arrives, even when another coarse ancestor prevents a bare patch.",
+      "sourceEvidence": "home/red/sizes.js drawSurface: parent existence could cut an already visible fine tile to coming while that parent was faint, and complete finer children ceased to back an arriving coarse tile. Renderer reviewer confirmed both continuity risks.",
+      "observedRanges": [
+        {
+          "device": "phone",
+          "light": "night",
+          "range": [
+            522.5,
+            524.5
+          ],
+          "step": 0.25
+        },
+        {
+          "device": "phone",
+          "light": "day/night",
+          "coarseCandidates": [
+            523,
+            528
+          ]
+        }
+      ],
+      "evidenceDirectories": [
+        "pixels-phone-night-skin-out",
+        "pixels-phone-night-skin-in",
+        "ci-pixels-ad8381b/phone-night",
+        "ci-pixels-581ccce/phone-day"
+      ],
+      "provenance": "Fine strips use source base 74b50c with documented shared dirty-tree note/scanner edits. Raw reports preserved. Rendering code before the tile fix was unchanged.",
+      "verification": "Isolated clean dbc7f975 source: 9 outward + 9 reverse frames at 0.25 steps across 522.5\u2013524.5, zero renderer/request errors, independent visual review. The former 524.0 detail dip is absent; no rectangular/plain-tone flash is seen. New tiles continue painting, lacking recovers to zero in both directions, and cache cap remains 64.",
+      "fixCommit": "dbc7f9751703695731f9fa8adeb67ffb4bc325d5",
+      "implementedFix": "Fade-aware parent blending plus complete finer children retained as backing while the coarser target arrives; no increase in tile cache cap.",
+      "regressionTests": "Six focused regressions pass; renderer reviewer verified arrival-order failures against pre-fix source.",
+      "verificationReport": "skin-handover-verification.json",
+      "verificationEvidenceDirectories": [
+        "pixels-phone-night-skin-out-fixed-dbc7f97",
+        "pixels-phone-night-skin-in-fixed-dbc7f97"
+      ]
+    }
+  ],
+  "followUps": [
+    {
+      "evidenceDirectory": "pixels-phone-day-fine-313-318",
+      "range": [
+        313,
+        318
+      ],
+      "step": 0.25,
+      "samples": 21,
+      "result": "Apparent gluon-label disappearance resolved by labels/phone-313-318.json: virtual alpha trace fades continuously; real-time stills undersampled the 220 ms ghost."
+    },
+    {
+      "evidenceDirectory": "pixels-phone-day-fine-488-491",
+      "range": [
+        488,
+        491
+      ],
+      "step": 0.25,
+      "samples": 13,
+      "result": "Readable cell labels and fading ghosts; no new defect confirmed."
+    },
+    {
+      "evidenceFile": "labels/pc-895-900.json",
+      "range": [
+        895,
+        900
+      ],
+      "step": 0.25,
+      "samples": 21,
+      "result": "Milky Way annotation disappearance was screenshot undersampling: virtual alpha trace falls .729 to .494 to .314 to .078 before disappearing, with zero scanner events/errors. Trace records its working-tree provenance."
+    },
+    {
+      "evidenceDirectories": [
+        "pixels-phone-night-skin-out",
+        "pixels-phone-night-skin-in"
+      ],
+      "range": [
+        522.5,
+        524.5
+      ],
+      "step": 0.25,
+      "samples": 18,
+      "sourceBase": "74b50c151827122a1ad4858047855ac551c47766",
+      "sourceQualification": "Shared dirty tree with concurrent note-panel and scanner edits; raw reports preserved and corrected provenance recorded.",
+      "counterTiming": "Tile counters were sampled immediately before requesting the screenshot; asynchronous work may continue before capture completes.",
+      "result": "Confirmed arrival-order detail dip in skin tile backing; fixed in dbc7f975 and verified by the exact-source strips below."
+    },
+    {
+      "evidenceDirectories": [
+        "pixels-phone-night-skin-out-fixed-dbc7f97",
+        "pixels-phone-night-skin-in-fixed-dbc7f97"
+      ],
+      "evidenceFile": "skin-handover-verification.json",
+      "range": [
+        522.5,
+        524.5
+      ],
+      "step": 0.25,
+      "samples": 18,
+      "sourceCommit": "dbc7f9751703695731f9fa8adeb67ffb4bc325d5",
+      "sourceQualification": "Clean isolated detached checkout; both directions complete with zero renderer/request errors.",
+      "result": "Prior 524.0 fine-detail dip absent, no rectangular/plain-tone flash in either sampled direction; independent visual review passed. Painted increases 64 to 98 outward and 64 to 88 reverse, lacking returns to zero, and cache cap remains 64. Counters precede screenshot requests and are not an atomic census of captured pixels."
+    }
+  ],
+  "limits": [
+    "Coverage is assembled across explicitly identified source checkpoints, not one identical final-source run.",
+    "Only completed scan.json samples count; uncheckpointed JPEGs after a watchdog stop are excluded.",
+    "A sampled screenshot pass and candidate triage do not prove continuity between sampled widths or all motion paths.",
+    "Real-time captures may omit entire short label/tile fades; controlled traces or finer intervals were used where needed.",
+    "Software rendering establishes no hardware performance, real Safari compositor behavior, or old-phone memory limit."
+  ]
+}

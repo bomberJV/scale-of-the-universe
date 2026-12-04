@@ -25,7 +25,7 @@ function card() {
   if (surface === undefined) {
     try { surface = typeof studioCanvas2D !== 'undefined' ? studioCanvas2D.surface('pullback') : null; } catch (e) { surface = null; }
     if (typeof studioCard !== 'undefined') studioCard.surface('pullback', () => ({
-      on: !!surface && surface.ok,
+      on: !!surface && surface.ok, level: 0,
       why: !studioCard.wanted('pullback') ? 'switched off' : surface ? 'context lost' : typeof studioCanvas2D === 'undefined' ? 'no card module'
         : studioCanvas2D.copyStalls && !studioCard.forced('pullback') ? 'Safari: 2D unless ?pullback=gpu' : 'no card',
     }));

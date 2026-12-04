@@ -135,7 +135,7 @@ const cosmicZoom = (() => {
   const ranges=[[0,count]],extraNames=[],deep={index:null,state:'idle',shells:[]};
   // Nothing pops: the limit loosens toward `faintTo` over about a second, and a shell's stars come in over
   // as long once it has arrived, however late the network brings it.
-  let faintBy=0,faintTo=0,lastFaint=0;
+  let faintBy=0,faintTo=0,lastFaint=0,shellAt=0;const shellK={};
   const SHELL_FADE=1400;
   async function readDeep(edge){
     try{
@@ -163,7 +163,7 @@ const cosmicZoom = (() => {
           }
           for(const [i,name,apparent] of deep.index.names)if(i>=shell.offset&&i<shell.offset+shell.count)extraNames.push([count+i,name,apparent]);
           extraNames.sort((a,b)=>a[0]-b[0]);
-          ranges.push([at,at+shell.count,performance.now()]);
+          ranges.push([at,at+shell.count,0]);
           // The limit is loosened once the first shell can show it.
           faintTo=deep.index.faint==='all'?99:deep.index.faint;
           shell.state='ready';wake();
@@ -516,12 +516,14 @@ const cosmicZoom = (() => {
   function galaxyPictures(id,kind,name,across,own){
     const image=own?ownPicture(kind,name,across):picture(kind,name);
     let s=shownPicture.get(id);const now=performance.now();
-    if(!s){if(shownPicture.size>300)shownPicture.clear();s={image,from:null,at:0};shownPicture.set(id,s)}
-    else if(s.image!==image){s.from=own?s.image:null;s.image=image;s.at=now}
+    if(!s){if(shownPicture.size>300)shownPicture.clear();s={image,from:null,k:0,last:now};shownPicture.set(id,s)}
+    else if(s.image!==image){s.from=own?s.image:null;s.image=image;s.k=0;s.last=now}
     if(!s.from)return [[image,1]];
-    const t=ease((now-s.at)/PICTURE_FADE);
-    if(t>=1){s.from=null;return [[image,1]]}
-    wake();return [[s.from,1-t],[image,t]];
+    // The fade moves by the time since the last frame (at most 40 ms, and not twice in one frame),
+    // so a page that stalls does not skip it.
+    const dt=now-s.last;if(dt>=8){s.k+=Math.min(40,dt)/PICTURE_FADE;s.last=now}
+    if(s.k>=1){s.from=null;return [[image,1]]}
+    const t=ease(s.k);wake();return [[s.from,1-t],[image,t]];
   }
   function ownStep(){
     const until=performance.now()+6;
@@ -761,8 +763,10 @@ const cosmicZoom = (() => {
     // out over `FADE` ms (its stars' strength, and every star's size with the total drawn), and
     // the first set's count follows `drawn` over about as long. `shown` is that count in flight.
     const FADE=1400,leaving=[];let shown=0,lastAt=0;
-    const life=(set,now)=>set.out?1-ease((now-set.out)/FADE):set.at?ease((now-set.at)/FADE):1;
-    const retire=set=>{set.out=performance.now();leaving.push(set)};
+    // (Each set's `fadeK`, 0 to 1, moves by the time since the last frame, at most 100 ms, so a page that stalls
+    // does not skip the fade.)
+    const life=set=>ease(set.fadeK);
+    const retire=set=>{set.out=true;leaving.push(set)};
     // How many extra sets a device may be given: none with under 4 GB of memory (where the
     // browser says), one under 8 GB, two on a phone or tablet, three on a desktop.
     // Preview, waiting for Brandon's OK (?full=milkyway, #530): the stars on the shared card
@@ -901,7 +905,7 @@ const cosmicZoom = (() => {
       gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
       gl.useProgram(program);
       for(const name of ['p','c','s','k','n','r']){spots[name]=gl.getAttribLocation(program,name);gl.enableVertexAttribArray(spots[name])}
-      sets.push(load(milkyWay));count=sets[0].count;drawn=shown=count;
+      sets.push(load(milkyWay));sets[0].fadeK=1;count=sets[0].count;drawn=shown=count;
       for(const u of ['R','D','sun','m','shift','view','grain','gap','larger','core','pinkCore','time','twinkle','fade'])where[u]=gl.getUniformLocation(program,u);
       cores();
       gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.disable(gl.DEPTH_TEST);
@@ -935,18 +939,20 @@ const cosmicZoom = (() => {
       let added=false;
       while(growing&&sets.length-1<milkyWay.extras.length){
         const at=sets.length-1,extra=milkyWay.extras[at];
-        const arrived=load(extra);arrived.at=now;sets.push(arrived);milkyWay.extras[at]={count:extra.count};samples=[];settledOn=false;
+        const arrived=load(extra);arrived.fadeK=0;sets.push(arrived);milkyWay.extras[at]={count:extra.count};samples=[];settledOn=false;
         if(paced){newPacer();added=true}
       }
-      for(let i=leaving.length-1;i>=0;i--)if(now-leaving[i].out>=FADE){unload(leaving[i]);leaving.splice(i,1)}
+      for(let i=leaving.length-1;i>=0;i--){const set=leaving[i];set.fadeK=Math.max(0,set.fadeK-dt/FADE);if(set.fadeK<=0){unload(set);leaving.splice(i,1)}}
+      for(let i=1;i<sets.length;i++)sets[i].fadeK=Math.min(1,sets[i].fadeK+dt/FADE);
+      if(core)core.fadeK=Math.min(1,core.fadeK+dt/FADE);
       const shownSets=sets.slice(1).concat(leaving);let total=shown,coming=shown!==drawn||leaving.length>0;
-      for(const set of shownSets){const f=life(set,now);total+=set.count*f;if(f<1&&!set.out)coming=true}
+      for(const set of shownSets){const f=life(set);total+=set.count*f;if(f<1&&!set.out)coming=true}
       gl.uniform1f(where.larger,Math.sqrt(count/total));gl.uniform1f(where.fade,1);
       // The first draw also compiles and uploads, so it is not timed.
       const timed=!paced&&!settledOn&&draws>0,from=timed?performance.now():0;
       point(sets[0]);gl.drawArrays(gl.POINTS,0,Math.round(shown));
-      if(core||(coreWanted&&(core=load(coreStars()),core.at=now,core))){const f=life(core,now);if(f<1)coming=true;gl.uniform1f(where.larger,1);gl.uniform1f(where.fade,f);point(core);gl.drawArrays(gl.POINTS,0,core.count);gl.uniform1f(where.larger,Math.sqrt(count/total))}
-      for(const set of shownSets){gl.uniform1f(where.fade,life(set,now));point(set);gl.drawArrays(gl.POINTS,0,set.count)}
+      if(core||(coreWanted&&(core=load(coreStars()),core.fadeK=0,core))){const f=life(core);if(f<1)coming=true;gl.uniform1f(where.larger,1);gl.uniform1f(where.fade,f);point(core);gl.drawArrays(gl.POINTS,0,core.count);gl.uniform1f(where.larger,Math.sqrt(count/total))}
+      for(const set of shownSets){gl.uniform1f(where.fade,life(set));point(set);gl.drawArrays(gl.POINTS,0,set.count)}
       gl.uniform1f(where.fade,1);
       if(coming)wake();
       draws++;
@@ -985,7 +991,7 @@ const cosmicZoom = (() => {
     };
     return {draw,retheme,report,disable(){failed=true},get core(){return !!core&&!failed&&!!gl&&!gl.isContextLost()},
       // How far the core's stars have come in (0 to 1): the glow that stands in for them goes out as they do.
-      get coreLife(){return core&&!failed&&gl&&!gl.isContextLost()?life(core,performance.now()):0}};
+      get coreLife(){return core&&!failed&&gl&&!gl.isContextLost()?life(core):0}};
   })();
   // The drawing without a graphics card: how many stars it last drew, what that cost, and how
   // many draws in a row were slow.
@@ -1266,7 +1272,7 @@ const cosmicZoom = (() => {
     if(starlight>.01){
       if(fullStars){
         readDeep(edge);
-        if(faintBy!==faintTo){faintBy+=(faintTo-faintBy)*Math.min(1,(now-(lastFaint||now))/700);lastFaint=now;if(Math.abs(faintTo-faintBy)<.005)faintBy=faintTo;wake()}
+        if(faintBy!==faintTo){faintBy+=(faintTo-faintBy)*Math.min(1,Math.min(100,now-(lastFaint||now))/700);lastFaint=now;if(Math.abs(faintTo-faintBy)<.005)faintBy=faintTo;wake()}
         else lastFaint=0;
       }
       const soft=.5*edge,faintest=limit(edge/1.25)+faintBy,reference=Math.min(faintest,16),shrink=clamp(far*zl/300,.34,1);
@@ -1287,8 +1293,11 @@ const cosmicZoom = (() => {
       // are) takes its ink's step of the 64: ink k is step 9k.
       const tone=own?i=>i<starTone.length?starTone[i]:starInk[i]*9:i=>starInk[i];
       ctx.save();
+      const shellDt=shellAt?Math.min(100,now-shellAt):0;shellAt=now;
+      for(const key in shellK)shellK[key]=Math.min(1,shellK[key]+shellDt/SHELL_FADE);
       for(const [from,to,born] of ranges){
-       const arrival=born?ease((now-born)/SHELL_FADE):1;if(arrival<1)wake();
+       if(shellK[from]===undefined)shellK[from]=born===0?0:1;
+       const arrival=ease(shellK[from]);if(arrival<1)wake();
        for(let i=from;i<to&&starDistance[i]<edge;i++){
         const magnitude=starMagnitude[i];if(magnitude>=faintest)continue;
         const x=sunX+starX[i]*r0+starY[i]*r1+starZ[i]*r2;if(x<-12||x>w+12)continue;

@@ -1478,15 +1478,16 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       const [u, v, bw, bh] = span(x0, x1, inset), inks = solid(tone(side)); inks[4] = solid(tone(top))[4];
       const b = box(u, v, bw, bh, z1 * H, inks, opacity, z0 * H); if (!main && b) main = b;
     }
-    if (T.bands && main?.front) for (const [x0, x1, z0, z1, k] of T.bands) {
+    // (Each quad is cut where it passes behind the lens, so a car whose body crosses the near plane keeps its glass and lights.)
+    if (T.bands && main) for (const [x0, x1, z0, z1, k] of T.bands) {
       const [u, v, bw, bh] = span(x0, x1, -.004), c = [[u, v], [u + bw, v], [u + bw, v + bh], [u, v + bh]], faces = [cv < v, cu > u + bw, cv > v + bh, cu < u];
       ctx.globalAlpha = alpha * opacity; ctx.fillStyle = litInk(tone(k), t.sunlit);
-      for (let f = 0; f < 4; f++) if (faces[f]) { const g = (f + 1) % 4, q = [at(...c[f], z0 * H), at(...c[g], z0 * H), at(...c[g], z1 * H), at(...c[f], z1 * H)]; if (q.some(p => p[2] < NEAR)) continue; ctx.beginPath(); q.map(scr).forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath(); ctx.fill(); }
+      for (let f = 0; f < 4; f++) if (faces[f]) { const g = (f + 1) % 4, q = [at(...c[f], z0 * H), at(...c[g], z0 * H), at(...c[g], z1 * H), at(...c[f], z1 * H)]; ctx.beginPath(); if (path(q)) ctx.fill(); }
     }
     pick = null;
     // Rear lights, bright when waiting at the light.
     const [u, v, bw, bh] = span(0, 1, 0), corners = [[u, v], [u + bw, v], [u + bw, v + bh], [u, v + bh]], back = along ? (d > 0 ? 0 : 2) : (d > 0 ? 3 : 1), faces = [cv < v, cu > u + bw, cv > v + bh, cu < u];
-    if (faces[back] && main?.front) {
+    if (faces[back] && main) {
       const A = corners[back], B = corners[(back + 1) % 4], r = Math.max(.8, .12 * F / Math.max(NEAR, main.base[back][2]));
       // Tail lights on after dark (by day the lens's own red), brake lights whenever it waits.
       ctx.fillStyle = t.stopped ? '#ff3b30' : mixInk(litInk('#7a2622', t.sunlit), '#a8302a', lightsOn);

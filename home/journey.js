@@ -997,7 +997,7 @@ const cosmicZoom = (() => {
   // many draws in a row were slow.
   const plain={shown:0,cost:0,slow:0};
   if(typeof pageTheme!=='undefined')pageTheme.onChange(()=>{makeSprites();discDots.retheme();for(const k in pictures)delete pictures[k]});
-  function draw(ctx,w,h,fold,q,sheet,spin=0,push=1,rims=0,pose=null,turn=null,zoom=1,onSource=null,galaxyFocus=null){
+  function draw(ctx,w,h,fold,q,sheet,spin=0,push=1,rims=0,pose=null,turn=null,zoom=1,onSource=null,galaxyFocus=null,reserved=[]){
     const reach=.4*Math.min(w,h),largest=Math.max(w,h),globe=Math.min(w*.3,h*.36),narrow=w<700;
     const now=performance.now(),step=quiet?0:clamp((now-lastTime)/260,.02,.34),spent=quiet?0:clamp((now-lastTime)/260,0,.34),twinkleOnly=quiet;lastTime=now;frame++;spoken.clear();quiet=false;
     const centre=[w/2,h/2],home=studioScenes.sunPoint(w,h,.4,true);
@@ -1056,7 +1056,10 @@ const cosmicZoom = (() => {
       for(let i=0;i<path.length;i++){const v=path[i],px=x+dot(v,right)*k,py=y+dot(v,down)*k;if(i)ctx.lineTo(px,py);else ctx.moveTo(px,py)}
       ctx.closePath();ctx.stroke();
     };
-    const boxes=[];
+    // The Scale page can reserve a control's rectangle, in drawing coordinates.
+    // Homepage callers leave this empty and keep their existing placements.
+    const covered=b=>reserved.some(o=>b[0]<o[2]&&b[2]>o[0]&&b[1]<o[3]&&b[3]>o[1]);
+    const boxes=reserved.slice();
     // Find room for a label beside a point, on whichever side is free. gap is the room the mark needs.
     function place(text,x,y,gap,force,prefer){
       const width=text.length*6.05+4;
@@ -1065,7 +1068,7 @@ const cosmicZoom = (() => {
       if(prefer)tries.unshift(prefer);
       for(const [dx,dy] of tries){
         const b=[x+dx-2,y+dy-7,x+dx+width,y+dy+7];
-        if(!force&&(b[2]>w-6||b[0]<6||b[1]<6||b[3]>h-6||boxes.some(o=>b[0]<o[2]&&b[2]>o[0]&&b[1]<o[3]&&b[3]>o[1])))continue;
+        if(covered(b)||!force&&(b[2]>w-6||b[0]<6||b[1]<6||b[3]>h-6||boxes.some(o=>b[0]<o[2]&&b[2]>o[0]&&b[1]<o[3]&&b[3]>o[1])))continue;
         boxes.push(b);return b;
       }
       return null;
@@ -1273,11 +1276,13 @@ const cosmicZoom = (() => {
         const i=Math.floor(u),t=u-i,a=P[(i%n+n)%n],b=P[((i+1)%n+n)%n];
         return [a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t];
       };
+      const width=ring.name.length*6.05+4;
+      const captionAt=(x,y)=>{const dx=Math.max(-width-6,Math.min(6,w-6-width-x));return [x+dx-2,y-16,x+dx+width,y-2]};
       let here=null,best=null,bestU=-1;
       // The best place is in the full-strength zone (44 px in from the edges, 100 up from the foot); where the circle
       // has no point there, in the fading zone just outside it.
       for(const [inset,foot] of [[44,100],[24,80]]){
-        here=v=>{const x=sunX+dot(v,right)*zl,y=sunY+dot(v,down)*zl;return onScreen(x,y,inset)&&y<h-foot?[x,y]:null};
+        here=v=>{const x=sunX+dot(v,right)*zl,y=sunY+dot(v,down)*zl;return onScreen(x,y,inset)&&y<h-foot&&!covered(captionAt(x,y))?[x,y]:null};
         for(let i=0;i<n;i++){const p=here(P[i]);if(p&&(!best||p[0]-p[1]*.4>best[0]-best[1]*.4)){best=p;bestU=i}}
         if(best){
           const centre=bestU;
@@ -1309,7 +1314,7 @@ const cosmicZoom = (() => {
         if(Math.abs(d)>.02)sliding=true;
       }
       on.frame=frame;
-      const [lx,ly,inside]=edge(on.u),width=ring.name.length*6.05+4;
+      const [lx,ly,inside]=edge(on.u);
       tag('\u0002'+ring.name+(on.gen||0),ring.name,null,lx,ly-9,alpha*.8*inside,'#aebfd2',6,false,[Math.max(-width-6,Math.min(6,w-6-width-lx)),0]);
     }
     ctx.restore();

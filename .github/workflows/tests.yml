@@ -31,9 +31,12 @@ jobs:
       - run: npx playwright install --with-deps chromium webkit
       - name: Check redirected raster assets with browser CORS enforced
         run: node tests/browser/asset-cors.cjs
-      - name: Check browser audio output on desktop and mobile WebKit
+      - name: Check captions beside the sound control
         run: |
           python3 -m http.server 4173 --bind 127.0.0.1 > /tmp/scale-http.log 2>&1 &
+          node tests/browser/sound-labels.cjs
+      - name: Check browser audio output on desktop and mobile WebKit
+        run: |
           node tests/browser/street.cjs
           node tests/browser/street.cjs --phone
           node tests/browser/street.cjs --webkit

@@ -12,15 +12,23 @@ const { chromium, webkit, devices } = require('playwright');
     args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']
   });
   const base = process.env.SCALE_TEST_URL || 'http://127.0.0.1:4173/scale/phone.html';
+  const published = process.argv.includes('--published');
   const output = process.env.PREVIEW_OUTPUT;
   if (output) fs.mkdirSync(output, { recursive: true });
   const results = [];
   try {
-    for (const mode of (process.argv.includes('--published') ? ['full', 'cpu-night'] : ['default', 'full', 'off', 'webgl1', 'cpu-night'])) {
+    for (const mode of (published ? ['full', 'cpu-night'] : ['default', 'full', 'off', 'webgl1', 'cpu-night'])) {
       const page = await browser.newPage({ ...devices['iPhone 13 Pro Max'], reducedMotion: 'reduce' });
       page.setDefaultTimeout(90000);
-      const errors = [];
-      page.on('pageerror', error => errors.push(error.message));
+      const errors = [], hostingNoticeErrors = [];
+      page.on('pageerror', error => {
+        // The preview host's external-content notice has its own ad beacon.
+        // Keep that exact third-party access-control failure in the evidence;
+        // it is unrelated to the app. All other page/render errors stay fatal.
+        const noticeBeacon = published && new URL(base).hostname === 'rawcdn.githack.com' &&
+          /^(?:https?:)?\/{1,2}srv\.carbonads\.net\/ads\/viewable\/\S+ due to access control checks\.$/.test(error.message);
+        (noticeBeacon ? hostingNoticeErrors : errors).push(error.message);
+      });
       page.on('console', message => {
         if (message.type() === 'error' && /Scale scene could not draw|SecurityError|tainted by cross-origin/.test(message.text())) errors.push(message.text());
       });
@@ -92,7 +100,7 @@ const { chromium, webkit, devices } = require('playwright');
       }
       assert.deepEqual(errors, [], mode + ' has no runtime errors');
       const rasterReadbacks = await page.evaluate(() => [...__previewRasterReadbacks]);
-      results.push({ mode, ...state, stops, rasterReadbacks, errors });
+      results.push({ mode, ...state, stops, rasterReadbacks, errors, hostingNoticeErrors });
       await page.close();
     }
     console.log(JSON.stringify({ browser: browser.version(), apple, results }, null, 2));

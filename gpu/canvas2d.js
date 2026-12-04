@@ -1108,6 +1108,9 @@ const studioCanvas2D = (() => {
   // The homepage declares its approved detail rows in HTML. An explicit list (or `off`)
   // overrides those defaults; other pages keep their own defaults and opt-in experiments.
   const previews = (() => { try { return new Set((new URLSearchParams(location.search).get('full') ?? document.documentElement.dataset.fullDefault ?? '').split(',')); } catch (e) { return new Set(); } })();
-  const full = name => previews.has('all') || previews.has(name);
+  // A page can keep a row out of `all` (<html data-full-not-in-all="lanes">) when it is not
+  // ready there; naming the row still turns it on.
+  const notInAll = (() => { try { return new Set((document.documentElement.dataset.fullNotInAll || '').split(',')); } catch (e) { return new Set(); } })();
+  const full = name => (previews.has('all') && !notInAll.has(name)) || previews.has(name);
   return {surface, still, full, copyStalls};
 })();

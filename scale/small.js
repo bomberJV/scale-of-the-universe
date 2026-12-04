@@ -21,7 +21,9 @@ const copyStalls = (() => {
     return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) || (/AppleWebKit/.test(ua) && !/Chrome|Chromium|Edg|OPR|Firefox/.test(ua));
   } catch { return false; }
 })();
-const sizesWanted = fullNamed('sizes') || (fullOn('sizes') && !copyStalls);
+// Not in ?full=all on this page: on the card the DNA loses its blurred neighbors and glow and the
+// proton its glassy look (2026-12-03), so it would lower the highest-quality version. Named, it is on.
+const sizesWanted = fullNamed('sizes');
 let asked = false;
 const card = () => {
   if (!sizesWanted || typeof redSizesGL === 'undefined') return null;

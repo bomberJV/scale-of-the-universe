@@ -79,7 +79,8 @@ const COUNTIES = BOUNDARIES.counties.map(c => {
   return { ...c, rings, work: WORK.has(c.state + ' ' + c.name), centre: [e / (3 * A), n / (3 * A)] };
 });
 // A name on the map, only where no words are written yet (redInk keeps this frame's boxes).
-function put(ctx, text, x, y, align, lead = 0) {
+function put(ctx, text, x, y, align, lead = 0, mark = null) {
+  if (redInk.put) return redInk.put(ctx, text, x, y, align, lead, mark);     // fades in and out (red/ink.js)
   const tw = ctx.measureText(text).width, left = align === 'center' ? x - tw / 2 : x, box = [left - 4 - lead, y - 8, tw + 8 + lead, 16];
   if (!redInk.free(...box)) return false;
   redInk.take(...box); ctx.fillText(text, x, y); return true;
@@ -1477,15 +1478,16 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       const [u, v, bw, bh] = span(x0, x1, inset), inks = solid(tone(side)); inks[4] = solid(tone(top))[4];
       const b = box(u, v, bw, bh, z1 * H, inks, opacity, z0 * H); if (!main && b) main = b;
     }
-    if (T.bands && main?.front) for (const [x0, x1, z0, z1, k] of T.bands) {
+    // (Each quad is cut where it passes behind the lens, so a car whose body crosses the near plane keeps its glass and lights.)
+    if (T.bands && main) for (const [x0, x1, z0, z1, k] of T.bands) {
       const [u, v, bw, bh] = span(x0, x1, -.004), c = [[u, v], [u + bw, v], [u + bw, v + bh], [u, v + bh]], faces = [cv < v, cu > u + bw, cv > v + bh, cu < u];
       ctx.globalAlpha = alpha * opacity; ctx.fillStyle = litInk(tone(k), t.sunlit);
-      for (let f = 0; f < 4; f++) if (faces[f]) { const g = (f + 1) % 4, q = [at(...c[f], z0 * H), at(...c[g], z0 * H), at(...c[g], z1 * H), at(...c[f], z1 * H)]; if (q.some(p => p[2] < NEAR)) continue; ctx.beginPath(); q.map(scr).forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath(); ctx.fill(); }
+      for (let f = 0; f < 4; f++) if (faces[f]) { const g = (f + 1) % 4, q = [at(...c[f], z0 * H), at(...c[g], z0 * H), at(...c[g], z1 * H), at(...c[f], z1 * H)]; ctx.beginPath(); if (path(q)) ctx.fill(); }
     }
     pick = null;
     // Rear lights, bright when waiting at the light.
     const [u, v, bw, bh] = span(0, 1, 0), corners = [[u, v], [u + bw, v], [u + bw, v + bh], [u, v + bh]], back = along ? (d > 0 ? 0 : 2) : (d > 0 ? 3 : 1), faces = [cv < v, cu > u + bw, cv > v + bh, cu < u];
-    if (faces[back] && main?.front) {
+    if (faces[back] && main) {
       const A = corners[back], B = corners[(back + 1) % 4], r = Math.max(.8, .12 * F / Math.max(NEAR, main.base[back][2]));
       // Tail lights on after dark (by day the lens's own red), brake lights whenever it waits.
       ctx.fillStyle = t.stopped ? '#ff3b30' : mixInk(litInk('#7a2622', t.sunlit), '#a8302a', lightsOn);
@@ -1580,7 +1582,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       ctx.globalAlpha = alpha * a * (kind === 'state' ? .9 : .8); ctx.fillStyle = ink[kind];
       ctx.font = kind === 'state' ? '600 11px ui-monospace, Consolas, monospace' : kind === 'water' ? 'italic 11px Georgia, serif' : '10px ui-monospace, Consolas, monospace';
       if ('letterSpacing' in ctx) ctx.letterSpacing = kind === 'state' ? '3px' : kind === 'water' ? '.5px' : '1.2px';
-      if (kind === 'city') { ctx.textAlign = 'left'; if (put(ctx, text.toUpperCase(), x + 7, y, 'left', 9)) { ctx.beginPath(); ctx.arc(x, y, 2.2, 0, TAU); ctx.fill(); } ctx.textAlign = 'center'; }
+      if (kind === 'city') { ctx.textAlign = 'left'; if (put(ctx, text.toUpperCase(), x + 7, y, 'left', 9, [-7, 2.2]) && !redInk.put) { ctx.beginPath(); ctx.arc(x, y, 2.2, 0, TAU); ctx.fill(); } ctx.textAlign = 'center'; }
       else put(ctx, kind === 'water' ? text : text.toUpperCase(), x, y, 'center');
     }
     // The counties Brandon works in, named outside New York City (whose boroughs are named already).
@@ -1599,14 +1601,16 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     const p = view(...point,0);
     if (p[2] <= NEAR) continue;
     const [x,y] = scr(p);
-    if (x < 4 || x > w-4 || y < 4 || y > h-4) continue;
-    ctx.save(); ctx.globalAlpha = alpha*districts; ctx.fillStyle = '#f4dea5';
+    const inside = ease(Math.min(x - 4, w - 4 - x, y - 4, h - 4 - y) / 16);     // the dot fades in over the frame's last 16 pixels (it used to appear whole at the edge)
+    if (inside < .02) continue;
+    ctx.save(); ctx.globalAlpha = alpha*districts*inside; ctx.fillStyle = '#f4dea5';
     ctx.beginPath(); ctx.arc(x,y,2,0,TAU); ctx.fill(); ctx.restore();
     objects.push([x-9,y-9,x+9,y+9,name]); label(p,name,districts);
   }
   for (const L of LANDMARKS) {
     const a = band(L.from, L.to); if (a < .02) continue;
-    const top = view(L.e, L.n, L.tall && W < 6e3 ? L.tall : 0); if (top[2] < NEAR) continue;
+    const top = view(L.e, L.n, (L.tall || 0) * below(W, 4e3, 9e3));   // the dot comes down from the roof to the ground over a stretch of zoom (it used to jump at 6 km)
+    if (top[2] < NEAR) continue;
     const [x, y] = scr(top); if (x < -40 || x > w + 40 || y < -40 || y > h + 40) continue;
     ctx.save(); ctx.globalAlpha = alpha * a; ctx.strokeStyle = '#c4fa79'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.arc(x, y, 3.2, 0, TAU); ctx.stroke(); ctx.restore();
     objects.push([x - 9, y - 9, x + 9, y + 9, L.name]);

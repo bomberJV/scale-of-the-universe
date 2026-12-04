@@ -372,6 +372,8 @@ function draw() {
     field.stars.length = 16;
   }
   ctx.restore();
+  // Names no longer written fade out where they were (red/ink.js), instead of vanishing in a frame.
+  redInk.ghosts?.(ctx);
   // A soft vignette, the same in every scene, and a shade behind the readout in the corner.
   if (!vignette || vignette.w !== w || vignette.h !== h) {
     const c = document.createElement("canvas"); c.width = Math.ceil(w); c.height = Math.ceil(h); const g = c.getContext("2d");
@@ -385,7 +387,7 @@ function draw() {
   if (vignette.c) ctx.drawImage(vignette.c, 0, 0, w, h);
   rule(W);
   // Fading labels, and skin tiles still being painted, keep the frame drawing.
-  settling = redInk.settling() || redSizes.busy() || lightsBusy();
+  settling = redInk.settling() || redSizes.busy() || lightsBusy() || (lw > range.galaxy && far.busy());
   endLightsFrame(W);
   drawWaves();
 }

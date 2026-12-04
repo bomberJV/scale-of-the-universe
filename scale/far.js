@@ -334,6 +334,13 @@ function dots(ctx, w, h, right, down, px, ox, oy, W, alpha) {
 }
 
 const SIDE = new Map();
+// Each name keeps how far it has faded in (p) and where it was last written, so one that finds no
+// room, or leaves the places it may be written, fades out where it was over a fifth of a second
+// instead of vanishing in a frame; and one that comes back fades in again. Clock in milliseconds.
+const NAMES = new Map(), NAME_FADE = 220;
+let nameAt = 0, namesBusy = false;
+/** Whether names are still fading, so the page draws another frame. */
+export const busy = () => namesBusy;
 export function draw(ctx, w, h, W, R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], onSource = null) {
   const W1 = start(w, h), px = w / W, largest = Math.max(w, h), home = Z.finished(w, h), sw = swing(w, h);
   // The turn and the move to the Local Group's middle are done by 1.6 million light-years across.
@@ -380,24 +387,33 @@ export function draw(ctx, w, h, W, R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], onSour
 
   // The galaxies. Once a galaxy is within a few pixels of the Milky Way it is part of the same dot.
   const own = typeof studioCanvas2D !== 'undefined' && studioCanvas2D.full('galaxies');
+  // While the view turns toward the Local Group's plane, a galaxy tens of millions of light-years out along the line of
+  // sight sweeps across the frame in a few steps of the zoom (the Pinwheel Galaxy, at 640,000 light-years across): the
+  // frame shows only what lies within a few frame widths in depth of the Milky Way, and the rest fades in as it widens.
+  const into = cross(right, down);
   for (const g of galaxies) {
-    const [x, y] = at(g.at), radius = g.size / 2 * px, merged = ease((Math.hypot(x - mx, y - my) - 3) / 6);
+    const [x, y] = at(g.at), radius = g.size / 2 * px, depth = Math.abs(dot(into, g.at) - dot(into, CENTRE)) / W, merged = ease((Math.hypot(x - mx, y - my) - 3) / 6) * (1 - ease((depth - 6) / 10));
     if (merged < .01 || x < -radius - 4 || x > w + radius + 4 || y < -radius - 4 || y > h + radius + 4) continue;
     if (onSource) onSource(g.name, x, y, g.d / (g.d + W * .5), merged * (g.big ? 1 : .35));
     ctx.save(); ctx.globalAlpha = merged;
-    if (radius < 2) {
+    // A galaxy a pixel or two across is a soft dot; as it grows the dot hands over to its own picture
+    // through a crossfade (it used to switch at a radius of 2 pixels: the dot's glow shrank and the picture came in whole).
+    const grown = ease((radius - 1.2) / 2), spiral = g.kind === 'spiral';
+    if (grown < 1) {
       const r = Math.max(1.3, radius * 1.3), f = ctx.createRadialGradient(x, y, 0, x, y, r * 1.8);
-      f.addColorStop(0, '#f6efdf'); f.addColorStop(.35, '#e8dfcc90'); f.addColorStop(1, '#e8dfcc00'); ctx.fillStyle = f; ctx.fillRect(x - r * 1.8, y - r * 1.8, r * 3.6, r * 3.6);
-    } else {
-      const r = Math.max(2.2, radius * (g.kind === 'spiral' ? .34 : .4)), f = ctx.createRadialGradient(x, y, 0, x, y, r);
-      f.addColorStop(0, g.kind === 'spiral' ? '#fff4dc' : '#eef0ff'); f.addColorStop(.3, g.kind === 'spiral' ? '#ffe2b49a' : '#dde2fa80'); f.addColorStop(1, '#d8dcf000'); ctx.fillStyle = f; ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
+      f.addColorStop(0, '#f6efdf'); f.addColorStop(.35, '#e8dfcc90'); f.addColorStop(1, '#e8dfcc00'); ctx.globalAlpha = merged * (1 - grown); ctx.fillStyle = f; ctx.fillRect(x - r * 1.8, y - r * 1.8, r * 3.6, r * 3.6);
+    }
+    if (grown > 0) {
+      ctx.globalAlpha = merged * grown;
+      const r = Math.max(2.2, radius * (spiral ? .34 : .4)), f = ctx.createRadialGradient(x, y, 0, x, y, r);
+      f.addColorStop(0, spiral ? '#fff4dc' : '#eef0ff'); f.addColorStop(.3, spiral ? '#ffe2b49a' : '#dde2fa80'); f.addColorStop(1, '#d8dcf000'); ctx.fillStyle = f; ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
       let ux = dot(g.major, right), uy = dot(g.major, down), vx = dot(g.minor, right), vy = dot(g.minor, down);
-      if (g.kind !== 'spiral') { const n = Math.hypot(ux, uy) || 1, f = g.kind === 'cloud' ? .72 : 1; [ux, uy] = [ux / n, uy / n]; [vx, vy] = [-uy * f, ux * f]; }
+      if (!spiral) { const n = Math.hypot(ux, uy) || 1, f = g.kind === 'cloud' ? .72 : 1; [ux, uy] = [ux / n, uy / n]; [vx, vy] = [-uy * f, ux * f]; }
       // ?full=galaxies (the homepage's row): each galaxy its own picture, at about its size on the screen.
-      const t = ctx.getTransform(), pictures = Z.galaxyPictures(g.name, g.kind, g.name, 2 * radius * Math.hypot(t.a, t.b), own);
+      const t = ctx.getTransform(), pictures = Z.galaxyPictures(g.name, g.kind, g.name, 2 * radius * Math.hypot(t.a, t.b), own), a0 = ctx.globalAlpha;
       ctx.transform(ux * radius, uy * radius, vx * radius, vy * radius, x, y);
-      for (const [image, k] of pictures) { ctx.globalAlpha = merged * k; ctx.drawImage(image, -1, -1, 2, 2); }
-      if (g.kind === 'spiral' && radius < 90) { ctx.globalCompositeOperation = 'lighter'; for (const [image, k] of pictures) { ctx.globalAlpha = merged * .55 * k; ctx.drawImage(image, -1, -1, 2, 2); } }
+      for (const [image, k] of pictures) { ctx.globalAlpha = a0 * k; ctx.drawImage(image, -1, -1, 2, 2); }
+      if (spiral && radius < 90) { ctx.globalCompositeOperation = 'lighter'; for (const [image, k] of pictures) { ctx.globalAlpha = merged * grown * .55 * k; ctx.drawImage(image, -1, -1, 2, 2); } }
       if (radius > 4) boxes.push([x - radius * .8, y - radius * .8, x + radius * .8, y + radius * .8]);
     }
     ctx.restore();
@@ -420,18 +436,19 @@ export function draw(ctx, w, h, W, R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], onSour
   if (huge > .01) {
     ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     const L = STRUCTURES.laniakea, [lx, ly] = at(L.at), lr = L.r * px;
-    if (lr > 20) {
+    const sphere = ease((lr - 10) / 20);                              // fades in as it grows: it used to appear whole at 20 pixels
+    if (sphere > .01) {
       const f = ctx.createRadialGradient(lx, ly, 0, lx, ly, lr); f.addColorStop(0, '#c4fa7910'); f.addColorStop(1, '#c4fa7904');
-      ctx.globalAlpha = huge; ctx.fillStyle = f; ctx.beginPath(); ctx.arc(lx, ly, lr, 0, TAU); ctx.fill();
-      ctx.globalAlpha = huge * (web ? .45 : .7); ctx.strokeStyle = '#c4fa79'; ctx.lineWidth = 1; ctx.setLineDash([6, 5]); ctx.stroke(); ctx.setLineDash([]);
-      labels.push({ text: w < 600 ? L.short : L.name, x: lx + lr * .7071, y: ly - lr * .7071, alpha: huge, ink: '#d8f7b8', gap: 6, rank: 1 });
+      ctx.globalAlpha = huge * sphere; ctx.fillStyle = f; ctx.beginPath(); ctx.arc(lx, ly, lr, 0, TAU); ctx.fill();
+      ctx.globalAlpha = huge * sphere * (web ? .45 : .7); ctx.strokeStyle = '#c4fa79'; ctx.lineWidth = 1; ctx.setLineDash([6, 5]); ctx.stroke(); ctx.setLineDash([]);
+      labels.push({ text: w < 600 ? L.short : L.name, x: lx + lr * .7071, y: ly - lr * .7071, alpha: huge * sphere, ink: '#d8f7b8', gap: 6, rank: 1 });
     }
     for (const v of STRUCTURES.voids) {
-      const [x, y] = at(v.at), r = v.r * px; if (r < 6) continue;
+      const [x, y] = at(v.at), r = v.r * px, vis = ease((r - 3) / 6); if (vis < .01) continue;
       ctx.beginPath(); ctx.arc(x, y, r, 0, TAU);
-      if (!web) { ctx.globalAlpha = huge * .35; ctx.fillStyle = '#05060a'; ctx.fill(); }
-      ctx.globalAlpha = huge * (web ? .4 : .6); ctx.strokeStyle = '#8a93b8'; ctx.lineWidth = 1; ctx.setLineDash([2, 4]); ctx.stroke(); ctx.setLineDash([]);
-      labels.push({ text: w < 600 ? v.short : v.name, x, y, alpha: huge, ink: '#b8c0dc', gap: 4, rank: 2 });
+      if (!web) { ctx.globalAlpha = huge * vis * .35; ctx.fillStyle = '#05060a'; ctx.fill(); }
+      ctx.globalAlpha = huge * vis * (web ? .4 : .6); ctx.strokeStyle = '#8a93b8'; ctx.lineWidth = 1; ctx.setLineDash([2, 4]); ctx.stroke(); ctx.setLineDash([]);
+      labels.push({ text: w < 600 ? v.short : v.name, x, y, alpha: huge * vis, ink: '#b8c0dc', gap: 4, rank: 2 });
     }
     for (const s of STRUCTURES.walls) {
       const pts = []; for (let i = 0; i < s.path.length - 1; i++) for (let k = 0; k < 12; k++) pts.push(at(along(s.path[i], s.path[i + 1], k / 12)));
@@ -468,14 +485,26 @@ export function draw(ctx, w, h, W, R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], onSour
   // Names, the most important first, each on whichever side of its mark is free.
   ctx.save(); ctx.font = FONT; ctx.textBaseline = 'middle';
   // What the dots are, in the frame's lower corner; pressing it opens the note that says how they were mapped.
-  if (mapped > .3) {
+  const captioned = ease((mapped - .1) / .4);
+  if (captioned > .01) {
     // (On a narrow frame the ruler has the lower edge, so it goes in the upper corner.)
     const text = w < 600 ? 'Each dot · one galaxy' : 'Each dot · one galaxy, where two surveys measured it', tw = ctx.measureText(text).width, ty = w < 600 ? 14 : h - 17;
-    ctx.globalAlpha = mapped * .7; ctx.fillStyle = '#0b0d15'; ctx.fillRect(w - 21 - tw, ty - 8, tw + 10, 16);
-    ctx.globalAlpha = mapped * .9; ctx.lineWidth = 2.6; ctx.strokeStyle = '#12121ca8'; ctx.strokeText(text, w - 16 - tw, ty); ctx.fillStyle = '#c9d3e6'; ctx.fillText(text, w - 16 - tw, ty);
+    ctx.globalAlpha = captioned * .7; ctx.fillStyle = '#0b0d15'; ctx.fillRect(w - 21 - tw, ty - 8, tw + 10, 16);
+    ctx.globalAlpha = captioned * .9; ctx.lineWidth = 2.6; ctx.strokeStyle = '#12121ca8'; ctx.strokeText(text, w - 16 - tw, ty); ctx.fillStyle = '#c9d3e6'; ctx.fillText(text, w - 16 - tw, ty);
   }
+  const clock = performance.now(); if (clock - nameAt > 1500) NAMES.clear();
+  const dt = nameAt ? clamp((clock - nameAt) / NAME_FADE, 0, .34) : .34; nameAt = clock; namesBusy = false;   // (never more than a third of the fade in one frame: a slow frame does not make it a jump)
+  const written = new Set();
+  const write = (text, e) => {
+    if (e.a < .01) return;
+    // Among the dots a name needs a plate under it to be read.
+    if (e.plate > .05) { ctx.globalAlpha = e.a * e.plate * .7; ctx.fillStyle = '#0b0d15'; ctx.fillRect(e.bx - 3, e.by, e.width + 6, 14); }
+    ctx.globalAlpha = e.a; ctx.lineWidth = 2.6; ctx.strokeStyle = '#12121ca8'; ctx.strokeText(text, e.bx + 2, e.by + 7); ctx.fillStyle = e.ink; ctx.fillText(text, e.bx + 2, e.by + 7);
+  };
   for (const l of labels.sort((a, b) => a.rank - b.rank)) {
-    if (l.alpha < .03 || l.x < 4 || l.x > w - 4 || l.y < 4 || l.y > h - 4) continue;
+    // A name does not appear whole where its mark comes within reach of the frame's edge: it fades in over the last 30 pixels.
+    const edge = ease(Math.min(l.x - 4, w - 4 - l.x, l.y - 4, h - 4 - l.y) / 30), alpha = l.alpha * edge;
+    if (alpha < .03) continue;
     // The side it had last frame first, so names do not jump from side to side.
     const width = ctx.measureText(l.text).width + 4, g = l.gap, from = SIDE.get(l.text) || 0;
     const sides = [[g, 0], [-g - width, 0], [g * .6, 13], [g * .6, -13], [-g * .6 - width, 13], [-g * .6 - width, -13], [-width / 2, g + 9], [-width / 2, -g - 9]];
@@ -483,10 +512,22 @@ export function draw(ctx, w, h, W, R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], onSour
       const k = (from + n) % sides.length, [dx, dy] = sides[k], b = [l.x + dx - 2, l.y + dy - 7, l.x + dx + width, l.y + dy + 7];
       if (b[2] > w - 6 || b[0] < 6 || b[1] < 6 || b[3] > h - 6 || boxes.some((o, i) => !(l.free && i === 3) && b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1])) continue;
       SIDE.set(l.text, k); boxes.push(b);
-      // Among the dots a name needs a plate under it to be read.
-      if (mapped > .05) { ctx.globalAlpha = l.alpha * mapped * .7; ctx.fillStyle = '#0b0d15'; ctx.fillRect(b[0] - 3, b[1], width + 6, 14); }
-      ctx.globalAlpha = l.alpha; ctx.lineWidth = 2.6; ctx.strokeStyle = '#12121ca8'; ctx.strokeText(l.text, b[0] + 2, b[1] + 7); ctx.fillStyle = l.ink; ctx.fillText(l.text, b[0] + 2, b[1] + 7); break;
+      let e = NAMES.get(l.text); if (!e) { e = { a: 0, ox: dx, oy: dy }; NAMES.set(l.text, e); }
+      // A name that changes sides glides to the new one, and one that fades does so at a pace of a fifth of a second
+      // from nothing to full, so neither a jump of place nor a jump of strength shows (back from a fade-out, from the level it had).
+      // (A mark that itself jumps, as a ring's name does where the ring leaves the places a name may stand, keeps its name where it was and glides it over.)
+      if (e.mx !== undefined && Math.hypot(l.x - e.mx, l.y - e.my) > 30) { e.ox += e.mx - l.x; e.oy += e.my - l.y; }
+      e.mx = l.x; e.my = l.y;
+      const glide = Math.min(1, dt * 3.2); e.ox += (dx - e.ox) * glide; e.oy += (dy - e.oy) * glide;
+      e.a += clamp(alpha - e.a, -dt, dt); e.bx = l.x + e.ox - 2; e.by = l.y + e.oy - 7; e.width = width; e.ink = l.ink; e.plate = mapped;
+      written.add(l.text); write(l.text, e); if (Math.abs(alpha - e.a) > .005 || Math.hypot(dx - e.ox, dy - e.oy) > .5) namesBusy = true; break;
     }
+  }
+  // Names not written this frame fade out where they were.
+  for (const [text, e] of NAMES) {
+    if (written.has(text)) continue;
+    e.a -= dt; if (e.a <= .005) { NAMES.delete(text); continue; }
+    write(text, e); namesBusy = true;
   }
   ctx.restore();
 }

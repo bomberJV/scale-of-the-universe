@@ -1808,9 +1808,13 @@ const redSizes = (() => {
   function tubeDraw(ctx, T, pl, pal, o, a) {
     const X = T.sx, Y = T.sy, rm = T.rm, ra = T.ra, px = pl.px, solid = o.solid ?? 1, grains = o.grains ?? 1, every = o.every || -1;
     ctx.globalAlpha = a * solid;
-    if (rm < 1.6) {                                         // a few pixels thick: a line will do
-      ctx.strokeStyle = pal.body; ctx.lineWidth = Math.max(.7, 2 * ra); ctx.lineCap = ctx.lineJoin = 'round';
-      ctx.beginPath(); ctx.moveTo(X[0], Y[0]); for (let i = 1; i < X.length; i++) ctx.lineTo(X[i], Y[i]); ctx.stroke(); return;
+    // A few pixels thick, a line will do. The line gives way to the drawn tube over a stretch of thickness (1.2 to 2 px), one fading out as the other comes in, not at one thickness.
+    const tubeK = ease((rm - 1.2) / .8);
+    if (rm < 2) {
+      ctx.globalAlpha = a * solid * (1 - tubeK); ctx.strokeStyle = pal.body; ctx.lineWidth = Math.max(.7, 2 * ra); ctx.lineCap = ctx.lineJoin = 'round';
+      ctx.beginPath(); ctx.moveTo(X[0], Y[0]); for (let i = 1; i < X.length; i++) ctx.lineTo(X[i], Y[i]); ctx.stroke();
+      if (tubeK < .01) return;
+      a *= tubeK; ctx.globalAlpha = a * solid;
     }
     const lx = LIGHT[0] * ra, ly = LIGHT[1] * ra;
     if (solid > .005) {

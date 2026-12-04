@@ -404,16 +404,21 @@ let streetOnCard = false, backVersion = 0, vignette = null, back = null, backMid
 // The ruler in the corner (ruler.js): round lengths, each fading out as the next shorter fades in.
 function rule(W) {
   const x = 16, y = h - 18, bars = rulerBars(W, w);
-  // Where the figures go: after the end of the rulers, the one place for all while two cross-fade.
-  let at = 0, sum = 0; for (const b of bars) { at += b.a * b.px; sum += b.a; } at = x + 8 + (sum ? at / sum : 0);
+  // Where the figures and the units go: one place for all, so while two rulers cross-fade their words
+  // lie over each other (a figure ends where the unit begins, in the weighted mean of the two).
+  const ruled = bars.map(b => { const t = human(b.len).replace(/^1 (\w+)s$/, "1 $1").toUpperCase(), i = t.indexOf(" ") + 1; return { ...b, fig: (i ? t.slice(0, i - 1) : t), unit: t.slice(i) }; });
   ctx.save(); ctx.strokeStyle = "#dfe8dc"; ctx.fillStyle = "#dfe8dc"; ctx.lineWidth = 1; ctx.lineJoin = "round";
   ctx.font = "10px ui-monospace, Consolas, monospace"; if ("letterSpacing" in ctx) ctx.letterSpacing = ".9px";
-  for (const { len, px, a } of bars) {
+  let at = 0, sum = 0, fw = 0; for (const b of ruled) { at += b.a * b.px; sum += b.a; fw += b.a * ctx.measureText(b.fig).width; }
+  at = x + 8 + (sum ? at / sum : 0); fw = sum ? fw / sum : 0;
+  const word = (t, px, a, align) => {
+    ctx.textAlign = align; ctx.globalAlpha = .8 * a * .6; ctx.lineWidth = 2.6; ctx.strokeStyle = "#091210"; ctx.strokeText(t, px, y + 1);
+    ctx.globalAlpha = .8 * a; ctx.lineWidth = 1; ctx.strokeStyle = "#dfe8dc"; ctx.fillText(t, px, y + 1);
+  };
+  for (const { fig, unit, px, a } of ruled) {
     ctx.globalAlpha = .8 * a; ctx.beginPath();
     ctx.moveTo(x + .5, y - 5); ctx.lineTo(x + .5, y + .5); ctx.lineTo(x + px - .5, y + .5); ctx.lineTo(x + px - .5, y - 5); ctx.stroke();
-    const text = human(len).replace(/^1 (\w+)s$/, "1 $1").toUpperCase();
-    ctx.globalAlpha = .8 * a * .6; ctx.lineWidth = 2.6; ctx.strokeStyle = "#091210"; ctx.strokeText(text, at, y + 1);
-    ctx.globalAlpha = .8 * a; ctx.lineWidth = 1; ctx.strokeStyle = "#dfe8dc"; ctx.fillText(text, at, y + 1);
+    word(fig, at + fw, a, "right"); word(unit, at + fw + 6, a, "left");
   }
   ctx.restore();
 }

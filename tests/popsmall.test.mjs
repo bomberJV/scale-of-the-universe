@@ -12,6 +12,7 @@ test('the ruler never jumps: each ruler fades in and out with the width, and one
     for (let lw = -35; lw < 1.2; lw += .0015) {
       const bars = rulerBars(10 ** lw, w), seen = new Map(bars.map(b => [b.len, b.a]));
       assert.ok(bars.some(b => b.a > .5), `a ruler shows at width 10^${lw.toFixed(3)} (${w} px)`);
+      assert.ok(bars.filter(b => b.a > .1).length <= 2 && bars.reduce((t, b) => t + b.a, 0) < 1.8, `at most two rulers, and not both whole, at width 10^${lw.toFixed(3)} (${w} px)`);
       if (prev) for (const [len, a] of seen) assert.ok(Math.abs(a - (prev.get(len) ?? 0)) < .08, `a ruler of ${len} m changed from ${prev.get(len) ?? 0} to ${a} in a step of .0015 decades`);
       for (const [len, a] of prev || []) if (!seen.has(len)) assert.ok(a < .08, `a ruler of ${len} m vanished at ${a}`);
       prev = seen;

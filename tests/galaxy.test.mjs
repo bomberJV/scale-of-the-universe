@@ -294,3 +294,11 @@ test('twinkling is a look, off for anyone who asks for less motion, and it moves
   assert.match(journey, /twinkling=setTimeout\(\(\)=>\{if\(frame===at\)\{twinkling=0;quiet=true;wake\(\)\}else twinkleLater\(\)\},40\)/);
   assert.match(journey, /step=quiet\?0:clamp\(/);
 });
+
+test('a ring name slides by the time that has really passed, not by the frames drawn', () => {
+  // Frames drawn in one instant (a slider firing several events between two screen updates) used to give
+  // a fifth of the slide each: a name raced along its ring at several times its speed limit.
+  assert.match(journey, /spent=quiet\?0:clamp\(\(now-lastTime\)\/260,0,\.34\)/);
+  assert.match(journey, /most=390\*spent\/pixels;/);
+  assert.match(journey, /on\.u\+=Math\.max\(-most,Math\.min\(most,d\*Math\.min\(1,spent\*2\.2\)\)\);/);
+});

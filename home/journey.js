@@ -999,7 +999,7 @@ const cosmicZoom = (() => {
   if(typeof pageTheme!=='undefined')pageTheme.onChange(()=>{makeSprites();discDots.retheme();for(const k in pictures)delete pictures[k]});
   function draw(ctx,w,h,fold,q,sheet,spin=0,push=1,rims=0,pose=null,turn=null,zoom=1,onSource=null,galaxyFocus=null){
     const reach=.4*Math.min(w,h),largest=Math.max(w,h),globe=Math.min(w*.3,h*.36),narrow=w<700;
-    const now=performance.now(),step=quiet?0:clamp((now-lastTime)/260,.02,.34),twinkleOnly=quiet;lastTime=now;frame++;spoken.clear();quiet=false;
+    const now=performance.now(),step=quiet?0:clamp((now-lastTime)/260,.02,.34),spent=quiet?0:clamp((now-lastTime)/260,0,.34),twinkleOnly=quiet;lastTime=now;frame++;spoken.clear();quiet=false;
     const centre=[w/2,h/2],home=studioScenes.sunPoint(w,h,.4,true);
     const finalField=discRadius*reach/home.radius,ly=auPerLightYear;
     if(pose)push+=(pose.r/(bright*home.radius)-push)*pose.fit;
@@ -1301,8 +1301,10 @@ const cosmicZoom = (() => {
         let d=bestU-on.u;d-=n*Math.round(d/n);
         if(step>0){
           // At most about 1,500 px a second along the circle, whatever its size.
-          const [x0,y0]=edge(on.u),[x1,y1]=edge(on.u+Math.sign(d||1)),pixels=Math.hypot(x1-x0,y1-y0)||1,most=390*step/pixels;
-          on.u+=Math.max(-most,Math.min(most,d*Math.min(1,step*2.2)));
+          // (By the time that has really passed: frames drawn in the same instant, as a slider that fires several events
+          // between two screen updates makes, do not add up to a faster slide.)
+          const [x0,y0]=edge(on.u),[x1,y1]=edge(on.u+Math.sign(d||1)),pixels=Math.hypot(x1-x0,y1-y0)||1,most=390*spent/pixels;
+          on.u+=Math.max(-most,Math.min(most,d*Math.min(1,spent*2.2)));
         }
         if(Math.abs(d)>.02)sliding=true;
       }

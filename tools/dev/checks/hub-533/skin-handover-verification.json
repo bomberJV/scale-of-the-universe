@@ -1,0 +1,221 @@
+{
+  "finding": "skin-tile-backing-handover",
+  "status": "fixed; isolated-source outward/reverse strips visually verified",
+  "fixCommit": "dbc7f9751703695731f9fa8adeb67ffb4bc325d5",
+  "range": [
+    522.5,
+    524.5
+  ],
+  "step": 0.25,
+  "clock": "fixed sun/street, reduced motion, real rendering clock",
+  "warmMs": 1000,
+  "settleMs": 20000,
+  "sourceIsolation": "Clean detached worktree verified before capture; source-provenance.json saved for each run.",
+  "visualResult": "The prior full-frame fine-detail dip at 524.0 is absent; crease detail remains visible through the sampled outward handover. Reverse direction remains continuous with no rectangular or plain-tone flash in the captured frames. Normal texture softening during the spatial level blend remains.",
+  "cacheResult": "New tiles continue painting and lacking recovers to zero in both directions without increasing the 64-tile cap. Prefetch waiting remains nonzero at the cap; visible needs trigger new work.",
+  "image": "skin-handover-before-after.png",
+  "runs": [
+    {
+      "direction": "out",
+      "evidenceDirectory": "pixels-phone-night-skin-out-fixed-dbc7f97",
+      "sourceCommit": "dbc7f9751703695731f9fa8adeb67ffb4bc325d5",
+      "sampleCount": 9,
+      "complete": true,
+      "errors": [],
+      "failedRequests": [],
+      "maxKept": 64,
+      "paintedStart": 64,
+      "paintedEnd": 98,
+      "finalLacking": 0,
+      "countersBeforeCapture": [
+        {
+          "value": 522.5,
+          "kept": 64,
+          "painted": 64,
+          "lacking": 0,
+          "waiting": 136,
+          "painting": false,
+          "bare": 4011
+        },
+        {
+          "value": 522.75,
+          "kept": 64,
+          "painted": 64,
+          "lacking": 0,
+          "waiting": 44,
+          "painting": false,
+          "bare": 4011
+        },
+        {
+          "value": 523,
+          "kept": 63,
+          "painted": 64,
+          "lacking": 2,
+          "waiting": 50,
+          "painting": true,
+          "bare": 4013
+        },
+        {
+          "value": 523.25,
+          "kept": 63,
+          "painted": 66,
+          "lacking": 4,
+          "waiting": 58,
+          "painting": true,
+          "bare": 4018
+        },
+        {
+          "value": 523.5,
+          "kept": 63,
+          "painted": 80,
+          "lacking": 2,
+          "waiting": 46,
+          "painting": true,
+          "bare": 4021
+        },
+        {
+          "value": 523.75,
+          "kept": 64,
+          "painted": 82,
+          "lacking": 0,
+          "waiting": 44,
+          "painting": false,
+          "bare": 4021
+        },
+        {
+          "value": 524,
+          "kept": 64,
+          "painted": 82,
+          "lacking": 14,
+          "waiting": 78,
+          "painting": false,
+          "bare": 4021
+        },
+        {
+          "value": 524.25,
+          "kept": 63,
+          "painted": 96,
+          "lacking": 2,
+          "waiting": 70,
+          "painting": true,
+          "bare": 4021
+        },
+        {
+          "value": 524.5,
+          "kept": 64,
+          "painted": 98,
+          "lacking": 0,
+          "waiting": 76,
+          "painting": false,
+          "bare": 4021
+        }
+      ]
+    },
+    {
+      "direction": "in",
+      "evidenceDirectory": "pixels-phone-night-skin-in-fixed-dbc7f97",
+      "sourceCommit": "dbc7f9751703695731f9fa8adeb67ffb4bc325d5",
+      "sampleCount": 9,
+      "complete": true,
+      "errors": [],
+      "failedRequests": [],
+      "maxKept": 64,
+      "paintedStart": 64,
+      "paintedEnd": 88,
+      "finalLacking": 0,
+      "countersBeforeCapture": [
+        {
+          "value": 524.5,
+          "kept": 64,
+          "painted": 64,
+          "lacking": 0,
+          "waiting": 184,
+          "painting": false,
+          "bare": 1317
+        },
+        {
+          "value": 524.25,
+          "kept": 64,
+          "painted": 64,
+          "lacking": 0,
+          "waiting": 180,
+          "painting": false,
+          "bare": 1317
+        },
+        {
+          "value": 524,
+          "kept": 64,
+          "painted": 64,
+          "lacking": 0,
+          "waiting": 178,
+          "painting": false,
+          "bare": 1317
+        },
+        {
+          "value": 523.75,
+          "kept": 63,
+          "painted": 64,
+          "lacking": 16,
+          "waiting": 184,
+          "painting": true,
+          "bare": 1317
+        },
+        {
+          "value": 523.5,
+          "kept": 63,
+          "painted": 73,
+          "lacking": 7,
+          "waiting": 166,
+          "painting": true,
+          "bare": 1317
+        },
+        {
+          "value": 523.25,
+          "kept": 64,
+          "painted": 87,
+          "lacking": 0,
+          "waiting": 145,
+          "painting": false,
+          "bare": 1317
+        },
+        {
+          "value": 523,
+          "kept": 63,
+          "painted": 87,
+          "lacking": 0,
+          "waiting": 145,
+          "painting": true,
+          "bare": 1317
+        },
+        {
+          "value": 522.75,
+          "kept": 64,
+          "painted": 88,
+          "lacking": 0,
+          "waiting": 144,
+          "painting": false,
+          "bare": 1317
+        },
+        {
+          "value": 522.5,
+          "kept": 64,
+          "painted": 88,
+          "lacking": 0,
+          "waiting": 144,
+          "painting": false,
+          "bare": 1317
+        }
+      ]
+    }
+  ],
+  "limits": [
+    "Counters were sampled just before screenshot requests, not atomically with the completed image.",
+    "The cumulative bare count rose during some earlier outward samples and remained flat through the key 524-to-524.5 handover; no rectangle/plain-tone flash was visible in the captured frames.",
+    "Independent real-time captures do not provide pixel-identical cache timing or hardware performance measurements.",
+    "These targeted checks complement the forced-arrival-order regression tests and do not prove every unsampled transition."
+  ],
+  "independentReviews": [
+    "pixels-phone-night-skin-out-fixed-dbc7f97/visual-review.json",
+    "pixels-phone-night-skin-in-fixed-dbc7f97/visual-review.json"
+  ]
+}

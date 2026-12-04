@@ -1,0 +1,43 @@
+[
+  {
+    "id": "skin-tile-backing-handover",
+    "status": "fixed and verified on exact source",
+    "summary": "Skin texture can briefly lose fine detail while a coarser cached tile arrives, even when another coarse ancestor prevents a bare patch.",
+    "sourceEvidence": "home/red/sizes.js drawSurface: parent existence could cut an already visible fine tile to coming while that parent was faint, and complete finer children ceased to back an arriving coarse tile. Renderer reviewer confirmed both continuity risks.",
+    "observedRanges": [
+      {
+        "device": "phone",
+        "light": "night",
+        "range": [
+          522.5,
+          524.5
+        ],
+        "step": 0.25
+      },
+      {
+        "device": "phone",
+        "light": "day/night",
+        "coarseCandidates": [
+          523,
+          528
+        ]
+      }
+    ],
+    "evidenceDirectories": [
+      "pixels-phone-night-skin-out",
+      "pixels-phone-night-skin-in",
+      "ci-pixels-ad8381b/phone-night",
+      "ci-pixels-581ccce/phone-day"
+    ],
+    "provenance": "Fine strips use source base 74b50c with documented shared dirty-tree note/scanner edits. Raw reports preserved. Rendering code before the tile fix was unchanged.",
+    "verification": "Isolated clean dbc7f975 source: 9 outward + 9 reverse frames at 0.25 steps across 522.5\u2013524.5, zero renderer/request errors, independent visual review. The former 524.0 detail dip is absent; no rectangular/plain-tone flash is seen. New tiles continue painting, lacking recovers to zero in both directions, and cache cap remains 64.",
+    "fixCommit": "dbc7f9751703695731f9fa8adeb67ffb4bc325d5",
+    "implementedFix": "Fade-aware parent blending plus complete finer children retained as backing while the coarser target arrives; no increase in tile cache cap.",
+    "regressionTests": "Six focused regressions pass; renderer reviewer verified arrival-order failures against pre-fix source.",
+    "verificationReport": "skin-handover-verification.json",
+    "verificationEvidenceDirectories": [
+      "pixels-phone-night-skin-out-fixed-dbc7f97",
+      "pixels-phone-night-skin-in-fixed-dbc7f97"
+    ]
+  }
+]

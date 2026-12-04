@@ -131,7 +131,21 @@ const redSizes = (() => {
   }
 
   // The builder each thing draws itself with. Shapes go into `items`, painted far to near.
-  let SIZE = 0;                                                       // the span of the thing being built, for `fewest`
+  // On the graphics card (red/sizes-gl.js, ?full=sizes, #531) the solids are recorded in `GLZ`
+  // instead and drawn there with depth and lighting, and FULL lifts the counts and detail that
+  // were cut for the 2D drawing's speed. The 2D drawing is unchanged without it.
+  let SIZE = 0, GLZ = null, FULL = false;
+  // The most runs of solids laid onto the 2D canvas in one frame (each is one copy of the card's picture).
+  const RUNS = 8;                                                       // the span of the thing being built, for `fewest`
+  // An electron cloud's dots on the card, made once for each seed: a direction and how far out
+  // (a share of the cloud's radius) for each, and room for where they are this frame.
+  const clouds = new Map();
+  function cloudDots(seed, n) {
+    let c = clouds.get(seed); if (c && c.n === n) return c;
+    const unit = new Float32Array(n * 4), rnd = seeded(seed);
+    for (let i = 0; i < n; i++) { const z = 2 * rnd() - 1, t = rnd() * TAU, ring = Math.sqrt(1 - z * z); unit[i * 4] = Math.cos(t) * ring; unit[i * 4 + 1] = Math.sin(t) * ring; unit[i * 4 + 2] = z; unit[i * 4 + 3] = -Math.log(1 - rnd() * .97) * .38; }
+    clouds.set(seed, c = { n, unit, pts: new Float32Array(n * 4) }); return c;
+  }
   function builder(pl, items, dims, names, alpha, focus, time) {
     const { A, px } = pl, P = pl.view.px;
     const B = { pl, time, alpha, focus, px };
@@ -153,6 +167,7 @@ const redSizes = (() => {
       const r1 = Math.sqrt(m + d), r2 = Math.sqrt(Math.max(0, m - d)), th = .5 * Math.atan2(2 * xy, xx - yy);
       if (r1 < .3 || (s[0] + r1 < -40 || s[0] - r1 > pl.view.w + 40 || s[1] + r1 < -40 || s[1] - r1 > pl.view.h + 40)) return;
       const a = alpha * (o.alpha ?? 1); if (a < .005) return;
+      if (GLZ) { items.push({ z: s[2] + (o.bias || 0) * pl.k, g: GLZ.ellipsoid(pl.v(c), M, r, P, ink, a, r1) }); return; }
       items.push({ z: s[2] + (o.bias || 0) * pl.k, draw: ctx => blob(ctx, s[0], s[1], r1, Math.max(r2, .35), th, ink, a, o.flat) });
     };
     // A rod tapering from radius ra at a to rb at b, with round ends.
@@ -160,6 +175,7 @@ const redSizes = (() => {
       const p = pl.s(a), q = pl.s(b), r1 = ra * px * p[3], r2 = rb * px * q[3], R = Math.max(r1, r2); if (R < .25) return;
       if (Math.max(p[0], q[0]) + R < -40 || Math.min(p[0], q[0]) - R > pl.view.w + 40 || Math.max(p[1], q[1]) + R < -40 || Math.min(p[1], q[1]) - R > pl.view.h + 40) return;
       const al = alpha * (o.alpha ?? 1); if (al < .005) return;
+      if (GLZ) { items.push({ z: (p[2] + q[2]) / 2 + (o.bias || 0) * pl.k, g: GLZ.rod(pl.v(a), Math.max(ra * px, .4), pl.v(b), Math.max(rb * px, .4), P, ink, al, R) }); return; }
       items.push({ z: (p[2] + q[2]) / 2 + (o.bias || 0) * pl.k, draw: ctx => rod(ctx, p[0], p[1], Math.max(r1, .3), q[0], q[1], Math.max(r2, .3), ink, al) });
     };
     // Rods along a path, radii at each point.
@@ -169,6 +185,12 @@ const redSizes = (() => {
       const a = alpha * (o.alpha ?? 1); if (a < .005) return;
       const s = pts.map(pl.s), v = pts.slice(0, 3).map(pl.v), n = unit(cross(sub(v[1], v[0]), sub(v[2], v[0])));
       const lit = Math.abs(dot(n, LIGHT3)), fill = o.plain ? ink : tone(ink, -.3 + .45 * lit), z = s.reduce((t, p) => t + p[2], 0) / s.length + (o.bias || 0) * pl.k;
+      if (GLZ) {
+        const V = pts.map(q => times(pl.v(q), P));
+        items.push({ z, g: GLZ.plate(V, fill, a) });
+        if (o.edge) items.push({ z, g: GLZ.line([...V, V[0]], o.edgeWidth ?? .8, o.edge, a * (o.edgeAlpha ?? .6)) });
+        return;
+      }
       items.push({ z, draw: ctx => { ctx.globalAlpha = a; ctx.fillStyle = fill; ctx.beginPath(); s.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.fill();
         if (o.edge) { ctx.globalAlpha = a * (o.edgeAlpha ?? .6); ctx.strokeStyle = o.edge; ctx.lineWidth = o.edgeWidth ?? .8; ctx.stroke(); } } });
     };
@@ -176,6 +198,7 @@ const redSizes = (() => {
     B.l = (pts, wid, ink, o = {}) => {
       const a = alpha * (o.alpha ?? 1); if (a < .005 || pts.length < 2) return;
       const s = pts.map(pl.s), lw = Math.max(o.min ?? .7, wid * px * s[0][3]), z = s.reduce((t, p) => t + p[2], 0) / s.length + (o.bias || 0) * pl.k;
+      if (GLZ && !o.dash) { items.push({ z, g: GLZ.line(pts.map(q => times(pl.v(q), P)), lw, ink, a) }); return; }
       items.push({ z, draw: ctx => { ctx.globalAlpha = a; ctx.strokeStyle = ink; ctx.lineWidth = lw; ctx.lineCap = ctx.lineJoin = 'round'; if (o.dash) ctx.setLineDash(o.dash); ctx.beginPath(); s.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke(); if (o.dash) ctx.setLineDash([]); } });
     };
     // A flat disc (a circle in the plane of e1, e2) as a filled ellipse, painted by `paint`.
@@ -194,6 +217,19 @@ const redSizes = (() => {
     };
     // Anything else, drawn at the depth of a local point.
     B.f = (c, draw, bias = 0) => { const s = pl.s(c); items.push({ z: s[2] + bias * pl.k, draw: ctx => draw(ctx, s) }); };
+    // An electron cloud round the local point c, r local units in radius (cloud(), below). On
+    // the card its dots are spread through the sphere in depth, twelve times as many and fainter.
+    B.cloud = (c, r, a, seed, time, ink, wash, dots, bias = 0) => {
+      const s = pl.s(c), R = r * px;
+      if (!GLZ) { items.push({ z: s[2] + bias * pl.k, draw: ctx => cloud(ctx, s[0], s[1], R * s[3], a, seed, time, ink, wash, dots) }); return; }
+      const C = times(pl.v(c), P), n = dots * 12, { unit: U, pts } = cloudDots(seed, n);
+      for (let i = 0, k = 0; i < n; i++, k += 4) {
+        const d = (U[k + 3] + Math.sin(time * 3 + i) * .02) * R;
+        pts[k] = C[0] + U[k] * d; pts[k + 1] = C[1] + U[k + 1] * d; pts[k + 2] = C[2] + U[k + 2] * d; pts[k + 3] = -.6;
+      }
+      items.push({ z: s[2] + bias * pl.k - 1e-9 * pl.k, g: GLZ.glow(C, R * 1.25, ink, a * .69 * .55 * wash) });
+      items.push({ z: s[2] + bias * pl.k, g: GLZ.glows(pts, n, '#e6f3ff', a * .7 * .42, 0) });
+    };
     // A dimension: feature points a and b, measured along the line between them, set out in
     // the direction `dir` to where dot(point, dir) = at. Text is the measured figure.
     B.dim = (a, b, dir, at, text, o = {}) => {
@@ -510,11 +546,13 @@ const redSizes = (() => {
   // A dandelion seed, in millimeters: the seed itself about 3 mm, hanging from a parachute of
   // about a hundred bristles some 12 mm across (40 are drawn), drifting.
   const PAPPUS = fib(80).filter(d => d[1] > .12 && d[1] < .75).slice(0, 40);
+  // All of its about 100 bristles, on the card (FULL).
+  const PAPPUS_ALL = fib(320).filter(d => d[1] > .12 && d[1] < .75).slice(0, 100);
   function dandelion(B, t, view) {
     // In the explorer it leaves the frame as the zoom passes it, at about 2 cm, rather than fading.
     const a = view.explorer ? narrowing(view.S, .25, .13) : between(view.S, .25, .13, 9e-3, 6e-3); if (a < .01) return;
     const H = B.as(B.alpha * a);
-    for (const d of PAPPUS) H.l([[0, 0, 0], times(unit([d[0], d[1] * .6, d[2]]), 6.2)], .05, '#f4f1e6', { min: .5, alpha: .75 });
+    for (const d of FULL ? PAPPUS_ALL : PAPPUS) H.l([[0, 0, 0], times(unit([d[0], d[1] * .6, d[2]]), 6.2)], .05, '#f4f1e6', { min: .5, alpha: .75 });
     H.l([[0, 0, 0], [0, -8.2, 0]], .09, '#d9d2b8', { min: .6 });
     H.k([0, -8, 0], .35, [0, -11, 0], .5, '#8a6a3c');
     H.dim([-6, 3.4, 0], [6, 3.4, 0], [0, 1, 0], 6.5, '12 mm', { focus: B.focus });
@@ -1327,7 +1365,8 @@ const redSizes = (() => {
     if (a > .01) {
       const E = B.as(B.alpha * a), backing = view.explorer ? narrowing(S, 3e-6, .65e-6)*.76 : narrowing(S, 8e-6, 2.7e-6);
       E.disc([here[0], here[1], 0], [1, 0, 0], [0, 1, 0], R, ctx => { const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1); g.addColorStop(0, sheet + 'e0'); g.addColorStop(.75, sheet + 'c0'); g.addColorStop(1, sheet + '00'); ctx.globalAlpha = E.alpha * backing; ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 1, 0, TAU); ctx.fill(); }, E.pl.s([0, 0, -30])[2]);
-      const detail = ease((B.px * 120 - 9) / 36);
+      // On the card every pore has its ring of subunits once it is a few pixels across.
+      const detail = FULL ? ease((B.px * 120 - 2) / 4) : ease((B.px * 120 - 9) / 36);
       const relief = ease((E.px * 20 - 1.5) / 9) * backing;
       if (relief > .01) for (const g of membraneGrain) {
         const near = 1 - ease((Math.hypot(g.x - here[0], g.y - here[1]) / R - .67) / .37);
@@ -1769,9 +1808,13 @@ const redSizes = (() => {
   function tubeDraw(ctx, T, pl, pal, o, a) {
     const X = T.sx, Y = T.sy, rm = T.rm, ra = T.ra, px = pl.px, solid = o.solid ?? 1, grains = o.grains ?? 1, every = o.every || -1;
     ctx.globalAlpha = a * solid;
-    if (rm < 1.6) {                                         // a few pixels thick: a line will do
-      ctx.strokeStyle = pal.body; ctx.lineWidth = Math.max(.7, 2 * ra); ctx.lineCap = ctx.lineJoin = 'round';
-      ctx.beginPath(); ctx.moveTo(X[0], Y[0]); for (let i = 1; i < X.length; i++) ctx.lineTo(X[i], Y[i]); ctx.stroke(); return;
+    // A few pixels thick, a line will do. The line gives way to the drawn tube over a stretch of thickness (1.2 to 2 px), one fading out as the other comes in, not at one thickness.
+    const tubeK = ease((rm - 1.2) / .8);
+    if (rm < 2) {
+      ctx.globalAlpha = a * solid * (1 - tubeK); ctx.strokeStyle = pal.body; ctx.lineWidth = Math.max(.7, 2 * ra); ctx.lineCap = ctx.lineJoin = 'round';
+      ctx.beginPath(); ctx.moveTo(X[0], Y[0]); for (let i = 1; i < X.length; i++) ctx.lineTo(X[i], Y[i]); ctx.stroke();
+      if (tubeK < .01) return;
+      a *= tubeK; ctx.globalAlpha = a * solid;
     }
     const lx = LIGHT[0] * ra, ly = LIGHT[1] * ra;
     if (solid > .005) {
@@ -1911,7 +1954,8 @@ const redSizes = (() => {
     if (view.explorer) condensedChromosome(B,view);
     const S = view.S, a = narrowing(S,330e-9,140e-9)*(view.explorer ? 1-view.poreFocus : 1);
     if (a < .01) return;
-    const cores = a * presence(SIZES.nucleosome, S, [12, 30]), strands = a * presence(SIZES.dna, S, [1, 3]), detail = ease((B.px - 6) / 6);
+    // On the card (FULL) every base pair is a shaded rod as soon as it is half a pixel long.
+    const cores = a * presence(SIZES.nucleosome, S, [12, 30]), strands = a * presence(SIZES.dna, S, [1, 3]), detail = FULL ? ease((B.px * .34 - .3) / .4) : ease((B.px - 6) / 6);
     // At the DNA itself, the rest steps back; at the base pair, its own atoms take over.
     // Looking down the helix at the base pair, only its backbone stays round it, faint.
     const pairness = narrowing(S, 5e-9, 2.6e-9), Sn = S / 1e-9;
@@ -1936,12 +1980,14 @@ const redSizes = (() => {
     // Until a nanometer is 40 px, the strands go as short lines four base pairs long and each
     // base as a thin line, flat: a rod for every base pair of everything in the frame is
     // thousands of shaded shapes a frame, too many for a phone.
-    if (detail > 0 && B.px < 40) {
+    // (The two do not swap at one width: the rods come in over the short lines between 24 and 46 px a nanometer.)
+    const rods = FULL ? 1 : ease((B.px - 24) / 22), flat = FULL ? 0 : 1 - ease((B.px - 34) / 22);
+    if (detail > 0 && flat > .01) {
       const bases = ease((B.px * .14 - .6) / .6);
       for (let i = 4; i < path.length; i += 4) {
         const s = path[i]; if (!on(s) && !on(path[i - 4])) continue;
         const k = alphaOf(s) * (1 - .72 * pairness); if (k < .01) continue;
-        const al = B.alpha * strands * detail * k, A = [], Z = [], ink = [];
+        const al = B.alpha * strands * detail * k * flat, A = [], Z = [], ink = [];
         for (let j = i - 4; j <= i; j++) { A.push(B.pl.s(strandAt(path[j], 0))); Z.push(B.pl.s(strandAt(path[j], 1))); ink.push(path[j].base); }
         const lw = Math.max(.8, .36 * B.px), bw = Math.max(.5, .14 * B.px);
         // One shape for the run: the bases first, then both strands over them.
@@ -1952,13 +1998,14 @@ const redSizes = (() => {
           for (const [pts, colour] of [[A, '#9fd0ff'], [Z, '#ff9d8a']]) { ctx.strokeStyle = colour; ctx.beginPath(); pts.forEach((q, n) => n ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.stroke(); }
         });
       }
-    } else if (detail > 0) {
+    }
+    if (detail > 0 && rods > .01) {
       for (let i = 1; i < path.length; i++) {
         const s = path[i]; if (!on(s)) continue;
-        const own = i === CHAIN.middle, k = alphaOf(s) * (own ? 1 - narrowing(S, 9e-10, 5e-10) : (1 - .72 * pairness) * (1 - narrowing(S, 2.6e-9, 1.6e-9))); if (k < .01) continue;
+        const own = i === CHAIN.middle, k = alphaOf(s) * (own ? 1 - narrowing(S, 9e-10, 5e-10) : (1 - .72 * pairness) * (1 - narrowing(S, 2.6e-9, 1.6e-9))) * rods; if (k < .01) continue;
         const D = B.as(B.alpha * strands * detail * k), pa = strandAt(path[i - 1], 0), qa = strandAt(s, 0), pb = strandAt(path[i - 1], 1), qb = strandAt(s, 1), m = times(add(qa, qb), .5);
         // Shaded rods for the DNA the zoom goes into; flat lines for the rest, which is faint.
-        const R = s.mine ? D.k : (p, ra, q, rb, ink) => D.l([p, q], ra * 2, ink, { min: .6 });
+        const R = s.mine || FULL ? D.k : (p, ra, q, rb, ink) => D.l([p, q], ra * 2, ink, { min: .6 });
         R(pa, .18, qa, .18, '#9fd0ff'); R(pb, .18, qb, .18, '#ff9d8a');
         if ((own && atoms > .3) || (!own && pairness > .6)) continue;   // that pair is drawn atom by atom (pair())
         R(qa, .07, m, .07, BASE_INKS[s.base]); R(m, .07, qb, .07, BASE_INKS[3 - s.base]);
@@ -2036,8 +2083,8 @@ const redSizes = (() => {
   function water(B, t, view) {
     const S = view.S, show = narrowing(S, 3e-9, 1.8e-9) * presence(SIZES.oxygen * 2, S, [3, 14]); if (show < .01) return;
     const rO = SIZES.oxygen / 1e-12 * B.px, rH = SIZES.hydrogen / 1e-12 * B.px, wash = 1 - .7 * ease((rO * 1.25 - view.w) / view.w);
-    B.f([0, 0, 0], (ctx, s) => cloud(ctx, s[0], s[1], rO * s[3], B.alpha * show, 70, t, '#9fd0ff', wash));
-    H_AT.forEach((p, k) => B.f(p, (ctx, s) => cloud(ctx, s[0], s[1], rH * s[3], B.alpha * show * .8, 80 + k, t, '#ffd0c4', wash), -40));
+    B.cloud([0, 0, 0], rO / B.px, B.alpha * show, 70, t, '#9fd0ff', wash, 360);
+    H_AT.forEach((p, k) => B.cloud(p, rH / B.px, B.alpha * show * .8, 80 + k, t, '#ffd0c4', wash, 360, -40));
     for (const p of H_AT) B.l([[0, 0, 0], p], 6, '#f2f1e7', { alpha: show * .35 * Math.max(B.focus, .3) * (1 - ease((6 * B.px - 4) / 8)), min: .8, bias: 200 });
     for (const [p, ink] of [[[0, 0, 0], '#ffd9a0'], ...H_AT.map(p => [p, '#ffb09a'])]) B.f(p, (ctx, s) => glow(ctx, s[0], s[1], 4, ink + 'ff', B.alpha * show), 210);
     if (B.focus > .02) {
@@ -2057,13 +2104,18 @@ const redSizes = (() => {
     const S = view.S, show = between(S, 2.6e-9, 1.5e-9, 2.4e-10, 1.4e-10); if (show < .01) return;
     const P = THINGS[index.pair], pos = add(P.pos, apply(P.rot, times(PAIR.s.p, 1e-9))), rot = mul(P.rot, PAIR.rot), pl = placed(view, pos, rot, 1e-12), here = pl.local(view.C);
     const X = view.W / 1e-12 * .75, Y = X * view.h / view.w, Z = 155, water = [WATER_AT[0] * 100, WATER_AT[1] * 100, WATER_AT[2] * 100];
-    const count = Math.min(400, Math.round(WATER * (2 * X) * (2 * Y) * (2 * Z) * 1e-36)), r = seeded(41);
+    // (As many as the slab holds, fractions too: the last one comes in as the slab grows, and goes as it shrinks, a molecule fading over a tenth of one's worth, never at a step.)
+    const exact = WATER * (2 * X) * (2 * Y) * (2 * Z) * 1e-36, all = Math.ceil(exact), count = FULL ? all : Math.min(400, all), r = seeded(41);
     const rO = SIZES.oxygen / 1e-12 * pl.px, rH = SIZES.hydrogen / 1e-12 * pl.px;
     for (let i = 0; i < count; i++) {
       const p = [here[0] + (r() - .5) * 2 * X, here[1] + (r() - .5) * 2 * Y, (r() - .5) * 2 * Z], spin = r() * TAU + time * (r() - .5) * .8, tilt = r() * Math.PI;
-      if (Math.hypot(p[0], p[1]) < 1200 || Math.hypot(...sub(p, water)) < 330) continue;      // not in the DNA, not over the measured one
+      // Not in the DNA (1200 pm round its axis), not over the measured one (330 pm): a molecule drifting to either fades over the last 15% of the way, it does not vanish there.
+      const keep = clamp((exact - i) * 10) * ease((Math.hypot(p[0], p[1]) - 1200) / 180) * ease((Math.hypot(...sub(p, water)) - 330) / 50);
+      if (keep < .01) continue;
       const q = mul(rotY(spin), rotX(tilt)), atoms = [[p, rO, '#9fd0ff'], ...H_AT.map(h => [add(p, apply(q, h)), rH, '#ffd0c4'])];
-      for (const [c, rad, ink] of atoms) { const s = pl.s(c); if (s[0] < -rad * 2 || s[0] > view.w + rad * 2 || s[1] < -rad * 2 || s[1] > view.h + rad * 2) continue; items.push({ z: s[2], draw: ctx => glow(ctx, s[0], s[1], rad * s[3] * 1.15, ink + '90', show * .35) }); }
+      for (const [c, rad, ink] of atoms) { const s = pl.s(c); if (s[0] < -rad * 2 || s[0] > view.w + rad * 2 || s[1] < -rad * 2 || s[1] > view.h + rad * 2) continue;
+        if (GLZ) items.push({ z: s[2], g: GLZ.glow(times(pl.v(c), view.px), rad * 1.15, ink, show * keep * .35 * 0x90 / 255) });
+        else items.push({ z: s[2], draw: ctx => glow(ctx, s[0], s[1], rad * s[3] * 1.15, ink + '90', show * keep * .35) }); }
     }
   }
 
@@ -2078,8 +2130,8 @@ const redSizes = (() => {
   function atom(B, t, view) {
     const S = view.S, show = narrowing(S, 1.3e-9, 6.5e-10) * presence(SIZES.nitrogen * 2, S, [3, 14]); if (show < .01) return;
     const rN = SIZES.nitrogen / 1e-12 * B.px, wash = 1 - .7 * ease((rN * 1.25 - view.w) / view.w);
-    for (const [p, r, ink, seed] of NEIGHBOURS) B.f(p, (ctx, s) => cloud(ctx, s[0], s[1], r * B.px * s[3], B.alpha * show * .42, seed, t, ink, wash, 180), -30);
-    B.f([0, 0, 0], (ctx, s) => cloud(ctx, s[0], s[1], rN * s[3], B.alpha * show, 71, t, '#9fd0ff', wash, 420));
+    for (const [p, r, ink, seed] of NEIGHBOURS) B.cloud(p, r, B.alpha * show * .42, seed, t, ink, wash, 180, -30);
+    B.cloud([0, 0, 0], rN / B.px, B.alpha * show, 71, t, '#9fd0ff', wash, 420);
     B.f([0, 0, 0], (ctx, s) => glow(ctx, s[0], s[1], 4, '#ffd9a0ff', B.alpha * show), 210);
     if (B.focus > .02) {
       B.f([0, 0, 0], (ctx, s) => ring(ctx, s[0], s[1], rN * s[3], B.alpha * show * .5 * B.focus), 230);
@@ -2199,7 +2251,8 @@ const redSizes = (() => {
       const exponent = String(-power).replace(/\d/g, d => '⁰¹²³⁴⁵⁶⁷⁸⁹'[d]);
       marks.push({ size: 10 ** power, kind: 'r', figure: '10⁻' + exponent + ' m', name: ['Reference radius'] });
     }
-    return rulerMarks = marks.sort((a,b) => b.size-a.size);
+    marks.sort((a,b) => b.size-a.size).forEach((m, i) => { m.alt = i & 1; });   // neighbours in size take turns: two names at once get different keys, so neither teleports to the other's place
+    return rulerMarks = marks;
   }
   const sphereMeridian = Array.from({length:73}, (_,i) => {
     const angle = i/72*TAU, y = Math.sin(angle);
@@ -2209,15 +2262,22 @@ const redSizes = (() => {
     return ease((fraction*side-3)/Math.max(9,side*.032)) * (1-ease((fraction-.52)/.32));
   }
   // The same selection drives the highlighted physical reference and any figure beside it.
-  function referenceAt(span, models, side = 480) {
-    let subject = null, best = 0;
+  function referenceAt(span, models, side = 480) { return referencesAt(span, models, side)[0]?.m ?? null; }
+  // Every mark that is within a factor of two of the best one, with its share. The one in front
+  // keeps all of it until another comes within a fifth of its score; from there their shares change
+  // together, through equal halves where they meet, so the radius line and the names of one fade
+  // out as the other's fade in (the winner used to swap in one step).
+  function referencesAt(span, models, side = 480) {
+    const found = []; let best = 0;
     for (const m of models ? explorerMarks(models) : MARKS) {
       const fraction = m.size/span, alpha = sphereAlpha(fraction,side);
       if (alpha < .012) continue;
       const score = alpha * Math.exp(-Math.abs(Math.log(fraction/.23))*.67) * (m.kind === 'r' ? .58 : 1);
-      if (score > best) { best = score; subject = m; }
+      found.push({ m, score }); if (score > best) best = score;
     }
-    return subject;
+    for (const e of found) e.w = ease((e.score / best - .2) / .8);
+    const shown = found.filter(e => e.w > .004).sort((a, b) => b.score - a.score), total = shown.reduce((t, e) => t + e.w, 0);
+    return shown.map(e => ({ m: e.m, w: e.w / total }));
   }
   // What the frame says, by width: [from, to, words].
   const CAPTIONS = [
@@ -2255,7 +2315,7 @@ const redSizes = (() => {
     // Each sphere has a fixed radius in meters. The most legible one gets a name, one
     // radial dimension and a tap target. Smaller and passing spheres keep their depth.
     const shortSide = view.S * view.px, marks = models ? explorerMarks(models) : MARKS;
-    const subject = referenceAt(view.S, models, shortSide);
+    const subjects = referencesAt(view.S, models, shortSide);
     // Every length is a radius centred on the quark, the hypotheses' too. What a hypothesis
     // pictures (a curled-up dimension, a string) can't be drawn cleanly inside a sphere, so in
     // the explorer its picture is passed by on the side at the same size (Brandon, 2026-12-01:
@@ -2289,12 +2349,12 @@ const redSizes = (() => {
       for (const [i,v] of sphereMeridian.entries()) { const q = turn(v); i ? ctx.lineTo(mx+q[0]*r,my+q[1]*r) : ctx.moveTo(mx+q[0]*r,my+q[1]*r); }
       ctx.stroke(); ctx.setLineDash([]);
     }
-    if (subject) {
-      const m = subject, r = m.size*px, mx = cx, my = cy;
-      const alpha = show * sphereAlpha(r/shortSide,shortSide);
+    for (const { m, w: share } of subjects) {
+      const r = m.size*px, mx = cx, my = cy;
+      const alpha = show * sphereAlpha(r/shortSide,shortSide) * share;
       const e = [mx + r * .7071, my - r * .7071];
       dims.push({ a:[mx,my], b:e, A:[mx,my], B:e, text:m.figure, alpha, radius:true });
-      const label = m.kind === 't' && m.size === SIZES.gut && models ? ['Grand unification · model scale'] : m.name;
+      const label = m.kind === 't' && m.size === SIZES.gut && models ? ['Grand unification · model scale'] : m.kind === 'r' && m.alt ? [m.name[0] + '\u200a', ...m.name.slice(1)] : m.name;
       names.push({ at:[mx-r*.7071,my+r*.7071], lines:label, alpha, leader:true });
       names.push({ at:[mx,my], lines:label, alpha, hitRadius:r, pickOnly:true });
     }
@@ -2913,8 +2973,13 @@ const redSizes = (() => {
   // nothing past r2), or null for all of it. On the frame's own canvas (`main`) the skin is put
   // under a hole cut in what is drawn already, so that no layer the size of the frame is needed
   // for it to come in softly.
-  const OPS = [];
-  function drawSurface(ctx, M, box, sight, w, h, alpha, patch = null, main = false, cut = false, relief = 1) {
+  function surfaceMask(ctx, patch, alpha, x, y, w, h) {
+    if (patch) { const gr = ctx.createRadialGradient(0, 0, patch.r1, 0, 0, patch.r2); for (let n = 0; n <= 8; n++) gr.addColorStop(n / 8, `rgba(0,0,0,${(alpha * (1 - smooth(n / 8))).toFixed(4)})`); ctx.fillStyle = gr; ctx.globalAlpha = 1; }
+    else { ctx.fillStyle = '#000'; ctx.globalAlpha = alpha; }
+    ctx.fillRect(x, y, w, h);
+  }
+  const OPS = [], CHILD_BACKING = new Map();
+  function drawSurface(ctx, M, box, sight, w, h, alpha, patch = null, main = false, cut = false, relief = 1, surfaceLayer = null) {
     if (!PAINT) return;
     const m = ctx.getTransform(), dev = Math.hypot(m.a, m.b) || 1, k = Math.max(Math.hypot(M[0], M[1]), Math.hypot(M[2], M[3]));
     if (main) DEVPX = dev;
@@ -2926,6 +2991,24 @@ const redSizes = (() => {
     const far = !patch && cut, f0 = far ? -1e8 : x0, f1 = far ? -1e8 : y0, fw = far ? 2e8 : x1 - x0, fh = far ? 2e8 : y1 - y0;
     // relief: the texture's contrast (see reliefOn); short of 1, the plain tone is mixed in.
     const under = main && (patch || alpha < .995);
+    // With a separately composited background, destination-over cannot fill the
+    // transparent main canvas. Build the exact same tile stack in the caller-owned
+    // layer, mask it there, then source-over it: (1-mask)*old + mask*skin.
+    if (under && surfaceLayer) {
+      surfaceLayer.paint(ctx, layer => {
+        drawSurface(layer, M, box, sight, w, h, alpha, patch, true, cut, relief);
+        layer.save();
+        try {
+          layer.transform(M[0], M[1], M[2], M[3], M[4], M[5]);
+          layer.globalCompositeOperation = 'destination-in';
+          surfaceMask(layer, patch, alpha, f0, f1, fw, fh);
+        } finally { layer.restore(); }
+        ctx.save();
+        try { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.drawImage(layer.canvas, 0, 0); }
+        finally { ctx.restore(); }
+      });
+      return;
+    }
     const fine = Math.log2(T0 * k * dev / TILE) - .45 + LEAD; let L = clamp(Math.ceil(fine), 1, 16);
     const span = L => { const T = T0 / 2 ** L; return [Math.floor(x0 / T), Math.floor(y0 / T), Math.floor(x1 / T), Math.floor(y1 / T)]; };
     while (L > 1) { const s = span(L); if ((s[2] - s[0] + 1) * (s[3] - s[1] + 1) <= 90) break; L--; }
@@ -2939,21 +3022,48 @@ const redSizes = (() => {
     // or in its place, the nearest coarser one painted; failing that (the frame widening faster
     // than the coarser level is painted), the four finer ones the last frames showed there.
     OPS.length = 0; let bare = relief <= .004, moving = false;
+    // Remember only the last frame's backing choices, so reversing a gesture while
+    // a coarse tile arrives cannot discard the children still showing beneath it.
+    for (const [key, frame] of CHILD_BACKING) if (frame < tileFrame - 1) CHILD_BACKING.delete(key);
     const put = (t, sx, sy, sw, x, y, w, a, rank) => { t.used = tileFrame; OPS.push(t, sx, sy, sw, x, y, w, a, rank); };
     const fading = t => { if (t.seen !== tileFrame) { t.fade = Math.min(1, t.fade + FADE_STEP); t.seen = tileFrame; } if (t.fade < 1) moving = true; return t.fade; };
+    const childrenAt = (i, j) => {
+      const children = [];
+      for (let c = 0; c < 4; c++) { const q = TILES.get(tileKey(L + 1, 2 * i + (c & 1), 2 * j + (c >> 1))); if (!q || q.fade < 1) return null; children.push(q); }
+      return children;
+    };
+    const putChildren = (children, i, j, rank) => { for (let c = 0; c < 4; c++) put(children[c], 0, 0, TILE, (2 * i + (c & 1)) * T / 2, (2 * j + (c >> 1)) * T / 2, T / 2, 1, rank); };
+    // Fade a whole front-to-back stack over its previous picture. Scaling each
+    // layer's alpha alone would compound the fades and expose a distant ancestor.
+    const fadeStack = (from, fade) => {
+      let remaining = 1, fadedRemaining = 1;
+      for (let o = from; o < OPS.length; o += 9) {
+        const weight = remaining * OPS[o + 7], visible = fade * weight;
+        OPS[o + 7] = fadedRemaining > 0 ? Math.min(1, Math.max(0, visible / fadedRemaining)) : 0;
+        remaining = Math.max(0, remaining - weight); fadedRemaining = Math.max(0, fadedRemaining - visible);
+      }
+    };
     if (relief > .004) for (let i = a0; i <= a1; i++) for (let j = b0; j <= b1; j++) {
       if (!squareShows(M, i * T, j * T, T, w / 2, h / 2, w / 2 + 8, h / 2 + 8)) continue;
-      const t = TILES.get(tileKey(L, i, j)); let rank = 0, covered = false;
-      if (t) { const f = fading(t);
-        // (Over the level before it where that is painted; where it is not, there is nothing to come in over.)
-        const a = coming < 1 && L > 1 && TILES.has(tileKey(L - 1, i >> 1, j >> 1)) ? Math.min(f, coming) : f; put(t, 0, 0, TILE, i * T, j * T, T, a, rank++); covered = a >= 1; }
-      else MISSING.push([L, i, j, Math.hypot((i + .5) * T - cx, (j + .5) * T - cy)]);
-      for (let up = 1; !covered && L - up >= 1 && rank < 3; up++) {
-        const A = TILES.get(tileKey(L - up, i >> up, j >> up)); if (!A) continue;
-        const n = 2 ** up, sw = TILE / n, f = fading(A); put(A, (i - (i >> up) * n) * sw, (j - (j >> up) * n) * sw, sw, i * T, j * T, T, f, rank++); covered = f >= 1;
+      const key = tileKey(L, i, j), t = TILES.get(key), f = t ? fading(t) : 0;
+      const children = f < 1 && (outward || CHILD_BACKING.get(key) === tileFrame - 1) ? childrenAt(i, j) : null, first = OPS.length;
+      let rank = 0, covered = false, parentAlpha = null;
+      if (t) {
+        const from = children ? 1 : f, parent = coming < 1 && L > 1 ? TILES.get(tileKey(L - 1, i >> 1, j >> 1)) : null;
+        const pf = parent ? fading(parent) : 0, goal = Math.min(from, coming);
+        // A newly painted parent must arrive by its fade, not by its mere presence.
+        // Normalize its alpha beneath the fine tile so no third, coarser level flashes in.
+        const a = parent ? (pf >= 1 ? goal : from - (from - goal) * pf) : from;
+        if (parent) parentAlpha = pf >= 1 || (from === 1 && pf > 0) ? 1 : a < 1 ? Math.min(1, Math.max(0, pf * (1 - goal) / (1 - a))) : 0;
+        put(t, 0, 0, TILE, i * T, j * T, T, a, rank++); covered = a >= 1;
       }
-      if (!covered && !t) { let all = 0; for (let c = 0; c < 4; c++) { const q = TILES.get(tileKey(L + 1, 2 * i + (c & 1), 2 * j + (c >> 1))); if (q && q.fade >= 1) all++; }
-        if (all === 4) { for (let c = 0; c < 4; c++) { const q = TILES.get(tileKey(L + 1, 2 * i + (c & 1), 2 * j + (c >> 1))); put(q, 0, 0, TILE, (2 * i + (c & 1)) * T / 2, (2 * j + (c >> 1)) * T / 2, T / 2, 1, rank); } covered = true; } }
+      else MISSING.push([L, i, j, Math.hypot((i + .5) * T - cx, (j + .5) * T - cy)]);
+      for (let up = 1; (!children || t) && !covered && L - up >= 1 && rank < 3; up++) {
+        const A = TILES.get(tileKey(L - up, i >> up, j >> up)); if (!A) continue;
+        const n = 2 ** up, sw = TILE / n, a = up === 1 && parentAlpha !== null ? parentAlpha : fading(A); put(A, (i - (i >> up) * n) * sw, (j - (j >> up) * n) * sw, sw, i * T, j * T, T, a, rank++); covered = a >= 1;
+      }
+      if (children) { fadeStack(first, f); putChildren(children, i, j, rank); CHILD_BACKING.set(key, tileFrame); covered = true; }
+      else if (!covered && !t) { const fallback = childrenAt(i, j); if (fallback) { putChildren(fallback, i, j, rank); CHILD_BACKING.set(key, tileFrame); covered = true; } }
       if (!covered) { bare = true; TILE_STATS.bare++; }
     }
     if (MISSING.length > 1) MISSING.sort((a, b) => a[3] - b[3]);
@@ -2963,9 +3073,7 @@ const redSizes = (() => {
       // The hole, soft at the patch's edge; then, each under what is there: the plain tone for the
       // contrast the relief does not have yet, the tiles (finest first), the plain tone where none is painted.
       ctx.globalCompositeOperation = 'destination-out';
-      if (patch) { const gr = ctx.createRadialGradient(0, 0, patch.r1, 0, 0, patch.r2); for (let n = 0; n <= 8; n++) gr.addColorStop(n / 8, `rgba(0,0,0,${(alpha * (1 - smooth(n / 8))).toFixed(4)})`); ctx.fillStyle = gr; ctx.globalAlpha = 1; }
-      else { ctx.fillStyle = '#000'; ctx.globalAlpha = alpha; }
-      ctx.fillRect(f0, f1, fw, fh);
+      surfaceMask(ctx, patch, alpha, f0, f1, fw, fh);
       ctx.globalCompositeOperation = 'destination-over'; ctx.fillStyle = TONE_INK;
       if (relief < .995) { ctx.globalAlpha = 1 - relief; ctx.fillRect(f0, f1, fw, fh); }
       for (let rank = 0; rank <= 3; rank++) for (let o = 0; o < OPS.length; o += 9) if (OPS[o + 8] === rank) blit(o, OPS[o + 7]);
@@ -3118,7 +3226,7 @@ const redSizes = (() => {
     if (on < .01) return;
     let K = B.as(B.alpha * on);
     const surfaceAlpha = K.alpha;
-    B.f([sight.x, sight.y, 0], ctx => { if (blur < 2) { drawSurface(ctx, M, box, sight, view.w, view.h, surfaceAlpha, patch, true, cut, reliefOn(S)); return; }
+    B.f([sight.x, sight.y, 0], ctx => { if (blur < 2) { drawSurface(ctx, M, box, sight, view.w, view.h, surfaceAlpha, patch, true, cut, reliefOn(S), view.surfaceLayer); return; }
       const m = ctx.getTransform(), dev = Math.hypot(m.a, m.b) || 1; blurred(ctx, dev * Math.min(blur, 18), g => drawSurface(g, M, box, sight, view.w, view.h, 1, null, false, cut), 'source-over', surfaceAlpha); }, -.2);
     // What stands off the surface (hairs, lifting flakes, bacteria) blurs away with it, a little sooner.
     { const crisp = 1 - ease((blur - 1.5) / 6); if (crisp < 1) K = K.as(K.alpha * crisp); }
@@ -4099,7 +4207,7 @@ const redSizes = (() => {
   // fading as the line gets too short to read.
   function dimShows(d, w, h) {
     const lx = d.B[0] - d.A[0], ly = d.B[1] - d.A[1], len = Math.hypot(lx, ly), mx = (d.A[0] + d.B[0]) / 2, my = (d.A[1] + d.B[1]) / 2;
-    return (1 - ease((Math.max(Math.abs(mx - w / 2) / (w / 2), Math.abs(my - h / 2) / (h / 2)) - .86) / .14)) * (d.short ? ease((len - 3) / 7) : ease((len - 8) / 22));
+    return (1 - ease((Math.max(Math.abs(mx - w / 2) / (w / 2), Math.abs(my - h / 2) / (h / 2)) - .86) / .14)) * (d.short ? ease((len - 3) / 12) : ease((len - 8) / 44));   // a measure grows into view over more than twice the length it did (it came up in two or three steps)
   }
   // How much of a name shows: it goes with its point, fading as the point nears the edge of the
   // frame's free height and gone once the point has left (it used to be held at the edge,
@@ -4149,7 +4257,7 @@ const redSizes = (() => {
   // by the dna atom"): those most in view, of things about the frame's size or a few times
   // smaller, kept a little longer once shown so that they do not swap back and forth.
   // One that loses its place fades out over a fifth of a second instead of vanishing.
-  const lastShown = new Map(); let fadeAt = 0, fadeStep = 0;
+  const lastShown = new Map(), nameSize = new Map(); let fadeAt = 0, fadeStep = 0;
   function fewest(list, most, S, key) {
     if (lastShown.size > 400) lastShown.clear();
     const score = x => x.alpha * (1 - .1 * Math.abs(Math.log(S * .4 / (x.size || S * .4)))) + ((lastShown.get(key(x)) || 0) > .5 ? .3 : 0);
@@ -4163,6 +4271,12 @@ const redSizes = (() => {
     return out;
   }
   function zoom(ctx, w, h, W, time, turn, o = {}) {
+    GLZ = o.gl && !o.gl.lost ? o.gl : null; FULL = !!GLZ;
+    if (GLZ) GLZ.begin(ctx, w, h);
+    try { return zoomOnce(ctx, w, h, W, time, turn, o); } finally { if (GLZ) last = GLZ.end(); GLZ = null; FULL = false; }
+  }
+  let last = null;
+  function zoomOnce(ctx, w, h, W, time, turn, o) {
     const S = W * short(w, h) / w, S0 = first(w, h); THINGS[0].span = S0;
     { const t = performance.now(); fadeStep = Math.min(.5, Math.max(0, (t - fadeAt) / 200)); fadeAt = t; }
     let C = o.centre || centreAt(S, o.explorer && !o.end ? explorerPath : pathTo(o.end));
@@ -4175,7 +4289,7 @@ const redSizes = (() => {
     const base = baseView(S, o.explorer && !o.end), hx = .5 * w / short(w, h), hy = .5 * h / short(w, h);
     const visitorTurn = flat(turn);
     const view = { R: mul(visitorTurn, base), px: w / W, cx: w / 2, cy: h / 2, C, w, h, W, S, D: EYE, hx, hy, at: o.at ?? marksAt(S), end: o.end, explorer: o.explorer, bee: null };
-    view.particles = o.particles; view.poreFocus = poreFocus;
+    view.particles = o.particles; view.poreFocus = poreFocus; view.surfaceLayer = o.surfaceLayer;
     view.screen = q => { const f = view.D / Math.max(view.D * .1, view.D - q[2]); return [view.cx + q[0] * view.px * f, view.cy - q[1] * view.px * f, q[2], f]; };
     // What is in the air sits round the point the zoom closes on (the droplet), moving by the
     // clock; it is named while it is inside the frame.
@@ -4223,7 +4337,30 @@ const redSizes = (() => {
     }
     liquid(items, view, time);
     items.sort((a, b) => a.z - b.z);
-    ctx.save(); for (const it of items) it.draw(ctx); ctx.restore();
+    if (GLZ) {
+      // Each unbroken run of solids is drawn on the card and laid on before the next 2D item.
+      // Each run costs a full picture laid onto the canvas, so past eight runs the two separated
+      // by the fewest 2D items are joined, drawn after those items (the solids still hide each
+      // other by depth; only those few 2D items go under solids they were over).
+      GLZ.depth(view.D * view.px);
+      const parts = [];
+      for (const it of items) {
+        const gl = !!it.g, top = parts[parts.length - 1];
+        if (top && top.gl === gl) top.list.push(gl ? it.g : it); else parts.push({ gl, list: [gl ? it.g : it] });
+      }
+      while (parts.filter(p => p.gl).length > (o.runs ?? RUNS)) {
+        let best = -1;
+        for (let i = 1; i + 1 < parts.length; i++) if (!parts[i].gl && parts[i - 1].gl && parts[i + 1].gl && (best < 0 || parts[i].list.length < parts[best].list.length)) best = i;
+        if (best < 0) break;
+        const [a, flat, b] = parts.splice(best - 1, 3);
+        parts.splice(best - 1, 0, flat, { gl: true, list: a.list.concat(b.list) });
+        for (let i = parts.length - 1; i > 0; i--) if (parts[i].gl === parts[i - 1].gl) { parts[i - 1].list.push(...parts[i].list); parts.splice(i, 1); }
+      }
+      for (const part of parts) {
+        if (part.gl) GLZ.run(part.list);
+        else { ctx.save(); for (const it of part.list) it.draw(ctx); ctx.restore(); }
+      }
+    } else { ctx.save(); for (const it of items) it.draw(ctx); ctx.restore(); }
     ctx.globalAlpha = 1;
     // Between the atom's electrons and its nucleus there is nothing to draw.
     const empty = o.end ? 0 : ease(Math.log(1.2e-10 / S) / Math.log(3)) * (1 - ease(Math.log(2.5e-13 / S) / Math.log(3)));
@@ -4241,7 +4378,17 @@ const redSizes = (() => {
     // Names and measures scale with their thing as it shows on screen (Brandon, 2026-11-20: "The
     // labels need to scale with the objects"): the usual size for a thing about a quarter of the
     // frame across, up to 1.5 times for one filling it, down to 0.85 for a speck.
-    const sized = x => redInk.scale(x.size ? clamp(Math.pow(x.size * view.px / (Math.min(w, h) * .6), .3), .85, 1.5) : 1);
+    // A name keeps its type size from frame to frame and moves toward the one it now wants at a
+    // limited pace, so that it never changes size in one step (a name with no size of its own
+    // used to jump to one with, and back, as the zoom passed from one thing to the next).
+    const sized = x => {
+      const want = x.size ? clamp(Math.pow(x.size * view.px / (Math.min(w, h) * .6), .3), .85, 1.5) : 1, key = x.lines ? x.lines.join('|') : x.text;
+      let have = key === undefined ? undefined : nameSize.get(key);
+      if (have === undefined) { if (nameSize.size > 400) nameSize.clear(); have = want; }
+      else if (have !== want) have += clamp(want - have, -fadeStep * .5, fadeStep * .5);
+      if (key !== undefined) nameSize.set(key, have);
+      return redInk.scale(have);
+    };
     // Only what is in the frame is a candidate. The few written used to be chosen before this was
     // known, so names of things outside the frame took the places and the thing in the middle
     // went unnamed (Brandon, 2026-11-25: "things like the nuclear pore and the virus are
@@ -4314,7 +4461,7 @@ const redSizes = (() => {
     zoom(ctx, w, h, W, 2.2, null, { centre: P.centre, only: ['pair', 'nucleosome'], measured: ['pair'] });
   }
 
-  return { zoom, still, layout, short, first, pick, named, referenceAt, STOPS, explorerStops, SIZES, THINGS, centreAt, busy, skinTone: SKIN_TONE.slice(),
+  return { zoom, get drawn() { return last; }, still, layout, short, first, pick, named, referenceAt, referencesAt, STOPS, explorerStops, SIZES, THINGS, centreAt, busy, skinTone: SKIN_TONE.slice(),
     // For the tests: how the skin's tiles stand (kept; lacking in the last frame drawn; asked for and not yet painted; painted so far;
     // the turns of painting, those over 8 ms and the longest; squares drawn with no tile).
     skinTiles: () => ({ kept: TILES.size, lacking, waiting: WANT.filter(w => !TILES.has(tileKey(w[0], w[1], w[2]))).length, painting: !!JOB, ...TILE_STATS }) };

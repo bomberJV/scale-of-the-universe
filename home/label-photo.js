@@ -7,7 +7,10 @@ const labelPhoto = (() => {
   'use strict';
   // Wikimedia serves thumbnails only at its standard widths (20–3840 px); since 2026 other
   // widths are rate-limited (HTTP 429). 500 px fills the note panel; 960 px on sharp screens.
-  const THUMB = String((globalThis.devicePixelRatio || 1) > 1.5 ? 960 : 500);
+  // ?full=photos asks for 1280 px, the next standard width up, which covers a panel up to about 1,100 device
+  // pixels wide (the note panel at 1.5 or 3 times) without scaling a smaller picture up.
+  const full = /[?&]full=(?:[^&]*,)?(?:photos|all)(?:[,&]|$)/.test(globalThis.location?.search || '');
+  const THUMB = String(full ? 1280 : (globalThis.devicePixelRatio || 1) > 1.5 ? 960 : 500);
   const API = 'https://en.wikipedia.org/w/api.php';
   // Chosen pictures, by note key. [Commons file, caption]
   const CHOSEN = {

@@ -1,0 +1,78 @@
+name: Build and verify the phone preview
+
+on:
+  push:
+    branches:
+      - preview/iphone-orbit-*
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    outputs:
+      preview_sha: ${{ steps.preview.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save --package-lock=false typescript@5.9.3
+      - run: node tools/dev/phone-build.cjs && node tools/dev/check-phone.cjs
+      - name: Save the generated preview on its preview branch
+        id: preview
+        run: |
+          git config user.name "Codex"
+          git config user.email "noreply@openai.com"
+          git add -f -- scale/phone.html
+          if ! git diff --cached --quiet; then
+            git commit -m "Build the current Scale phone preview"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  phone:
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.preview_sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install webkit
+      - name: Check redirected image assets and CPU night lights
+        run: node tests/browser/asset-cors.cjs --webkit
+      - name: Verify preview defaults, full quality, and old-device fallback
+        env:
+          SCALE_TEST_URL: http://127.0.0.1:4173/scale/phone.html
+          PREVIEW_OUTPUT: preview-evidence
+        run: |
+          python3 -m http.server 4173 --bind 127.0.0.1 > /tmp/scale-preview-http.log 2>&1 &
+          node tests/browser/preview-contract.cjs --webkit
+      - name: Verify the published preview and night fallback
+        env:
+          SCALE_TEST_URL: https://rawcdn.githack.com/${{ github.repository }}/${{ needs.build.outputs.preview_sha }}/scale/phone.html
+          PREVIEW_OUTPUT: preview-evidence/published
+        run: node tests/browser/preview-contract.cjs --webkit --published
+      - name: Check skin compositing without per-frame street readback
+        env:
+          SCALE_TEST_URL: http://127.0.0.1:4173/scale/phone.html
+        run: node tests/browser/skin-layer.cjs --webkit
+      - name: Check phone sound and foreground recovery
+        env:
+          SCALE_TEST_URL: http://127.0.0.1:4173/scale/phone.html?full=all
+        run: node tests/browser/mobile-audio.cjs --webkit
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: apple-preview-evidence
+          path: preview-evidence/
+          retention-days: 14

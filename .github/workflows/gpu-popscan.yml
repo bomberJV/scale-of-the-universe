@@ -1,0 +1,159 @@
+name: Scale GPU visual scans (hub 533)
+
+on:
+  push:
+    branches: [qa/scale533-scan-*]
+    paths:
+      - .github/workflows/gpu-popscan.yml
+      - tools/dev/popscan.cjs
+      - tools/dev/popscan.py
+      - tools/dev/labels.cjs
+      - tools/dev/labelscan.py
+      - scale/**
+      - home/**
+      - gpu/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scale-533-visual-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  pixels:
+    name: Pixels / ${{ matrix.device }} / ${{ matrix.light }} / ${{ matrix.range_from }}–${{ matrix.range_to }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        # Dedicated branches complete recorded prefixes without restarting
+        # earlier ranges or the fine label scan.
+        include: >-
+          ${{ fromJSON(startsWith(github.ref_name, 'qa/scale533-scan-phone-day-') &&
+          '[{"device":"phone","light":"day","range_from":480,"range_to":1000}]' ||
+          startsWith(github.ref_name, 'qa/scale533-scan-remainders-') &&
+          '[{"device":"phone","light":"night","range_from":840,"range_to":1000},{"device":"pc","light":"night","range_from":590,"range_to":1000},{"device":"pc","light":"day","range_from":490,"range_to":540},{"device":"pc","light":"day","range_from":530,"range_to":1000}]' ||
+          startsWith(github.ref_name, 'qa/scale533-scan-pc-day-tail-') &&
+          '[{"device":"pc","light":"day","range_from":820,"range_to":920},{"device":"pc","light":"day","range_from":910,"range_to":1000}]' ||
+          '[{"device":"phone","light":"night","range_from":0,"range_to":1000},{"device":"pc","light":"day","range_from":0,"range_to":1000},{"device":"pc","light":"night","range_from":0,"range_to":1000}]') }}
+    env:
+      SCALE_SOURCE_SHA: ${{ github.sha }}
+      SCALE_SCAN_DEVICE: ${{ matrix.device }}
+      SCALE_SCAN_LIGHT: ${{ matrix.light }}
+      SCALE_SCAN_FROM: ${{ matrix.range_from }}
+      SCALE_SCAN_TO: ${{ matrix.range_to }}
+      SCALE_SCAN_OUT: scan-artifacts/pixels-${{ matrix.device }}-${{ matrix.light }}-${{ matrix.range_from }}-${{ matrix.range_to }}
+      WAIT: 0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Record the checked-out source
+        run: |
+          mkdir -p "$SCALE_SCAN_OUT"
+          git rev-parse HEAD > "$SCALE_SCAN_OUT/source-sha.txt"
+      - run: npm install --no-save --package-lock=false playwright@1.62.1
+      - run: npx playwright install --with-deps chromium
+      - run: python3 -m pip install numpy Pillow
+      - name: Scan the full zoom at the delivered full-quality policy
+        run: |
+          python3 - <<'PY'
+          import os, socket, subprocess, time
+          server = subprocess.Popen(['python3', '-m', 'http.server', '4173', '--bind', '127.0.0.1'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+          try:
+              for _ in range(100):
+                  try:
+                      with socket.create_connection(('127.0.0.1', 4173), timeout=.1):
+                          break
+                  except OSError:
+                      time.sleep(.05)
+              result = subprocess.run(['node', 'tools/dev/popscan.cjs', 'http://127.0.0.1:4173/scale/?full=all', os.environ['SCALE_SCAN_OUT'], os.environ['SCALE_SCAN_FROM'], os.environ['SCALE_SCAN_TO'], '1', os.environ['SCALE_SCAN_DEVICE'], os.environ['SCALE_SCAN_LIGHT']], timeout=1140)
+              raise SystemExit(result.returncode)
+          finally:
+              server.terminate()
+              server.wait()
+          PY
+      - name: Rank candidates and retain their neighboring frames
+        if: always()
+        run: |
+          if [ -f "$SCALE_SCAN_OUT/scan.json" ]; then
+            python3 tools/dev/popscan.py "$SCALE_SCAN_OUT" 24
+            python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ['SCALE_SCAN_OUT'])
+          scan = json.loads((root / 'scan.json').read_text())
+          summary = json.loads((root / 'summary.json').read_text())
+          indices = {n for event in summary['candidates'] for n in range(max(0, event['index'] - 1), min(len(scan['samples']), event['index'] + 2))}
+          indices.update([0, len(scan['samples']) - 1])
+          keep = {scan['samples'][n]['file'] for n in indices}
+          for image in root.glob('*.jpg'):
+              if image.name not in keep and not image.name.startswith('candidates-'):
+                  image.unlink()
+          (root / 'retained-frames.json').write_text(json.dumps({'sourceCommit': os.environ['SCALE_SOURCE_SHA'], 'note': 'All frame measurements are retained in scan.json; endpoint images, ranked candidate neighbors and contact sheets are retained. Flags need visual review and are not performance measurements.', 'files': sorted(keep)}, indent=2))
+          PY
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scale-533-pixels-${{ matrix.device }}-${{ matrix.light }}-${{ matrix.range_from }}-${{ matrix.range_to }}-${{ github.sha }}
+          path: ${{ env.SCALE_SCAN_OUT }}/
+          retention-days: 3
+          if-no-files-found: warn
+
+  labels:
+    if: ${{ !startsWith(github.ref_name, 'qa/scale533-scan-phone-day-') && !startsWith(github.ref_name, 'qa/scale533-scan-remainders-') && !startsWith(github.ref_name, 'qa/scale533-scan-pc-day-tail-') }}
+    name: Labels / PC / 530–770 at 0.25
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SCALE_SOURCE_SHA: ${{ github.sha }}
+      WAIT: 0
+      EXPECT_CARD_TEXT: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Record the checked-out source
+        run: |
+          mkdir -p scan-artifacts/labels
+          git rev-parse HEAD > scan-artifacts/labels/source-sha.txt
+      - run: npm install --no-save --package-lock=false playwright@1.62.1
+      - run: npx playwright install --with-deps chromium
+      - name: Close the desktop fine-label scan gap
+        run: |
+          python3 - <<'PY'
+          import socket, subprocess, time
+          server = subprocess.Popen(['python3', '-m', 'http.server', '4173', '--bind', '127.0.0.1'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+          try:
+              for _ in range(100):
+                  try:
+                      with socket.create_connection(('127.0.0.1', 4173), timeout=.1):
+                          break
+                  except OSError:
+                      time.sleep(.05)
+              result = subprocess.run(['node', 'tools/dev/labels.cjs', 'http://127.0.0.1:4173/scale/?full=all', 'scan-artifacts/labels/pc-530-770.json', '530', '770', '.25', 'pc'], timeout=1140)
+              raise SystemExit(result.returncode)
+          finally:
+              server.terminate()
+              server.wait()
+          PY
+      - name: Analyze recorded and legacy frame bounds
+        if: always()
+        run: |
+          if [ -f scan-artifacts/labels/pc-530-770.json ]; then
+            python3 tools/dev/labelscan.py scan-artifacts/labels/pc-530-770.json --json scan-artifacts/labels/actual-bounds.json
+            python3 tools/dev/labelscan.py scan-artifacts/labels/pc-530-770.json 853 533 --json scan-artifacts/labels/legacy-bounds.json
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scale-533-labels-pc-${{ github.sha }}
+          path: scan-artifacts/labels/
+          retention-days: 3
+          if-no-files-found: warn

@@ -36,7 +36,7 @@ export const earthVector = (lat, lon) => { const p = lat * RAD, l = lon * RAD; r
 
 // Each frame asks for the Sun; it is worked out again when the second changes.
 let cache = { ms: NaN };
-/** The direction of the Sun from the Earth's centre, in the Earth's own axes (as earthVector). */
+/** The direction of the Sun from the Earth's center, in the Earth's own axes (as earthVector). */
 export function sunDirection(ms = now()) {
   const s = Math.floor(ms / 1000);
   if (cache.ms !== s) { const p = sunPlace(ms); cache = { ms: s, place: p, v: earthVector(p.lat, p.lon) }; }

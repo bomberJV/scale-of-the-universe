@@ -7,6 +7,8 @@ import { now as sunNow, sunDirection, earthInGalaxy } from "./sun.js";
 import { prefetchLights, onLightsReady, lightsBusy, endLightsFrame } from "./night-lights.js";
 import { frameMeter } from "./fps.js";
 import { city as street, planCityLights, cityViews, handTarget, handFacing, TARGET } from "./city.js";
+import { pinField } from "./building-field.js";
+import { createSkinLayer } from "./skin-layer.js";
 import { cityActivity } from "./city-activity.js";
 import { daylight } from "./daylight.js";
 import { prepareBoroughMap } from "./boroughs.js";
@@ -19,10 +21,13 @@ import { air } from "./small.js";
 import { THEORY_STOPS, theoryCompanion, theoryFigure } from "./theory.js";
 import { waves, waveNote, waveRoom, waveAt } from "./waves.js";
 import { giants } from "./giants.js";
+import { rulerBars } from "./ruler.js";
+import { fullSwitches, fullFrameAvailable, frameDensity, placement, enlargePlan, blurRadius, createStreetBlur } from "./street-blur.js";
 // The shared zoom's words keep clear of this frame's edges; it has no header or rail over it.
 redInk.links(t => { const n = waveNote(t) || noteFor(t, cosmicZoom.galaxies || []); return !!(n && n.body); });
-redSizes.layout({ chrome: 0, press: true }); redInk.fit(40, 40);                 // names keep off the frame's top line and the ruler at its foot (the readout is taken in draw)
+redInk.gentle(true); redSizes.layout({ chrome: 0, press: true }); redInk.fit(40, 40);                 // names keep off the frame's top line and the ruler at its foot (the readout is taken in draw)
 import * as far from "./far.js";
+import { viaCard, setPullBack } from "./pullback.js";
 
 const Z = cosmicZoom, AU = far.AU, LY = far.LY, EARTH = 6.378137e6, PLANCK = 1.616255e-35;
 // The pull back draws the Earth through this; here the Earth is always this page's globe. The
@@ -46,9 +51,13 @@ globalThis.worldAtlas = { fold(ctx, w, h, { x, y, r, view, sunward }) {
 const ease = x => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
 
 const $ = s => document.querySelector(s);
-const canvas = $("#view"), ctx = canvas.getContext("2d"), slider = $("#scale"), play = $("#play");
+const benchmarkRequested = new URLSearchParams(location.search).has("benchmark");
+// Diagnostic reads must not make Chrome silently migrate the benchmark's 2D canvases to CPU
+// backing. Normal visits keep their original context options and never do these reads.
+const canvasOptions = benchmarkRequested ? { willReadFrequently: false } : undefined;
+const canvas = $("#view"), ctx = canvas.getContext("2d", canvasOptions), slider = $("#scale"), play = $("#play");
 // The wavelengths have a strip of their own under the frame, as wide as it and at its scale.
-const strip = $("#waves") || canvas.insertAdjacentElement("afterend", Object.assign(document.createElement("canvas"), { id: "waves" })), sctx = strip.getContext("2d");
+const strip = $("#waves") || canvas.insertAdjacentElement("afterend", Object.assign(document.createElement("canvas"), { id: "waves" })), sctx = strip.getContext("2d", canvasOptions);
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const mapPicker = $("#city-location"), cityTools = $("#city-tools"), cityTime = $("#city-time");
@@ -92,9 +101,16 @@ function startClock() { try { const c = Number(new URLSearchParams(location.sear
 // waves in their strip, a name fading in, or the sound while it plays. Under reduced motion
 // nothing moves by itself, so the page asks for none until something changes. Nothing is drawn
 // while the frame is scrolled out of view (as in the gravity views); it is drawn as it comes back.
-let frameID = 0, inView = true;
-function wake() { if (!frameID) frameID = requestAnimationFrame(frame); }
+let frameID = 0, inView = true, benchmarkHeld = false;
+function wake() { if (!benchmarkHeld && !frameID) frameID = requestAnimationFrame(frame); }
 function redraw() { dirty = true; wake(); }
+// The graphics card (gpu/card.js, hub #533): preview switches under ?full= and the blurred street's
+// canvas under #view (street-blur.js). Without the card the 2D drawing below is all there is.
+const FULL = fullSwitches(typeof location === "undefined" ? "" : location.search);
+const streetGL = createStreetBlur({ view: canvas, redraw: () => redraw(), full: FULL });
+const nativeFrame = FULL.dpr && fullFrameAvailable(typeof studioCard === "undefined" ? null : studioCard, streetGL);
+const skinLayer = createSkinLayer({ view: canvas, redraw });
+globalThis.streetBlur = streetGL;                 // for the tests and the pictures (pacer.pin, stats)
 let flight = null, gestureTarget = null, gestureRate = 18, sliding = false;
 const wheelZoom = new WheelZoom();
 let listenToStreet = null;
@@ -178,20 +194,26 @@ function qFor(l) {
 }
 
 // Every piece of text drawn in the frame is kept with where it is, so pressing it can open its note.
+// The pull back drawn on the card (pullback.js) reports its text here too, through `noteText`,
+// since the card draws it without calling the canvas's own fillText.
 let texts = [];
+function noteText(c, t, x, y) {
+  if (c.globalAlpha > .25) {
+    const m = c.getTransform(), dpr = canvas.width / w || 1, size = parseFloat(/(\d+(?:\.\d+)?)px/.exec(c.font)?.[1] || 10), tw = c.measureText(t).width;
+    const a = c.textAlign, b = c.textBaseline, x0 = a === "center" ? x - tw / 2 : a === "right" || a === "end" ? x - tw : x;
+    const y0 = b === "middle" ? y - size / 2 : b === "top" || b === "hanging" ? y : b === "bottom" ? y - size : y - size * .8;
+    const pts = [[x0, y0], [x0 + tw, y0], [x0, y0 + size], [x0 + tw, y0 + size]].map(([px, py]) => [(m.a * px + m.c * py + m.e) / dpr, (m.b * px + m.d * py + m.f) / dpr]);
+    texts.push({ t: String(t), x0: Math.min(...pts.map(p => p[0])), x1: Math.max(...pts.map(p => p[0])), y0: Math.min(...pts.map(p => p[1])), y1: Math.max(...pts.map(p => p[1])) });
+  }
+}
 {
   const fill = ctx.fillText.bind(ctx);
   ctx.fillText = (t, x, y, most) => {
-    if (ctx.globalAlpha > .25) {
-      const m = ctx.getTransform(), dpr = canvas.width / w || 1, size = parseFloat(/(\d+(?:\.\d+)?)px/.exec(ctx.font)?.[1] || 10), tw = ctx.measureText(t).width;
-      const a = ctx.textAlign, b = ctx.textBaseline, x0 = a === "center" ? x - tw / 2 : a === "right" || a === "end" ? x - tw : x;
-      const y0 = b === "middle" ? y - size / 2 : b === "top" || b === "hanging" ? y : b === "bottom" ? y - size : y - size * .8;
-      const pts = [[x0, y0], [x0 + tw, y0], [x0, y0 + size], [x0 + tw, y0 + size]].map(([px, py]) => [(m.a * px + m.c * py + m.e) / dpr, (m.b * px + m.d * py + m.f) / dpr]);
-      texts.push({ t: String(t), x0: Math.min(...pts.map(p => p[0])), x1: Math.max(...pts.map(p => p[0])), y0: Math.min(...pts.map(p => p[1])), y1: Math.max(...pts.map(p => p[1])) });
-    }
+    noteText(ctx, t, x, y);
     return most === undefined ? fill(t, x, y) : fill(t, x, y, most);
   };
 }
+setPullBack({ text: (c, t, x, y) => noteText(c, t, x, y) });
 // What is at a point of the frame: a name or description written there, a thing in the street,
 // or, in the zoom below 8 m, a named thing itself.
 function thingAt(x, y) {
@@ -220,7 +242,16 @@ function draw() {
   // The surveys' galaxies are fetched once the frame is out past the Earth, before they are needed.
   if (lw > range.globe) far.load(redraw);
   // Each scene leaves the context as it found it; the frame always starts opaque.
-  ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over"; ctx.fillStyle = "#0c1512"; ctx.fillRect(0, 0, w, h);
+  ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over"; ctx.fillStyle = "#0c1512";
+  // Where the card draws the blurred street, a canvas under this one, this one is left clear.
+  const requestedPlace = streetGL?.ok && lw < range.globe ? placement(W, w, redSizes.short(w, h), { blur: FULL.blur }) : null;
+  // Reserve and check the skin layer before selecting full blur, including before
+  // the soft skin mask arrives. A failed layer keeps the complete existing fallback.
+  const fullBlur = FULL.blur && !!requestedPlace && !document.hidden && skinLayer.prepare();
+  if (!fullBlur) skinLayer.release();
+  const place = fullBlur ? requestedPlace : streetGL?.ok && lw < range.globe ? placement(W, w, redSizes.short(w, h)) : null;
+  streetGL?.show(!!place); if (!place) streetOnCard = false;
+  if (place) ctx.clearRect(0, 0, w, h); else ctx.fillRect(0, 0, w, h);
   ctx.save();
   seenPuppy = null; cityFound = null; listenToStreet = null;
   if (lw < range.globe) {
@@ -273,7 +304,7 @@ function draw() {
       // round, not square: it is a blur in every browser (Safari has no canvas filter), and the
       // smaller the street is drawn the less it costs. Where it starts (soft .35) it is drawn at
       // two thirds of the frame's own resolution, so the picture softens without a step.
-      const dpr = canvas.width / w, q = Math.round(dpr * clamp(1 / (1 + soft / .7), .08, 1) * 32) / 32;
+      const dpr = canvas.width / w, sharp = fullBlur, q = sharp ? dpr : Math.round(dpr * clamp(1 / (1 + soft / .7), .08, 1) * 32) / 32;
       const ow = Math.max(1, Math.round(w * q)), oh = Math.max(1, Math.round(h * q));
       // Only a device too slow to draw the blurred street inside a frame holds it, for one to
       // three frames (never where it is still nearly sharp): the sharp things in front keep the
@@ -281,18 +312,28 @@ function draw() {
       // Closer than about 8 cm the hand fills the frame but for its corners, and the camera's last
       // steps toward it leave the far street where it was on the screen: there the street is drawn
       // on every fourth frame, and closer than 5 cm on every sixth, on any device.
-      const hold = Math.max(soft > 5 ? 5 : soft > 4 ? 3 : 0, backCost > 9 && soft > 2 ? Math.min(3, Math.floor(backCost / 5)) : 0);
+      const hold = sharp ? 0 : Math.max(soft > 5 ? 5 : soft > 4 ? 3 : 0, backCost > 9 && soft > 2 ? Math.min(3, Math.floor(backCost / 5)) : 0);
       // (The camera's distance from his hand: city.js lensFor.)
       const lensD = W * Math.max(w, h * .8) / 2 / Math.tan((30 + 32 * streetLens) * Math.PI / 360) / w;
-      if (!back || !backFound || backHeld >= hold || !HOLD) {
+      if (!back || !backFound || backHeld >= hold || !HOLD || sharp) {
         const t0 = performance.now();
         back ??= document.createElement("canvas"); if (back.width !== ow || back.height !== oh) { back.width = ow; back.height = oh; }
         const b = back.getContext("2d"); b.setTransform(ow / w, 0, 0, oh / h, 0, 0); b.globalAlpha = 1; b.fillStyle = "#0c1512"; b.fillRect(0, 0, w, h);
         backFound = street(b, w, h, W, clock, 1, streetV, streetLens, barking(), soft > 2, aim(cityViews.midtown.centre), 'nopair');
-        const cost = performance.now() - t0; backCost += (cost - backCost) * (backCost ? .15 : 1); backHeld = 0; backD = lensD;
+        const cost = performance.now() - t0; backCost += (cost - backCost) * (backCost ? .15 : 1); backHeld = 0; backD = lensD; backVersion++;
       } else backHeld++;
       cityFound = soft <= 2 ? backFound : null;
       seenPuppy = cityFound && cityFound.puppy; listenToStreet = backFound.listen;
+      const grow = backHeld ? (.9 + backD) / (.9 + lensD) : 1;
+      if (place) {
+        // On the card: the same enlarging, in a shader (street-blur.js), or with the preview's lens.
+        try {
+          const fresh = !streetOnCard; streetOnCard = true;
+          if (sharp) streetGL.blur(back, backVersion, blurRadius(soft), canvas.width, canvas.height, fresh);
+          else streetGL.enlarge(back, backVersion, enlargePlan(dpr, q, w, h, back.width), grow, canvas.width, canvas.height, fresh);
+        } catch (e) { console.warn("Street blur on the card failed; drawing it in 2D", e); streetGL.fail(); redraw(); }
+      } else {
+      streetOnCard = false;
       // Enlarged with plain (bilinear) smoothing, the same in every browser and cheap on a phone's
       // graphics chip. The small picture's edges are hard, and enlarged alone they show as steps:
       // so it is laid down several times half a small pixel apart, which turns each edge into a ramp.
@@ -302,7 +343,6 @@ function draw() {
       // is near behind it (the ground at his feet and the basket, about 0.9 m beyond) and hardly
       // moves the far street. It is enlarged as that ground is, so the corners of the frame keep
       // moving with the zoom between one drawing of the street and the next.
-      const grow = backHeld ? (.9 + backD) / (.9 + lensD) : 1;
       const held = g => { if (grow < 1) g(); if (grow !== 1) { ctx.translate(w / 2, h / 2); ctx.scale(grow, grow); ctx.translate(-w / 2, -h / 2); } g(); };
       const spread = (g, gw, gh, o) => {
         g.globalAlpha = 1; g.drawImage(back, 0, 0, gw, gh);
@@ -316,6 +356,7 @@ function draw() {
         held(() => ctx.drawImage(backMid, 0, 0, w, h));
       } else held(() => spread(ctx, w, h, .5 * w / ow0));
       ctx.restore();
+      }
       // A veil, so what is in focus stands out.
       ctx.save(); ctx.globalAlpha = clamp(soft / 14, 0, .45) * (1 - .5 * daylight().day); ctx.fillStyle = "#0a120f"; ctx.fillRect(0, 0, w, h); ctx.restore();
       // The walker and his dog stay sharp: the lens is focused on his hand. They are drawn whole
@@ -328,13 +369,14 @@ function draw() {
     else if (underSkin && VOID) { ctx.fillStyle = "#ff00ff"; ctx.fillRect(0, 0, w, h); }
     // Safari keeps a canvas's memory until it is resized; give the blur's canvases up when unused.
     if (back && (streetShown || underSkin)) { back.width = back.height = 0; back = null; backFound = null; if (backMid) { backMid.width = backMid.height = 0; backMid = null; } }
-    if (W < 24) { ctx.save(); field.bee = air(ctx, w, h, W, clock, V, sound.active ? field.particles : null, poreFocus); ctx.restore(); }
+    if (W < 24) { ctx.save(); field.bee = air(ctx, w, h, W, clock, V, sound.active ? field.particles : null, poreFocus, fullBlur && place === "skin" ? skinLayer : null); ctx.restore(); }
   } else if (lw <= range.galaxy) {
-    studioScenes.field(ctx, w, h, "#10121c"); Z.beyond(0);
+    Z.beyond(0);
     // Move the focus along the disc as it comes into view. Both scenes rotate
     // about the core by the time the intergalactic view takes over.
     const galaxyWidth = 10 ** range.galaxy, focus = 1 - below(W, galaxyWidth / 5, galaxyWidth * .9);
-    Z.draw(ctx, w, h, 0, qFor(lw), null, 0, 1, 0, null, turnedView ? V : null, 1, source, focus);
+    // Through the card (pullback.js) where it draws this faster; the stars and the field go in one picture.
+    viaCard(ctx, c => { studioScenes.field(c, w, h, "#10121c"); Z.draw(c, w, h, 0, qFor(lw), null, 0, 1, 0, null, turnedView ? V : null, 1, source, focus); });
     giants(ctx, w, h, W);
   } else far.draw(ctx, w, h, W / LY, V, source);
   if (field.stars.length > 16) {
@@ -342,6 +384,11 @@ function draw() {
     field.stars.length = 16;
   }
   ctx.restore();
+  // A layer/context can fail after preparation. The surface catches its own failure
+  // without unbalancing the main context; redraw once through the complete fallback.
+  if ((fullBlur && skinLayer.failed) || (place && !streetGL?.ok)) { backFound = null; streetOnCard = false; return draw(); }
+  // Names no longer written fade out where they were (red/ink.js), instead of vanishing in a frame.
+  redInk.ghosts?.(ctx);
   // A soft vignette, the same in every scene, and a shade behind the readout in the corner.
   if (!vignette || vignette.w !== w || vignette.h !== h) {
     const c = document.createElement("canvas"); c.width = Math.ceil(w); c.height = Math.ceil(h); const g = c.getContext("2d");
@@ -355,7 +402,7 @@ function draw() {
   if (vignette.c) ctx.drawImage(vignette.c, 0, 0, w, h);
   rule(W);
   // Fading labels, and skin tiles still being painted, keep the frame drawing.
-  settling = redInk.settling() || redSizes.busy() || lightsBusy();
+  settling = redInk.settling() || redSizes.busy() || lightsBusy() || (lw > range.galaxy && far.busy());
   endLightsFrame(W);
   drawWaves();
 }
@@ -377,14 +424,28 @@ function onBack(view, W) {
   return [right, down, ahead];
 }
 // The wavelengths that fit this frame, in their strip.
-function drawWaves() { wavesMove = waves(sctx, w, stripTall, 10 ** lw, reduced ? 0 : clock); }
-let vignette = null, back = null, backMid = null, backFound = null, backCost = 0, backHeld = 0, backD = 0, cityFound = null, wavesMove = false, settling = false, stripTall = 0;
-// A ruler in the corner: a round length and how long it is at this width.
+function drawWaves() { wavesMove = waves(sctx, w, stripTall, 10 ** lw, reduced ? 0 : clock, reduced); }
+let streetOnCard = false, backVersion = 0, vignette = null, back = null, backMid = null, backFound = null, backCost = 0, backHeld = 0, backD = 0, cityFound = null, wavesMove = false, settling = false, stripTall = 0;
+// The ruler in the corner (ruler.js): round lengths, each fading out as the next shorter fades in.
 function rule(W) {
-  const want = W * Math.min(.22, 150 / w), e = 10 ** Math.floor(Math.log10(want)), len = [5, 2, 1].map(m => m * e).find(m => m <= want * 1.0001), px = len / W * w, x = 16, y = h - 18;
-  ctx.save(); ctx.strokeStyle = "#dfe8dc"; ctx.fillStyle = "#dfe8dc"; ctx.globalAlpha = .8; ctx.lineWidth = 1; ctx.beginPath();
-  ctx.moveTo(x + .5, y - 5); ctx.lineTo(x + .5, y + .5); ctx.lineTo(x + px - .5, y + .5); ctx.lineTo(x + px - .5, y - 5); ctx.stroke();
-  ctx.font = "10px ui-monospace, Consolas, monospace"; if ("letterSpacing" in ctx) ctx.letterSpacing = ".9px"; ctx.fillText(human(len).replace(/^1 (\w+)s$/, "1 $1").toUpperCase(), x + px + 8, y + 1); ctx.restore();
+  const x = 16, y = h - 18, bars = rulerBars(W, w);
+  // Where the figures and the units go: one place for all, so while two rulers cross-fade their words
+  // lie over each other (a figure ends where the unit begins, in the weighted mean of the two).
+  const ruled = bars.map(b => { const t = human(b.len).replace(/^1 (\w+)s$/, "1 $1").toUpperCase(), i = t.indexOf(" ") + 1; return { ...b, fig: (i ? t.slice(0, i - 1) : t), unit: t.slice(i) }; });
+  ctx.save(); ctx.strokeStyle = "#dfe8dc"; ctx.fillStyle = "#dfe8dc"; ctx.lineWidth = 1; ctx.lineJoin = "round";
+  ctx.font = "10px ui-monospace, Consolas, monospace"; if ("letterSpacing" in ctx) ctx.letterSpacing = ".9px";
+  let at = 0, sum = 0, fw = 0; for (const b of ruled) { at += b.a * b.px; sum += b.a; fw += b.a * ctx.measureText(b.fig).width; }
+  at = x + 8 + (sum ? at / sum : 0); fw = sum ? fw / sum : 0;
+  const word = (t, px, a, align) => {
+    ctx.textAlign = align; ctx.globalAlpha = .8 * a * .6; ctx.lineWidth = 2.6; ctx.strokeStyle = "#091210"; ctx.strokeText(t, px, y + 1);
+    ctx.globalAlpha = .8 * a; ctx.lineWidth = 1; ctx.strokeStyle = "#dfe8dc"; ctx.fillText(t, px, y + 1);
+  };
+  for (const { fig, unit, px, a } of ruled) {
+    ctx.globalAlpha = .8 * a; ctx.beginPath();
+    ctx.moveTo(x + .5, y - 5); ctx.lineTo(x + .5, y + .5); ctx.lineTo(x + px - .5, y + .5); ctx.lineTo(x + px - .5, y - 5); ctx.stroke();
+    word(fig, at + fw, a, "right"); word(unit, at + fw + 6, a, "left");
+  }
+  ctx.restore();
 }
 
 const widthText = $("#width"), powerText = document.createElement("sup"), here = $("#here"), hereNote = $("#here-note");
@@ -578,9 +639,10 @@ function frame(now) {
 }
 
 function resize() {
-  const r = canvas.getBoundingClientRect(), dpr = Math.min(1.65, devicePixelRatio || 1);
+  const r = canvas.getBoundingClientRect(), dpr = frameDensity({ dpr: devicePixelRatio || 1, width: r.width, height: r.height, full: nativeFrame, largest: typeof studioCard !== "undefined" ? studioCard.largest : 4096, touch: matchMedia("(pointer: coarse)").matches });
   if (!r.width || !r.height) return;
   if (r.width === w && r.height === h && canvas.width === Math.round(w*dpr) && canvas.height === Math.round(h*dpr)) return;
+  skinLayer.release();
   w = r.width; h = r.height; canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   stripTall = waveRoom(w).tall; strip.style.height = stripTall + "px"; strip.width = Math.round(w * dpr); strip.height = Math.round(stripTall * dpr); sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   measure(); set(lw);
@@ -601,8 +663,8 @@ for (const type of ["pointerup", "touchend", "click", "keydown"]) {
     if (e.isTrusted && !soundButton.contains(e.target)) sound.wake();
   }, { passive: true, capture: true });
 }
-document.addEventListener("visibilitychange", () => sound.visibility());
-addEventListener("pagehide", () => sound.hide());
+document.addEventListener("visibilitychange", () => { sound.visibility(); if (document.hidden) skinLayer.release(); else redraw(); });
+addEventListener("pagehide", event => { sound.hide(); if (event.persisted) skinLayer.release(); else skinLayer.dispose(); });
 addEventListener("pageshow", () => sound.restore());
 
 // The side panel with a note.
@@ -626,13 +688,16 @@ function openNote(note, label = "") {
   list.replaceChildren(...note.read.map(([text, href]) => { const li = document.createElement("li"), a = document.createElement("a"); a.href = href; a.textContent = text; a.rel = "noopener"; a.target = "_blank"; li.append(a); return li; }));
   read.hidden = !note.read.length;
   if (panel.hidden) opener = document.activeElement;
-  panel.hidden = false; requestAnimationFrame(() => panel.classList.add("open"));
+  panel.hidden = false; requestAnimationFrame(() => { if (shown === noteShown) panel.classList.add("open"); });
   panel.scrollTop = 0; $("#note-close").focus({ preventScroll: true });
   if (note.key === "moon" || note.title === "The Moon") sound.howl();
 }
 function closeNote() {
+  // Invalidate both a pending open frame and an earlier close timer. A note can
+  // be reopened before that timer fires, even if its next frame is delayed.
+  const shown = ++noteShown;
   noteModelFigure = null;
-  panel.classList.remove("open"); setTimeout(() => { if (!panel.classList.contains("open")) panel.hidden = true; }, 220);
+  panel.classList.remove("open"); setTimeout(() => { if (shown === noteShown) panel.hidden = true; }, 220);
   (opener?.isConnected ? opener : canvas).focus({ preventScroll: true });
 }
 $("#note-close").addEventListener("click", closeNote);
@@ -724,5 +789,60 @@ if (typeof pageTheme !== "undefined") pageTheme.onChange(() => {
 resize();
 if (typeof ResizeObserver !== "undefined") new ResizeObserver(resize).observe(canvas);
 else addEventListener("resize", resize);
-new IntersectionObserver(([entry]) => { inView = entry.isIntersecting; if (inView) redraw(); }, { rootMargin: "100px" }).observe(stage);
+new IntersectionObserver(([entry]) => { inView = entry.isIntersecting; if (inView) redraw(); else skinLayer.release(); }, { rootMargin: "100px" }).observe(stage);
+
+// Only tools/dev/benchmark.html asks for this hook. Ordinary visits have no benchmark API or
+// timing readbacks. The runner holds one scene still and samples this same draw(),
+// including the waves strip and the separate WebGL street layer where it is visible.
+if (benchmarkRequested) {
+  const pixel = new Uint8Array(4);
+  const visible = () => {
+    if (document.visibilityState !== "visible") throw Error("Keep the benchmark tab visible; hidden-tab samples are invalid.");
+    if (!(w > 0 && h > 0 && range)) throw Error("The scene is not ready.");
+  };
+  const status = () => ({
+    widthMeters: 10 ** lw, canvasCss: [w, h], canvasPixels: [canvas.width, canvas.height],
+    devicePixelRatio, frameDensity: canvas.width / w, card: typeof studioCard === "undefined" ? [] : studioCard.report(),
+    galaxyPositions: far.galaxyCard.bits, skinLayer: skinLayer.status(),
+    ready: !settling && (lw <= range.globe || far.galaxyCard.bits.length === 2),
+    streetLayer: streetGL?.ok && streetGL.canvas.style.display !== "none" ? "WebGL underlay" : "in main canvas",
+  });
+  globalThis.scaleBenchmark = {
+    version: 1,
+    setWidth(widthMeters) {
+      visible();
+      if (!(Number.isFinite(widthMeters) && widthMeters > 0)) throw Error("Frame width must be positive meters.");
+      benchmarkHeld = true;
+      if (frameID) cancelAnimationFrame(frameID); frameID = 0;
+      stopGesture(); flight = null; setPlaying(false); camera.reset(); turnedView = false;
+      mapView = cityViews.midtown; mapCentre = [...mapView.centre]; poreSelected = false; poreFocus = 0;
+      // Readback stalls are not ordinary animation gaps and must never choose a weak-card step.
+      pinField(0); far.galaxyCard.pin(0); streetGL?.pacer.pin(0);
+      clock = startClock(); set(Math.log10(widthMeters));
+      draw(); readout(); stage.classList.add("has-frame");
+      return status();
+    },
+    sample() {
+      visible();
+      if (!benchmarkHeld) throw Error("Choose a benchmark width first.");
+      const from = performance.now();
+      draw();
+      const scripted = performance.now();
+      // Finish every independently composited drawing buffer. A read of #view alone omits the
+      // street canvas beneath it at 50 cm and 20 cm. This is diagnostic only, never pacing.
+      ctx.getImageData(0, 0, 1, 1);
+      sctx.getImageData(0, 0, 1, 1);
+      if (streetGL?.ok && streetGL.canvas.style.display !== "none") {
+        const gl = streetGL.canvas.getContext("webgl2");
+        if (!gl || gl.isContextLost()) throw Error("The street graphics context was lost during the benchmark.");
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      }
+      const finished = performance.now();
+      return { scriptMs: scripted - from, finishedMs: finished - from };
+    },
+    warm() { visible(); if (!benchmarkHeld) throw Error("Choose a benchmark width first."); draw(); return status(); },
+    status,
+    resume() { benchmarkHeld = false; redraw(); },
+  };
+}
 wake();

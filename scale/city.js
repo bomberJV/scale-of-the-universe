@@ -21,7 +21,8 @@ import { streetDetail, passerAt, PASSERS, clearOfCamera, styleOf, coatOf, breath
 import { BASKET, drawBasket } from "./litter-basket.js";
 import { MATERIALS, wallTones, solidTones, landmarkMaterial, profileFor, makeBlock, writeBuildings, drawCrown, parcelView, roofEquipment, orderStreetScene, inkInfo } from "./architecture.js";
 import * as facadeArt from "./facades.js";
-import { drawBuildingField } from "./building-field.js";
+import { drawBuildingField, fieldUsable } from "./building-field.js";
+import { fullOn } from "./full.js";
 import { BAYS, ROWS, windowLight, tileRow, lampOf, wallPhase, lotLamp } from "./windows.js";
 import { cityActivity } from "./city-activity.js";
 import { streetVehicles, crosswalk, signalPhase, drawRouteTraffic } from "./street-traffic.js";
@@ -78,7 +79,8 @@ const COUNTIES = BOUNDARIES.counties.map(c => {
   return { ...c, rings, work: WORK.has(c.state + ' ' + c.name), centre: [e / (3 * A), n / (3 * A)] };
 });
 // A name on the map, only where no words are written yet (redInk keeps this frame's boxes).
-function put(ctx, text, x, y, align, lead = 0) {
+function put(ctx, text, x, y, align, lead = 0, mark = null) {
+  if (redInk.put) return redInk.put(ctx, text, x, y, align, lead, mark);     // fades in and out (red/ink.js)
   const tw = ctx.measureText(text).width, left = align === 'center' ? x - tw / 2 : x, box = [left - 4 - lead, y - 8, tw + 8 + lead, 16];
   if (!redInk.free(...box)) return false;
   redInk.take(...box); ctx.fillText(text, x, y); return true;
@@ -817,7 +819,10 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
 
     // Cull the whole block, including the tallest ordinary roof, before queuing its lots.
     // Its roof still projects correctly when the visitor is looking straight down.
-    const horizon = Math.max(2.4 * W, 2000);
+    // Lots stop being drawn, fading into the haze, at 2.4 frame widths (2 km at least). ?full=lod
+    // draws every lot out to the island's end (12 km), where the card has them: its boxes cost a
+    // tenth of what the quads did. The painter's own fallback keeps the short horizon.
+    const horizon = Math.max(2.4 * W, fullOn('lod') && fieldUsable() ? 12000 : 2000);
     // At city scale the 3D stock dissolves into the mapped streets only after
     // individual frontages approach a pixel. The closest buildings stay solid.
     const localBuildings = below(W, 35000, 85000);
@@ -1292,7 +1297,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       if(!tier.faces[k]) continue;
       const j=(k+1)%4, a=tier.base[k], b=tier.base[j], c=tier.roof[k];
       const localFloor=3.6*F/Math.max(NEAR,Math.min(a[2],b[2],c[2],tier.roof[j][2]));
-      if(localFloor<3)continue;
+      if(localFloor<3 && !meshDrawn)continue;
       const finish=ease((localFloor-6)/11)*t.shape;
       const point=(s,z)=>[a[0]+(b[0]-a[0])*s+(c[0]-a[0])*z,a[1]+(b[1]-a[1])*s+(c[1]-a[1])*z,a[2]+(b[2]-a[2])*s+(c[2]-a[2])*z];
       const length=k%2 ? site.h : site.w;
@@ -1326,10 +1331,13 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
   function facade(t,b,top,material,detail) {
     const {base,roof,faces}=b;
     const storey=3.6*F/Math.max(NEAR,Math.min(...base.map(p=>p[2]),...roof.map(p=>p[2])));
-    if(storey<3)return;
+    if(storey<3 && !meshDrawn)return;
     // The lit windows: as bright as the mesh has them where it takes the lot over (building-field.js).
     const lampGlow=windowGlow*lightsOn*lotLamp(t.key), lampFade=meshDrawn ? t.shade : ease((storey-3)/3)*t.shade*detail;
-    const fade=ease((storey-3)/3)*t.shade*detail, paths=[new Path2D(),new Path2D(),new Path2D()], dim=new Path2D(), unlit=new Path2D(), signs=[], glazing=glassW>.003, walls=[];
+    // Where the mesh beyond has them at every size: every window of a lot the painter
+    // draws is drawn as itself (no repeating tile, no 3-pixel cut), as strong as the mesh's.
+    const everyWindow=meshDrawn;
+    const fade=ease((storey-3)/3)*t.shade*detail, winFade=everyWindow ? t.shade : fade, paths=[new Path2D(),new Path2D(),new Path2D()], dim=new Path2D(), unlit=new Path2D(), signs=[], glazing=glassW>.003, walls=[];
     for (let k = 0; k < 4; k++) {
       if (!faces[k]) continue;
       const j = (k + 1) % 4, A = base[k], S = base[j], T = roof[k], Lw = k % 2 ? t.bh : t.bw, nb = Math.max(1, Math.floor(Lw / 4)), nf = Math.floor(top / 3.6);
@@ -1344,7 +1352,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       };
       // How big a storey is at this wall's nearest corner decides how its windows are drawn.
       const close = 3.6 * F / Math.max(NEAR, Math.min(A[2], S[2], T[2], roof[j][2]));
-      if (close < 16 && inFront && close * nb * nf / 3 >= 60) {
+      if (close < 16 && inFront && close * nb * nf / 3 >= 60 && !everyWindow) {
         const [bayPhase, floorPhase] = wallPhase(t.key, k), off = bayPhase * 4, lift = floorPhase * 3.6;
         const a = alpha * t.shade;
         wallWindows(ctx, w, h, p, Lw, top, off, lift, [['glass', a * glassW], ['dim', a * windowGlow * darkW], ['lamp', a * lampGlow]], t.style);
@@ -1407,8 +1415,8 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       walls.push([k, [A, S, roof[j], T], ease((close-6)/11)*t.shape]);
     }
     // By day every pane is glass holding the sky; at night the unlit ones are dark and the lit ones glow.
-    if(glazing){ctx.globalAlpha=alpha*fade*glassW;ctx.fillStyle=GLASS_DAY;ctx.fill(unlit);ctx.fill(dim);paths.forEach(p=>ctx.fill(p));}
-    if(darkW>.003){ctx.globalAlpha=alpha*fade*.8*darkW;ctx.fillStyle=material.dim;ctx.fill(dim);}
+    if(glazing){ctx.globalAlpha=alpha*winFade*glassW;ctx.fillStyle=GLASS_DAY;ctx.fill(unlit);ctx.fill(dim);paths.forEach(p=>ctx.fill(p));}
+    if(darkW>.003){ctx.globalAlpha=alpha*winFade*.8*darkW;ctx.fillStyle=material.dim;ctx.fill(dim);}
     paths.forEach((path,i)=>{ctx.globalAlpha=alpha*lampFade*lampGlow;ctx.fillStyle=material.lamps[i];ctx.fill(path);});
     // The painted walls (facades.js): the night version, the day one over it as the Sun comes up;
     // then the daylight on each wall, from the Sun's direction; then the screens, which make their
@@ -1470,15 +1478,16 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       const [u, v, bw, bh] = span(x0, x1, inset), inks = solid(tone(side)); inks[4] = solid(tone(top))[4];
       const b = box(u, v, bw, bh, z1 * H, inks, opacity, z0 * H); if (!main && b) main = b;
     }
-    if (T.bands && main?.front) for (const [x0, x1, z0, z1, k] of T.bands) {
+    // (Each quad is cut where it passes behind the lens, so a car whose body crosses the near plane keeps its glass and lights.)
+    if (T.bands && main) for (const [x0, x1, z0, z1, k] of T.bands) {
       const [u, v, bw, bh] = span(x0, x1, -.004), c = [[u, v], [u + bw, v], [u + bw, v + bh], [u, v + bh]], faces = [cv < v, cu > u + bw, cv > v + bh, cu < u];
       ctx.globalAlpha = alpha * opacity; ctx.fillStyle = litInk(tone(k), t.sunlit);
-      for (let f = 0; f < 4; f++) if (faces[f]) { const g = (f + 1) % 4, q = [at(...c[f], z0 * H), at(...c[g], z0 * H), at(...c[g], z1 * H), at(...c[f], z1 * H)]; if (q.some(p => p[2] < NEAR)) continue; ctx.beginPath(); q.map(scr).forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath(); ctx.fill(); }
+      for (let f = 0; f < 4; f++) if (faces[f]) { const g = (f + 1) % 4, q = [at(...c[f], z0 * H), at(...c[g], z0 * H), at(...c[g], z1 * H), at(...c[f], z1 * H)]; ctx.beginPath(); if (path(q)) ctx.fill(); }
     }
     pick = null;
     // Rear lights, bright when waiting at the light.
     const [u, v, bw, bh] = span(0, 1, 0), corners = [[u, v], [u + bw, v], [u + bw, v + bh], [u, v + bh]], back = along ? (d > 0 ? 0 : 2) : (d > 0 ? 3 : 1), faces = [cv < v, cu > u + bw, cv > v + bh, cu < u];
-    if (faces[back] && main?.front) {
+    if (faces[back] && main) {
       const A = corners[back], B = corners[(back + 1) % 4], r = Math.max(.8, .12 * F / Math.max(NEAR, main.base[back][2]));
       // Tail lights on after dark (by day the lens's own red), brake lights whenever it waits.
       ctx.fillStyle = t.stopped ? '#ff3b30' : mixInk(litInk('#7a2622', t.sunlit), '#a8302a', lightsOn);
@@ -1573,7 +1582,7 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
       ctx.globalAlpha = alpha * a * (kind === 'state' ? .9 : .8); ctx.fillStyle = ink[kind];
       ctx.font = kind === 'state' ? '600 11px ui-monospace, Consolas, monospace' : kind === 'water' ? 'italic 11px Georgia, serif' : '10px ui-monospace, Consolas, monospace';
       if ('letterSpacing' in ctx) ctx.letterSpacing = kind === 'state' ? '3px' : kind === 'water' ? '.5px' : '1.2px';
-      if (kind === 'city') { ctx.textAlign = 'left'; if (put(ctx, text.toUpperCase(), x + 7, y, 'left', 9)) { ctx.beginPath(); ctx.arc(x, y, 2.2, 0, TAU); ctx.fill(); } ctx.textAlign = 'center'; }
+      if (kind === 'city') { ctx.textAlign = 'left'; if (put(ctx, text.toUpperCase(), x + 7, y, 'left', 9, [-7, 2.2]) && !redInk.put) { ctx.beginPath(); ctx.arc(x, y, 2.2, 0, TAU); ctx.fill(); } ctx.textAlign = 'center'; }
       else put(ctx, kind === 'water' ? text : text.toUpperCase(), x, y, 'center');
     }
     // The counties Brandon works in, named outside New York City (whose boroughs are named already).
@@ -1592,14 +1601,16 @@ export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false
     const p = view(...point,0);
     if (p[2] <= NEAR) continue;
     const [x,y] = scr(p);
-    if (x < 4 || x > w-4 || y < 4 || y > h-4) continue;
-    ctx.save(); ctx.globalAlpha = alpha*districts; ctx.fillStyle = '#f4dea5';
+    const inside = ease(Math.min(x - 4, w - 4 - x, y - 4, h - 4 - y) / 16);     // the dot fades in over the frame's last 16 pixels (it used to appear whole at the edge)
+    if (inside < .02) continue;
+    ctx.save(); ctx.globalAlpha = alpha*districts*inside; ctx.fillStyle = '#f4dea5';
     ctx.beginPath(); ctx.arc(x,y,2,0,TAU); ctx.fill(); ctx.restore();
     objects.push([x-9,y-9,x+9,y+9,name]); label(p,name,districts);
   }
   for (const L of LANDMARKS) {
     const a = band(L.from, L.to); if (a < .02) continue;
-    const top = view(L.e, L.n, L.tall && W < 6e3 ? L.tall : 0); if (top[2] < NEAR) continue;
+    const top = view(L.e, L.n, (L.tall || 0) * below(W, 4e3, 9e3));   // the dot comes down from the roof to the ground over a stretch of zoom (it used to jump at 6 km)
+    if (top[2] < NEAR) continue;
     const [x, y] = scr(top); if (x < -40 || x > w + 40 || y < -40 || y > h + 40) continue;
     ctx.save(); ctx.globalAlpha = alpha * a; ctx.strokeStyle = '#c4fa79'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.arc(x, y, 3.2, 0, TAU); ctx.stroke(); ctx.restore();
     objects.push([x - 9, y - 9, x + 9, y + 9, L.name]);

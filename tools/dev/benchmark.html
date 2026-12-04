@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Scale of the Universe — device benchmark</title>
+  <style>
+    :root { color-scheme:dark; font:16px/1.5 system-ui,sans-serif; color:#e6eee6; background:#0c1512; }
+    body { max-width:1050px; margin:40px auto; padding:0 22px 50px; }
+    h1 { font-size:clamp(24px,4vw,38px); line-height:1.2; margin-bottom:12px; }
+    h2 { font-size:20px; margin-top:28px; }
+    p { max-width:820px; }
+    .muted { color:#afc1b7; } .controls { display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin:24px 0; }
+    button,select { border:1px solid #53685c; background:#15281e; color:inherit; border-radius:6px; font:inherit; padding:10px 16px; }
+    button { cursor:pointer; } button:disabled { opacity:.45; cursor:default; }
+    #start { background:#c4f0a3; color:#102010; border-color:#c4f0a3; font-weight:650; }
+    #status { padding:14px 16px; border:1px solid #344a3d; border-radius:6px; white-space:pre-wrap; }
+    #frame { position:fixed; inset:0; width:100%; height:100%; border:0; z-index:10; background:#0c1512; }
+    #running { position:fixed; z-index:11; top:8px; right:8px; max-width:calc(100vw - 36px); padding:9px 12px; background:#07100fed; border:1px solid #769782; border-radius:6px; font-size:13px; }
+    #running button { font-size:13px; padding:4px 9px; margin-left:10px; }
+    table { width:100%; border-collapse:collapse; font-size:14px; font-variant-numeric:tabular-nums; }
+    th,td { text-align:left; padding:9px 10px; border-bottom:1px solid #344a3d; }
+    th { color:#c4f0a3; } .table-wrap { overflow:auto; }
+    textarea { box-sizing:border-box; width:100%; min-height:170px; background:#07100f; color:#d8eadb; border:1px solid #344a3d; border-radius:6px; padding:10px; font:12px/1.45 ui-monospace,monospace; }
+    [hidden] { display:none !important; } a { color:#c4f0a3; }
+  </style>
+  <script src="benchmark.js" defer></script>
+</head>
+<body>
+  <h1>Scale of the Universe<br>Device benchmark</h1>
+  <p>Compare the default picture, <code>?full=all</code>, and the 2D fallback on this device at six exact frame widths. This development tool uses the same drawing code as the explorer.</p>
+  <p class="muted">Plug the laptop into power, use the same power setting for comparisons, and keep this tab visible. The scene fills the window during the run. Results stay in this browser until you copy or save them.</p>
+  <div class="controls">
+    <label for="entry">Scene:</label>
+    <select id="entry"><option value="index">Normal page</option><option value="phone">Self-contained phone preview</option></select>
+    <button id="start">Run all comparisons</button>
+    <button id="copy" disabled>Copy JSON</button>
+    <button id="download" disabled>Save JSON</button>
+  </div>
+  <p id="status" role="status">Ready. Two rounds compare 100 million light-years, 1 billion light-years, 1 km, 5 km, 50 cm and 20 cm.</p>
+  <section id="results" hidden>
+    <h2>Results</h2>
+    <p id="device" class="muted"></p>
+    <div class="table-wrap"><table><thead><tr><th>Picture</th><th>Frame width</th><th>Script median</th><th>Finished median</th><th>Finished p90</th><th>Samples</th></tr></thead><tbody id="rows"></tbody></table></div>
+    <h2>Raw result</h2>
+    <textarea id="json" readonly aria-label="Benchmark result JSON"></textarea>
+  </section>
+  <h2>What the numbers mean</h2>
+  <p><b>Script</b> is the time spent calling the scene's drawing code. <b>Finished</b> includes synchronous completion of the main canvas, the wavelength strip and the separate WebGL street layer when visible. It measures finished drawing buffers, not the browser's final composition, screen refresh, input latency or frames per second.</p>
+  <p class="muted">The camera, traffic clock and daylight are fixed. Every scene warms up before sampling. Each mode runs twice, in reverse order on the second round. Quality pacing is pinned at level 0 so diagnostic pixel reads cannot choose a lower detail setting. The JSON includes raw samples, viewport, density, rendering status and limits. This tool refuses known software renderers; a software browser is useful for correctness checks but cannot establish this device's graphics performance.</p>
+  <iframe id="frame" title="Benchmark scene" hidden></iframe>
+  <div id="running" hidden><span id="progress"></span><button id="cancel">Stop</button></div>
+</body>
+</html>

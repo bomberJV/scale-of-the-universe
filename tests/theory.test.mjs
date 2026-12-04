@@ -92,3 +92,21 @@ test('wave and force figures track the frame width without replacing their canva
     assert.ok(seesaw.children[0].pen.text.includes('heavy N'));
   } finally { delete globalThis.document; }
 });
+
+test('the reference radius hands over to the next one through shares that change a little at a time', () => {
+  for (const side of [260, 348, 520, 880]) {
+    let before = null;
+    for (let power=-17.6; power >= -34.40; power-=.0155) {         // one quarter of a slider unit
+      const now = sizes.referencesAt(10**power,THEORY_RADII,side), total = now.reduce((t,e) => t+e.w, 0);
+      assert.ok(Math.abs(total-1) < 1e-9 && now.every(e => e.w > 0), "shares at 10^"+power.toFixed(3)+" side "+side+": "+JSON.stringify(now.map(e => e.w)));
+      if (before) {
+        const keys = new Set([...before,...now].map(e => e.m));
+        for (const m of keys) {
+          const a = before.find(e => e.m===m)?.w ?? 0, b = now.find(e => e.m===m)?.w ?? 0;
+          assert.ok(Math.abs(a-b) < .3, 'the share of '+m.figure+' changes by '+(b-a).toFixed(2)+' at 10^'+power.toFixed(3)+' (side '+side+')');
+        }
+      }
+      before = now;
+    }
+  }
+});

@@ -1,0 +1,21 @@
+// Verify the generated preview preserves the page's configuration and script order.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const root = path.resolve(__dirname, '../..');
+const source = fs.readFileSync(path.join(root, 'scale/index.html'), 'utf8');
+const preview = fs.readFileSync(process.argv[2] || path.join(root, 'scale/phone.html'), 'utf8');
+assert.equal(preview.match(/<html\b[^>]*>/)[0], source.match(/<html\b[^>]*>/)[0], 'Preview must retain page defaults and full=all exclusions');
+const expected = [...source.matchAll(/<script\b[^>]*\bsrc="([^"]+)"[^>]*>/g)].map(match => match[1]);
+const scripts = [...preview.matchAll(/<script data-preview-source="([^"]+)">([\s\S]*?)<\/script>/g)];
+assert.deepEqual(scripts.map(match => match[1]), expected, 'Classic scripts must run in the source order before app.js');
+for (const [, file, code] of scripts) new vm.Script(code, { filename: file });
+assert.equal((preview.match(/<script\b[^>]*\bsrc=/g) || []).length, 0, 'Preview scripts are embedded');
+assert.equal((preview.match(/<link\b[^>]*rel="stylesheet"/g) || []).length, 0, 'Preview styles are embedded');
+const names = fs.readdirSync(path.join(root, 'scale')).filter(name => name.endsWith('.js'));
+for (const name of names) assert.ok(preview.includes(JSON.stringify('./' + name) + ':function(require,exports)'), `Preview includes ${name}`);
+assert.ok(preview.includes(":'../home/stars-deep/';"), 'Deep stars load from the same revision');
+const captions = text => [...text.matchAll(/<figcaption>([\s\S]*?)<\/figcaption>/g)].map(match => match[1]);
+assert.deepEqual(captions(preview), captions(source), 'Preview still captions match the page');
+console.log(`Phone preview contract passed: ${scripts.length} scripts, ${names.length} modules, matching defaults, exclusions and captions.`);

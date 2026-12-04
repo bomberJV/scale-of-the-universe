@@ -13,8 +13,12 @@ const redInk = (() => {
   // A size for the words that follow, as a share of the usual (the zoom writes a big thing's
   // name bigger than a small one's); in steps of a twentieth, so a name grows without jitter.
   let K = 1;
+  // The scale page asks for `gentle` (a name never changes size in visible steps, appears from
+  // nothing and fades out where it loses its place); red's film keeps its own way.
+  let GENTLE = false;
+  const gentle = on => { GENTLE = !!on; };
   function scale(s = 1) {
-    const k = Math.round(clamp(s, .8, 1.8) * 20) / 20; if (k === K) return; K = k;
+    const k = GENTLE ? Math.round(clamp(s, .8, 1.8) * 200) / 200 : Math.round(clamp(s, .8, 1.8) * 20) / 20; if (k === K) return; K = k;
     FONT = (10 * k).toFixed(1) + 'px ui-monospace, Consolas, monospace'; LINE = 16 * k; PX = 8 * k; PY = 3 * k;
   }
   const INK = '#f2f1e7', DIM = '#a9b7ae', SOFT = '#c3d1c5', PLATE = '#091210', LEADER = '#d9efd7', ACCENT = '#c4fa79';
@@ -30,21 +34,86 @@ const redInk = (() => {
 
   // What is written in this frame, so later words keep off earlier ones: boxes as x, y, w, h.
   const MAX = 320, taken = new Float32Array(MAX * 4);
-  let count = 0, footUsed = 0, headUsed = 0, now = 0, frames = 0, fading = false;
-  function begin() { count = 0; footUsed = 0; headUsed = 0; now = performance.now(); frames++; fading = false; }
+  let count = 0, footUsed = 0, headUsed = 0, now = 0, before = 0, frames = 0, fading = false;
+  function begin() { count = 0; footUsed = 0; headUsed = 0; before = now || performance.now(); now = performance.now(); frames++; fading = false; }
   // Whether a name is still fading in, so the scene asks for another frame.
   const settling = () => fading;
   // Words never cover words: a name that finds no free place is not written. So that names do
   // not jump about or blink, each keeps the place it had while that stays free, and fades in
   // over a quarter of a second when it comes back. Kept per text.
   const kept = new Map();
+  // What a name remembers (its place, its fade) is kept under all its lines on the scale page, so two
+  // names that begin alike (the Nitrogen-14 nucleus in the atom and in its own frame, a quark's note
+  // and its name) do not take over each other's fade and place.
+  const keyOf = lines => GENTLE && lines.length > 1 ? lines.join('\n') : lines[0];
   function keptOf(key) {
     let k = kept.get(key);
-    if (!k) { if (kept.size > 800) kept.clear(); k = { at: 0, since: now, last: frames }; kept.set(key, k); }
-    if (frames - k.last > 3) k.since = now;                         // not written for a frame or two (a scene may begin twice a frame)
+    if (!k) { if (kept.size > 800) kept.clear(); k = { at: 0, last: -9, f: 0, kind: 0, drawn: -1, t: 0, A: 0, lines: null, tw: 0, strong: 1, L: 0, Y: 0, ax: 0, ay: 0, tone: SOFT, align: 'left', font: '', base: 'alphabetic', mark: null }; kept.set(key, k); }
     return k;
   }
-  function shown(k) { k.last = frames; const a = Math.min(1, .15 + (now - k.since) / 260); if (a < 1) fading = true; return a; }
+  // How far a name has faded in. It starts at .15 and takes a quarter of a second, but never more
+  // than a third of that in one frame, so a slow frame does not make it a jump. A name written last
+  // frame goes on from its level; one that was fading out (ghosts, below) picks up from where it
+  // had got to, instead of starting again or jumping to full.
+  function shown(k) {
+    if (k.last === frames) return k.f;
+    const step = Math.min((now - before) / 260, .34);
+    let f;
+    if (k.last === frames - 1) f = Math.min(1, k.f + step);
+    else { const u = (now - k.t) / GHOST, f0 = k.kind && u < 1 ? k.f * (1 - ease(u)) : 0; f = Math.min(1, Math.max(.15, f0) + step * .25); }
+    k.last = frames; k.f = f; if (f < 1) fading = true; return f;
+  }
+  // On the scale page a name never brightens or dims faster than over about a fifth of a second, however
+  // fast the zoom moves the thing it names (some names came up or went in three steps of the slider).
+  function level(k, a) {
+    if (!GENTLE) return a;
+    // A temporarily displaced label may still be visible as a ghost when it finds room
+    // again. Continue from that visible opacity, even after several missing draw calls.
+    const previous = k.lvlAt === frames - 1 ? k.lvl : k.kind && now - k.t < GHOST ? k.A * (1 - ease((now - k.t) / GHOST)) : null;
+    if (previous !== null) { const up = Math.min((now - before) / 260, .34) * 1.4; if (a > previous + up) { a = previous + up; fading = true; } else if (a < previous - up) { a = previous - up; fading = true; } }
+    k.lvl = a; k.lvlAt = frames; return a;
+  }
+  // A name whose point or place jumps far in one frame (another thing has taken its name, or the place
+  // it kept was taken) slides there from where it was, over about a fifth of a second: the jump is
+  // taken into an offset that dies away. Ordinary tracking, a few pixels a frame, passes untouched.
+  const JUMP = 70;
+  function absorb(k, ax, ay, L, Y) {
+    let s = k.ab; const t = [ax, ay, L, Y];
+    if (!s || (frames - k.abAt > 2 && !(k.kind && now - k.t < GHOST))) s = k.ab = { t, o: [0, 0, 0, 0] };
+    else {
+      const dec = Math.exp(-Math.max(0, now - before) / 90);
+      for (const [i, j] of [[0, 1], [2, 3]]) {
+        if (Math.hypot(t[i] - s.t[i], t[j] - s.t[j]) > JUMP) { s.o[i] += s.t[i] - t[i]; s.o[j] += s.t[j] - t[j]; }
+        s.o[i] *= dec; s.o[j] *= dec;
+      }
+      s.t = t;
+    }
+    k.abAt = frames;
+    if (Math.abs(s.o[0]) + Math.abs(s.o[1]) + Math.abs(s.o[2]) + Math.abs(s.o[3]) > 1) fading = true;
+    return [ax + s.o[0], ay + s.o[1], L + s.o[2], Y + s.o[3]];
+  }
+  // A name that is no longer written (no free place, or it left the picture) does not vanish in a
+  // frame: it stays where it was and fades out over a fifth of a second. The page calls ghosts()
+  // once everything else of the frame is drawn. A name that comes back first gets its level back.
+  const GHOST = 220, ease = x => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+  function ghosts(ctx) {
+    for (const k of kept.values()) {
+      if (!k.kind || k.drawn === frames) continue;
+      const u = (now - k.t) / GHOST;
+      if (u >= 1) { k.kind = 0; continue; }
+      const a = k.A * (1 - ease(u)); if (a < .01) { k.kind = 0; continue; }
+      if (k.inline === frames) continue;                                   // it is already fading out where it lost its place (ghost, below)
+      const was = K; if (k.K && k.K !== K) scale(k.K);   // at the size it was written, not at the one of the words that happen to follow
+      fading = true; ctx.save(); style(ctx);
+      if (k.kind === 1) {
+        const BX = k.L - PX, end = k.L < k.ax ? BX + k.tw + 2 * PX : BX;
+        leader(ctx, k.ax, k.ay, end + (k.L < k.ax ? 8 : -8), k.Y, end, a); dot(ctx, k.ax, k.ay, a); lines_(ctx, k.lines, k.L, k.Y, a, k.strong, k.tw);
+      } else if (k.kind === 4) lines_(ctx, k.lines, k.L, k.Y, a, k.strong, k.tw, k.plain);
+      else if (k.kind === 3) { ctx.font = k.font; ctx.textAlign = k.align; ctx.textBaseline = k.base; ctx.globalAlpha = a; ctx.fillStyle = k.tone; ctx.fillText(k.lines[0], k.L, k.Y); if (k.mark) { ctx.beginPath(); ctx.arc(k.L + k.mark[0], k.Y, k.mark[1], 0, TAU); ctx.fill(); } }
+      else { ctx.textAlign = k.align; ctx.globalAlpha = a; ctx.fillStyle = k.tone; ctx.fillText(k.lines[0], k.L, k.Y); }
+      ctx.restore(); if (K !== was) scale(was);
+    }
+  }
   function take(x, y, w, h) { if (count >= MAX) return; const o = count++ * 4; taken[o] = x; taken[o + 1] = y; taken[o + 2] = w; taken[o + 3] = h; }
   function free(x, y, w, h) {
     for (let i = 0; i < count; i++) { const o = i * 4; if (x < taken[o] + taken[o + 2] && taken[o] < x + w && y < taken[o + 1] + taken[o + 3] && taken[o + 1] < y + h) return false; }
@@ -137,9 +206,25 @@ const redInk = (() => {
     let left = align === 'center' ? x - tw / 2 : x;
     if (within) left = clamp(left, 10 + PX, within - 10 - PX - tw);
     const bx = left - PX, by = y - LINE / 2 - PY, bw = tw + 2 * PX, bh = plateH(lines.length);
-    if (avoid && !free(bx, by, bw, bh)) { ctx.restore(); return false; }
-    const k = avoid ? keptOf(lines[0]) : null;
-    take(bx, by, bw, bh); lines_(ctx, lines, left, y, alpha * (k ? shown(k) : 1), strong, tw, plain); ctx.restore(); return true;
+    if (avoid && !free(bx, by, bw, bh)) { if (GENTLE) ghost(ctx, keptOf(keyOf(lines)), alpha); ctx.restore(); return false; }
+    const k = avoid ? keptOf(keyOf(lines)) : null;
+    take(bx, by, bw, bh); const a = k ? level(k, alpha * shown(k)) : alpha;
+    const [, , dl, dy] = k && GENTLE ? absorb(k, 0, 0, left, y) : [0, 0, left, y];
+    if (k && GENTLE) { k.ghost = { lines, left: dl, y: dy, strong, tw, plain, a, ax: NaN }; k.lost = undefined; }
+    if (k && GENTLE) { k.kind = 4; k.K = K; k.drawn = frames; k.t = now; k.A = a; k.lines = lines; k.L = dl; k.Y = dy; k.tw = tw; k.strong = strong; k.plain = plain; }
+    lines_(ctx, lines, dl, dy, a, strong, tw, plain); ctx.restore(); return true;
+  }
+  // A name that has just lost its place (another name has the room, or the frame's edge has taken
+  // it) fades out where it stood over a fifth of a second instead of vanishing in a frame. It
+  // takes no room, so what has taken its place is not moved by it. Expects style(ctx) and ctx.save().
+  function ghost(ctx, k, alpha) {
+    const g = k.ghost; if (!g || frames - k.seen > 3 && frames - k.last > 3) return;
+    if (k.lost === undefined) k.lost = now;
+    const u = (now - k.lost) / 200; if (u >= 1 || alpha < .02) { k.ghost = null; return; }
+    fading = true; k.inline = frames;
+    const a = g.a * (1 - u);
+    if (g.ax === g.ax) { leader(ctx, g.ax, g.ay, g.end, g.y, g.plate, a); dot(ctx, g.ax, g.ay, a); }
+    lines_(ctx, g.lines, g.left, g.y, a, g.strong, g.tw, g.plain);
   }
   // A name for a point on the picture (ax, ay): a dot, a leader and the words on a plate beside
   // it, up and to the right where there is room, else in the next free place round it. Within
@@ -151,7 +236,7 @@ const redInk = (() => {
     if (alpha < .02) return true;
     ctx.save(); style(ctx);
     reach *= K; rise *= K;
-    const m = 10, lines = fitted(ctx, capsAll(words), roomIn(w, m)), tw = widest(ctx, lines), bw = tw + 2 * PX, bh = plateH(lines.length), Kept = keptOf(lines[0]);
+    const m = 10, lines = fitted(ctx, capsAll(words), roomIn(w, m)), tw = widest(ctx, lines), bw = tw + 2 * PX, bh = plateH(lines.length), Kept = keptOf(keyOf(lines));
     for (let n = 0; n < PLACES.length; n++) {
       const k = (Kept.at + n) % PLACES.length, [sx, sy, far] = PLACES[k], left = clamp(sx > 0 ? ax + reach * far + PX : ax - reach * far - PX - tw, m + PX, w - m - PX - tw);
       const y = clamp(ay + sy * rise * far, room.top + LINE / 2 + PY, h - room.bottom - bh + LINE / 2 + PY);
@@ -160,16 +245,19 @@ const redInk = (() => {
       take(bx, by, bw, bh);
       // A name that has to change sides (another name has taken its place, or the frame's edge
       // has) glides to its new place over a fifth of a second: it used to jump there in a frame.
-      const ox = left - ax, oy = y - ay, was = Kept.seen !== undefined && frames - Kept.seen <= 3; let gx = 0, gy = 0;
+      const ox = left - ax, oy = y - ay, was = Kept.seen !== undefined && (frames - Kept.seen <= 3 || (Kept.kind === 1 && now - Kept.t < GHOST)); let gx = 0, gy = 0;
       if (was && Kept.at !== k) { Kept.fromX = Kept.dx; Kept.fromY = Kept.dy; Kept.moved = now; }
       if (was && Kept.moved !== undefined && now - Kept.moved < 220) { const u = (now - Kept.moved) / 220, e = 1 - u * u * (3 - 2 * u); gx = (Kept.fromX - ox) * e; gy = (Kept.fromY - oy) * e; fading = true; }
       Kept.at = k; Kept.dx = ox + gx; Kept.dy = oy + gy; Kept.seen = frames;
-      const L = left + gx, Y = y + gy, BX = L - PX;
-      const a = alpha * shown(Kept), end = L < ax ? BX + bw : BX;         // the plate's near side
-      leader(ctx, ax, ay, end + (L < ax ? 8 : -8), Y, end, a); dot(ctx, ax, ay, a);
+      const [bax, bay, L, Y] = GENTLE ? absorb(Kept, ax, ay, left + gx, y + gy) : [ax, ay, left + gx, y + gy], BX = L - PX;
+      const a = level(Kept, alpha * shown(Kept)), end = L < bax ? BX + bw : BX;         // the plate's near side
+      if (GENTLE) { Kept.ghost = { lines, left: L, y: Y, strong, tw, plain: false, a, ax: bax, ay: bay, end: end + (L < bax ? 8 : -8), plate: end }; Kept.lost = undefined; }
+      leader(ctx, bax, bay, end + (L < bax ? 8 : -8), Y, end, a); dot(ctx, bax, bay, a);
       lines_(ctx, lines, L, Y, a, strong, tw);
+      Kept.kind = 1; Kept.K = K; Kept.drawn = frames; Kept.t = now; Kept.A = a; Kept.lines = lines; Kept.tw = tw; Kept.strong = strong; Kept.L = L; Kept.Y = Y; Kept.ax = bax; Kept.ay = bay;
       ctx.restore(); return true;
     }
+    if (GENTLE) ghost(ctx, Kept, alpha);
     ctx.restore(); return false;
   }
   // A name in a column beside the picture (the engine apart): a leader from the part's dot to
@@ -205,10 +293,25 @@ const redInk = (() => {
     if (keep) {
       const tw = measure(ctx, t), left = align === 'center' ? x - tw / 2 : align === 'right' ? x - tw : x;
       if (!free(left - 4, y - LINE / 2, tw + 8, LINE)) { ctx.restore(); return; }
-      take(left - 4, y - LINE / 2, tw + 8, LINE); alpha *= shown(keptOf(t));
+      const k = keptOf(t); take(left - 4, y - LINE / 2, tw + 8, LINE); alpha *= shown(k);
+      k.kind = 2; k.K = K; k.drawn = frames; k.t = now; k.A = alpha; k.lines = k.lines && k.lines[0] === t ? k.lines : [t]; k.L = x; k.Y = y; k.tone = tone; k.align = align;
     }
     ctx.globalAlpha = alpha; ctx.fillStyle = tone; ctx.fillText(t, x, y);
     ctx.restore();
+  }
+  // A name a scene writes in its own style (the map's place names, in the font, color and opacity the scene
+  // has set): written only where no words are yet, faded in over a quarter of a second, and faded out where
+  // it was when it finds no room or its scene stops writing it. `lead` is room kept for a dot to its left.
+  function put(ctx, text, x, y, align, lead = 0, mark = null) {
+    const tw = ctx.measureText(text).width, left = align === 'center' ? x - tw / 2 : align === 'right' ? x - tw : x;
+    if (!free(left - 4 - lead, y - 8, tw + 8 + lead, 16)) return false;
+    take(left - 4 - lead, y - 8, tw + 8 + lead, 16);
+    const k = keptOf('\u0001' + text + (lead ? '+' : '')), f = shown(k), a = ctx.globalAlpha * f;
+    k.kind = 3; k.drawn = frames; k.t = now; k.A = a; k.lines = k.lines && k.lines[0] === text ? k.lines : [text]; k.L = x; k.Y = y; k.tone = ctx.fillStyle; k.align = ctx.textAlign; k.font = ctx.font; k.base = ctx.textBaseline;
+    k.mark = mark;
+    const keep = ctx.globalAlpha; ctx.globalAlpha = a; ctx.fillText(text, x, y);
+    if (mark) { ctx.beginPath(); ctx.arc(x + mark[0], y, mark[1], 0, TAU); ctx.fill(); }
+    ctx.globalAlpha = keep; return true;
   }
   // A measured figure on a dimension line, centred on x, y.
   const figureLines = new Map();
@@ -242,6 +345,6 @@ const redInk = (() => {
     out = { lines, strong: strongOut }; wrapMemo.set(key, out); return out;
   }
 
-  return { FONT, LINE, PX, PY, scale, links, opens, whole, INK, DIM, SOFT, PLATE, LEADER, ACCENT, PLATE_ALPHA, LEADER_ALPHA, room, fit, margin, begin, settling, take, free, caps, style, measure,
-    block, tag, aside, caption, note, figure, figureWidth, dot, leader };
+  return { FONT, LINE, PX, PY, scale, gentle, links, opens, whole, INK, DIM, SOFT, PLATE, LEADER, ACCENT, PLATE_ALPHA, LEADER_ALPHA, room, fit, margin, begin, settling, take, free, caps, style, measure,
+    block, tag, aside, caption, note, figure, figureWidth, dot, leader, ghosts, put };
 })();

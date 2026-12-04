@@ -215,7 +215,7 @@ test('each device draws as many stars as it can, found by timing it', () => {
   // device's own drawing is timed.
   assert.match(journey, /const budget=10,pixel=new Uint8Array\(4\),sets=\[\];/);
   assert.match(journey, /gl\.readPixels\(0,0,1,1,gl\.RGBA,gl\.UNSIGNED_BYTE,pixel\);samples\.push\(performance\.now\(\)-from\);/);
-  assert.match(journey, /if\(cost>budget&&have>1\)\{unload\(sets\.pop\(\)\);growing=false;/);
+  assert.match(journey, /if\(cost>budget&&have>1\)\{retire\(sets\.pop\(\)\);growing=false;/);
   assert.match(journey, /else if\(cost>budget&&drawn>least\)drawn=Math\.max\(least,Math\.floor\(drawn\*budget\/cost\)\);/);
   // More sets only where the screen has the pixels to show them: its density squared.
   assert.match(journey, /const sharp=Math\.hypot\(t\.a,t\.b\);/);
@@ -267,7 +267,7 @@ test('the arms are as broad as arms are in visible light, with a narrow line of 
   for (const lane of m.lanes) assert.ok(lane.broad >= lane.width, `${lane.of}: ${lane.broad} < ${lane.width}`);
   // The light along them is bright and broad, the strongest along the young line.
   assert.match(journey, /const broad=\[\[4\.6,/);
-  assert.match(journey, /g\.lineWidth=lane\.broad\*wide/);
+  assert.match(journey, /(?:g|ctx)\.lineWidth=lane\.broad\*wide/);
   assert.match(journey, /g\.globalAlpha=Math\.min\(1,haze\/hazeFull\)/);
 });
 
@@ -293,4 +293,12 @@ test('twinkling is a look, off for anyone who asks for less motion, and it moves
   // A frame drawn only to twinkle does not fade labels in or out.
   assert.match(journey, /twinkling=setTimeout\(\(\)=>\{if\(frame===at\)\{twinkling=0;quiet=true;wake\(\)\}else twinkleLater\(\)\},40\)/);
   assert.match(journey, /step=quiet\?0:clamp\(/);
+});
+
+test('a ring name slides by the time that has really passed, not by the frames drawn', () => {
+  // Frames drawn in one instant (a slider firing several events between two screen updates) used to give
+  // a fifth of the slide each: a name raced along its ring at several times its speed limit.
+  assert.match(journey, /spent=quiet\?0:clamp\(\(now-lastTime\)\/260,0,\.34\)/);
+  assert.match(journey, /most=390\*spent\/pixels;/);
+  assert.match(journey, /on\.u\+=Math\.max\(-most,Math\.min\(most,d\*Math\.min\(1,spent\*2\.2\)\)\);/);
 });

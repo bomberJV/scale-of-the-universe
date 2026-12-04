@@ -14,6 +14,8 @@ export function prepareBoroughMap(redraw) {
   if (started || typeof Image === 'undefined' || Date.now() < retryAfter) return;
   started = true;
   const image = new Image();
+  // Maps may be redirected to a CDN; their pixels are also read by night lights.
+  image.crossOrigin = 'anonymous';
   image.onload = () => { map = image; redraw(); };
   image.onerror = () => { started = false; retryAfter = Date.now() + 30000; };
   image.src = new URL('./borough-map.webp', import.meta.url).href;

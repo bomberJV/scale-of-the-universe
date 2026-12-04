@@ -24,7 +24,7 @@ function stubBrowser() {
   });
   const storage = { getItem: () => null, setItem() {}, removeItem() {} };
   Object.assign(globalThis, {
-    window: globalThis,
+    window: globalThis, location: { search: "", hash: "", href: "http://localhost/scale/" },
     document: any(),
     matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
     requestAnimationFrame: () => 0,
@@ -71,6 +71,7 @@ test('the page loads the homepage scripts from home/', () => {
 
 test('the homepage scripts run, and every scene module loads after them', async () => {
   stubBrowser();
+  { const d = globalThis.document; globalThis.document = new Proxy({}, { get: (_, k) => (k === 'currentScript' ? null : d[k]) }); }  // home/journey.js reads currentScript.src
   for (const src of classic) {
     vm.runInThisContext(fs.readFileSync(path.join(page, src), 'utf8'), { filename: src });
   }

@@ -1,8 +1,8 @@
-import { MATERIALS, storeyVertices, solidTones, crownGeometry, crownInks } from './architecture.js';
+import { MATERIALS, solidTones, fullWindowTones, crownInks } from './architecture.js';
+import { wallRows, paletteRows, INSTANCE, addInstances, looseFaces } from './building-pack.js';
 import { albedoOf, GLASS_DAY, HAZE_M, hexRgb } from './daylight.js';
-import { BAYS, ROWS, LIT_CUT, wallPhase, lampStep, windowTexels } from './windows.js';
+import { BAYS, ROWS, LIT_CUT, windowTexels } from './windows.js';
 
-const wallRows=MATERIALS.length*5, paletteRows=wallRows+crownInks.length;
 // The palette's columns: 25 distance tones of the night palette, then the material's daylight
 // color (daylight.js), with the share of the wall its windows take in the alpha; then its three
 // lamps (architecture.js MATERIALS lamps; the first one's alpha says whether it is lit like a home,
@@ -18,25 +18,55 @@ const LAMP_MEAN=[0,1,2].map(i=>[1,3,5].map(j=>(MATERIALS.reduce((t,m)=>t+parseIn
 // its place among the wall's windows (windows.js): bays along the wall from its first corner,
 // storeys up from the foot of its setback, then packed whole numbers, the tile's phase across and
 // up, the lot's lamp step and its height; and the wall's bays and the storeys that have windows.
-const vertexSource = `
-attribute vec4 parcel, lot, win;
+// Two ways in to the same vertex shader. A named tower's faces come as quads with a vertex each
+// (parcel: x, y, z and the palette row, negative for a named tower; lot: its footprint; win: the
+// distance along the wall in bays, the height up it in storeys, the packed phase, and the limits).
+// Every other lot comes as a record a tier (building-pack.js, INSTANCE numbers), and the 20
+// vertices of the tier's four walls and roof are worked out here: face f, vertex j of its four.
+const looseInputs = `layout(location=0) in vec4 parcel_in;
+layout(location=1) in vec4 lot_in;
+layout(location=2) in vec4 win_in;`;
+const looseMain = `void main() { place(parcel_in, lot_in, win_in); }`;
+const instanceInputs = `layout(location=0) in vec4 footprint;
+layout(location=1) in vec4 rect;
+layout(location=2) in vec4 span;
+layout(location=3) in vec4 tier;
+layout(location=4) in vec4 phase;
+layout(location=5) in vec4 limit;`;
+const instanceMain = `void main() {
+  int f=gl_VertexID/4, j=gl_VertexID-4*f;
+  vec4 parcel, win;
+  if(f==4) {
+    parcel=vec4((j==1||j==2)?rect.z:rect.x,j>1?rect.w:rect.y,span.y,tier.y+4.);
+    win=vec4(0.,0.,2048.*tier.z,0.);
+  } else {
+    int c=(j==0||j==3)?f:(f+1)%4;
+    bool up=j>=2;
+    float ph=f==0?phase.x:f==1?phase.y:f==2?phase.z:phase.w, lm=f==0?limit.x:f==1?limit.y:f==2?limit.z:limit.w;
+    parcel=vec4((c==1||c==2)?rect.z:rect.x,c>1?rect.w:rect.y,up?span.y:span.x,tier.y+float(f));
+    win=vec4((j==1||j==2)?((f%2==1)?span.w:span.z):0.,up?tier.x:0.,ph+128.*tier.w+2048.*tier.z,lm);
+  }
+  place(parcel,footprint,win);
+}`;
+const vertexSource = instanced => `#version 300 es
+${instanced ? instanceInputs : looseInputs}
 uniform vec3 U,V,Z,origin;
 uniform vec2 lens, eye;
 uniform float near, focal, horizon, cut;
-varying lowp vec3 tint;
-varying lowp float haze;
-varying highp float height;
-varying mediump float storeyPx, wall;
-varying lowp vec3 albedo, light, shade;
-varying lowp float nearness;
-varying highp vec4 cell;
-varying mediump vec4 lim;
-varying lowp vec4 lamp;
-varying mediump vec2 panes;
+out lowp vec3 tint;
+out lowp float haze;
+out highp float height;
+out mediump float storeyPx, wall;
+out lowp vec3 albedo, light, shade;
+out lowp float nearness;
+out highp vec4 cell;
+out mediump vec4 lim;
+out lowp vec4 lamp;
+out mediump vec2 panes;
 uniform sampler2D palette;
 uniform float hazeRange, hazeShare;
 uniform vec3 faceLight[5], faceShade[5];
-void main() {
+void place(vec4 parcel, vec4 lot, vec4 win) {
   float top=floor(win.z/2048.);
   // The lot's nearest corner: nearer than the cut, the painter draws it (city.js).
   float closest=origin.z+U.z*lot.x+V.z*lot.y+min(0.,U.z*lot.z)+min(0.,V.z*lot.w)+min(0.,Z.z*top);
@@ -53,10 +83,10 @@ void main() {
   lim=vec4(mod(win.w,256.),floor(win.w/65536.),mod(floor(win.w/256.),256.),.5+.5*mod(floor(win.z/128.),16.)/7.);
   storeyPx=floorPx;
   float row=(material+.5)/${paletteRows}.;
-  tint=texture2D(palette,vec2(tone*25./${COLUMNS}.,row)).rgb;
-  albedo=texture2D(palette,vec2(25.5/${COLUMNS}.,row)).rgb;
-  lamp=texture2D(palette,vec2(${LAMPS}.5/${COLUMNS}.,row));
-  panes=texture2D(palette,vec2(${PANE}.5/${COLUMNS}.,row)).rg;
+  tint=texture(palette,vec2(tone*25./${COLUMNS}.,row)).rgb;
+  albedo=texture(palette,vec2(25.5/${COLUMNS}.,row)).rgb;
+  lamp=texture(palette,vec2(${LAMPS}.5/${COLUMNS}.,row));
+  panes=texture(palette,vec2(${PANE}.5/${COLUMNS}.,row)).rg;
   // The Sun and the sky on this face (daylight.js); a crown's facets take the walls' average.
   light=material<${MATERIALS.length * 5}. ? (side<.5 ? faceLight[0] : side<1.5 ? faceLight[1] : side<2.5 ? faceLight[2] : side<3.5 ? faceLight[3] : faceLight[4])
     : .25*(faceLight[0]+faceLight[1]+faceLight[2]+faceLight[3]);
@@ -65,7 +95,8 @@ void main() {
   // The air's haze by distance (daylight.js haze).
   nearness=.85*(1.-exp(-length(p)*hazeShare/hazeRange));
   haze=parcel.w<0. ? 1. : 1.-smoothstep(.80,1.04,distance(parcel.xy,eye)/horizon);
-}`;
+}
+${instanced ? instanceMain : looseMain}`;
 // By day each face is its material lit by the Sun and the sky (daylight.js, faceLight), its windows
 // dark glass holding the sky, with the air's haze over the far ones; at night the walls darken to
 // about two-fifths of the palette and the windows carry the light; in twilight the two add.
@@ -79,60 +110,71 @@ void main() {
 // stays the same as the windows shrink. Lit glass far smaller than a pixel outshines its share of
 // it (glare in the eye or the camera), so below a few pixels a storey the light is drawn up to
 // twice its area's worth. glow fades them with the zoom and the twilight (city.js).
-const fragmentSource = derivatives => `${derivatives ? '#extension GL_OES_standard_derivatives : enable' : ''}
-#ifdef GL_FRAGMENT_PRECISION_HIGH
+const fragmentSource = `#version 300 es
 precision highp float;
-#else
-precision mediump float;
-#endif
-varying lowp vec3 tint;
-varying lowp float haze;
-varying float height;
-varying float storeyPx, wall;
-varying lowp vec3 albedo, light, shade;
-varying lowp float nearness;
-varying vec4 cell, lim;
-varying lowp vec4 lamp;
-varying vec2 panes;
+in lowp vec3 tint;
+in lowp float haze;
+in float height;
+in float storeyPx, wall;
+in lowp vec3 albedo, light, shade;
+in lowp float nearness;
+in vec4 cell, lim;
+in lowp vec4 lamp;
+in vec2 panes;
 uniform float glow, day, dpr;
 uniform vec3 nightK, hazeColor, glass;
 uniform vec2 canyon;
 uniform sampler2D windows, cells;
+out vec4 fragColor;
 void main() {
   // The lower floors are out of the Sun in the streets' canyons (daylight.js canyonSun).
   vec3 sun=wall>.5 ? mix(shade,light,smoothstep(canyon.x,canyon.x+canyon.y,height)) : light;
   vec3 lit=albedo*sun;
-  if(wall>.5) lit=mix(lit,glass*sun,.75*panes.x*panes.y*smoothstep(1.2,3.6,storeyPx));
-  vec3 color=mix(lit,hazeColor,nearness)+tint*nightK;
-  if(glow>0. && wall>.5 && lim.x>.5 && lim.z>lim.y) {
-    vec2 c=cell.xy;
-    ${derivatives ? 'vec2 fw=max(fwidth(c),vec2(.001));' : 'vec2 fw=vec2(.9,1.)/max(.01,storeyPx*dpr);'}
-    // Whole bays along the wall, and the storeys with windows (not the shops'), over the pixel.
-    float inside=clamp(min(c.x,lim.x-c.x)/fw.x+.5,0.,1.)*clamp(min(c.y-lim.y,lim.z-c.y)/fw.y+.5,0.,1.);
+  // A wall's windows over this pixel: the share of it each lamp covers (at night), and the share
+  // all the panes cover (by day too), whole bays along the wall and the storeys
+  // with windows (not the shops') only.
+  vec2 c=cell.xy, fw=vec2(.001), pw=panes;
+  float inside=0., px=1., cover=0.;
+  vec4 share=vec4(0.);
+  bool windowed=wall>.5 && lim.x>.5 && lim.z>lim.y && true;
+  if(windowed) {
+    fw=max(fwidth(c),vec2(.001));
+    inside=clamp(min(c.x,lim.x-c.x)/fw.x+.5,0.,1.)*clamp(min(c.y-lim.y,lim.z-c.y)/fw.y+.5,0.,1.);
     if(inside>0.) {
-      vec2 pw=panes, tile=vec2(${BAYS}.,${ROWS}.);
-      float px=1./max(fw.x,fw.y);
+      vec2 tile=vec2(${BAYS}.,${ROWS}.);
+      px=1./max(fw.x,fw.y);
       // Down to a pixel a window: the panes of the (at most) two by two windows the pixel touches,
       // each its own lamp, by how much of the pixel each pane covers.
-      vec4 share=vec4(0.);
       if(px>.8) {
         vec2 a=c-.5*fw, k=floor(a), e=.5-.5*pw;
         vec2 w0=max(min(a+fw,k+e+pw)-max(a,k+e),0.)/fw, w1=max(min(a+fw,k+1.+e+pw)-max(a,k+1.+e),0.)/fw;
         vec2 at=(k+cell.zw+.5)/tile, dx=vec2(1./tile.x,0.), dy=vec2(0.,1./tile.y);
-        share=texture2D(cells,at)*w0.x*w0.y+texture2D(cells,at+dx)*w1.x*w0.y
-          +texture2D(cells,at+dy)*w0.x*w1.y+texture2D(cells,at+dx+dy)*w1.x*w1.y;
+        if(glow>0.) share=texture(cells,at)*w0.x*w0.y+texture(cells,at+dx)*w1.x*w0.y
+          +texture(cells,at+dy)*w0.x*w1.y+texture(cells,at+dx+dy)*w1.x*w1.y;
+        cover=w0.x*w0.y+w1.x*w0.y+w0.x*w1.y+w1.x*w1.y;
       }
       // Smaller: the windows' average over the pixel, from the tile's mipmaps.
-      if(px<1.25) share=mix(texture2D(windows,(c+cell.zw)/tile)*pw.x*pw.y,share,smoothstep(.8,1.25,px));
-      // The warm lamp is the material's own (its alpha: lit like a home); the others are much the
-      // same in every material (architecture.js MATERIALS lamps), so their average.
-      float warm=share.b+lamp.a*share.a;
-      vec3 emit=lamp.rgb*warm+vec3(${LAMP_MEAN[1]})*share.g+vec3(${LAMP_MEAN[2]})*share.r;
-      float g=glow*lim.w*inside*(1.-.6*nearness);
-      color=color*(1.-g*(warm+share.g+share.r))+g*(2.-smoothstep(1.,4.,px))*emit;
+      if(px<1.25) {
+        if(glow>0.) share=mix(texture(windows,(c+cell.zw)/tile)*pw.x*pw.y,share,smoothstep(.8,1.25,px));
+        cover=mix(pw.x*pw.y,cover,smoothstep(.8,1.25,px));
+      }
     }
   }
-  gl_FragColor=vec4(color*haze,haze);
+  // By day the panes are glass holding the sky. Said as the average of the wall's panes, they
+  // are in at every size: each pixel has the panes it covers (down to their average where they are
+  // smaller than it), and from a storey of 2.4 pixels to 1 they give way to that average, so
+  // they never pop in or out (the painter draws the same panes up close, city.js facade()).
+  if(wall>.5) lit=mix(lit,glass*sun,.75*mix(panes.x*panes.y,cover*inside,smoothstep(1.,2.4,storeyPx)));
+  vec3 color=mix(lit,hazeColor,nearness)+tint*nightK;
+  if(glow>0. && windowed && inside>0.) {
+    // The warm lamp is the material's own (its alpha: lit like a home); the others are much the
+    // same in every material (architecture.js MATERIALS lamps), so their average.
+    float warm=share.b+lamp.a*share.a;
+    vec3 emit=lamp.rgb*warm+vec3(${LAMP_MEAN[1]})*share.g+vec3(${LAMP_MEAN[2]})*share.r;
+    float g=glow*lim.w*inside*(1.-.6*nearness);
+    color=color*(1.-g*(warm+share.g+share.r))+g*(2.-smoothstep(1.,4.,px))*emit;
+  }
+  fragColor=vec4(color*haze,haze);
 }
 `;
 const rgb = hex => [1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
@@ -144,7 +186,7 @@ if(typeof pageTheme!=='undefined')pageTheme.onChange(()=>themeRevision++);
 function uploadPalette(gl,texture) {
   const values=new Uint8Array(COLUMNS*paletteRows*4);
   for(let style=0;style<MATERIALS.length;style++)for(let bin=0;bin<25;bin++){
-    const tones=solidTones({style},36*bin/24);
+    const tones=fullWindowTones({style},36*bin/24);
     for(let face=0;face<5;face++){
       const offset=4*((style*5+face)*COLUMNS+bin);
       const ink=typeof pageTheme==='undefined'?tones[face]:pageTheme.tint(tones[face]);
@@ -166,32 +208,51 @@ function uploadPalette(gl,texture) {
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,COLUMNS,paletteRows,0,gl.RGBA,gl.UNSIGNED_BYTE,values);
 }
-let state, failed=false;
+let state, failed=false, lostContext=false;
+// The distant blocks are drawn on the graphics card (hub #533): WebGL 2 through the site's shared
+// module (gpu/card.js), which says no where the card is switched off (?gpu=off, ?city=2d), is not
+// there, or would draw in software; the painter draws every lot then (city.js), with its own
+// compromises. Where the phone build has no shared module the context is asked for directly.
+function context(canvas) {
+  const options={alpha:true,antialias:true,depth:true,premultipliedAlpha:true,preserveDrawingBuffer:false,powerPreference:'low-power'};
+  const lost=()=>{lostContext=true;failed=true;state=null;canvas.width=canvas.height=0;release();};
+  const restored=()=>{if(lostContext){lostContext=false;failed=false;}};
+  if(typeof studioCard!=='undefined')return studioCard.context(canvas,{name:'city',options,lost,restored});
+  const gl=canvas.getContext('webgl2',options);
+  if(gl){
+    canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();lost();});
+    canvas.addEventListener('webglcontextrestored',restored);
+  }
+  return gl;
+}
 function make() {
   const canvas=document.createElement('canvas');
-  const gl=canvas.getContext('webgl',{alpha:true,antialias:true,depth:true,premultipliedAlpha:true,
-    preserveDrawingBuffer:false,powerPreference:'low-power'});
+  const gl=context(canvas);
   if (!gl) return null;
-  canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();failed=true;state=null;canvas.width=canvas.height=0;release();});
   function shader(kind,source) {
     const object=gl.createShader(kind); gl.shaderSource(object,source); gl.compileShader(object);
     if (!gl.getShaderParameter(object,gl.COMPILE_STATUS)) throw Error('Building shader did not compile');
     return object;
   }
-  // Pixel footprints for the panes' edges; every phone's WebGL has them, and without them the
-  // storey's size on screen stands in.
-  const derivatives=Boolean(gl.getExtension('OES_standard_derivatives'));
-  const program=gl.createProgram();
-  gl.attachShader(program,shader(gl.VERTEX_SHADER,vertexSource)); gl.attachShader(program,shader(gl.FRAGMENT_SHADER,fragmentSource(derivatives)));
-  gl.linkProgram(program); if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error('Building program did not link');
-  gl.useProgram(program);
-  const attributes=['parcel','lot','win'].map(n=>gl.getAttribLocation(program,n));
-  for(const a of attributes)if(a>=0)gl.enableVertexAttribArray(a);
+  // The same fragment shader with each way in (looseInputs, instanceInputs).
+  const names=['U','V','Z','origin','near','focal','lens','eye','horizon','cut','dpr','glow','day','nightK','hazeColor','glass','faceLight','faceShade','canyon','hazeRange','hazeShare'];
+  const fragment=shader(gl.FRAGMENT_SHADER,fragmentSource);
+  function program(instanced) {
+    const program=gl.createProgram();
+    gl.attachShader(program,shader(gl.VERTEX_SHADER,vertexSource(instanced))); gl.attachShader(program,fragment);
+    gl.linkProgram(program); if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error('Building program did not link');
+    gl.useProgram(program);
+    gl.uniform1i(gl.getUniformLocation(program,'palette'),0);
+    gl.uniform1i(gl.getUniformLocation(program,'windows'),1);
+    gl.uniform1i(gl.getUniformLocation(program,'cells'),2);
+    return {program,uniforms:Object.fromEntries(names.map(n=>[n,gl.getUniformLocation(program,n)]))};
+  }
+  const loose=program(false), boxes=program(true);
   gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.clearColor(0,0,0,0);
-  const uniforms=Object.fromEntries(['U','V','Z','origin','near','focal','lens','eye','horizon','cut','dpr','glow','day','nightK','hazeColor','glass','faceLight','faceShade','canyon','hazeRange','hazeShare'].map(n=>[n,gl.getUniformLocation(program,n)]));
-  gl.uniform1i(gl.getUniformLocation(program,'palette'),0);
-  gl.uniform1i(gl.getUniformLocation(program,'windows'),1);
-  gl.uniform1i(gl.getUniformLocation(program,'cells'),2);
+  // The twenty vertices of a tier (five faces of four) as indices, in a buffer of their own.
+  const corners=new Uint8Array(30);
+  for(let f=0;f<5;f++)corners.set([0,1,2,0,2,3].map(n=>4*f+n),6*f);
+  const tierIndex=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,tierIndex);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,corners,gl.STATIC_DRAW);
   // The window tile (windows.js), 8 by 16 texels: once with its mipmaps, for the average, and
   // once read texel by texel, for each window. Under 2 kB in all.
   const tile=(unit,filter)=>{
@@ -208,54 +269,44 @@ function make() {
   const aniso=gl.getExtension('EXT_texture_filter_anisotropic')||gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic');
   if(aniso)gl.texParameterf(gl.TEXTURE_2D,aniso.TEXTURE_MAX_ANISOTROPY_EXT,Math.min(4,gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
   gl.activeTexture(gl.TEXTURE0);
-  return {canvas,gl,uniforms,attributes,texture:gl.createTexture(),revision:-1,chunks:new Map(),bytes:0};
+  return {canvas,gl,loose,boxes,tierIndex,texture:gl.createTexture(),revision:-1,chunks:new Map(),bytes:0,
+    clock:typeof studioCard!=='undefined'&&studioCard.perf?studioCard.timer(gl):null};
 }
+// A region's lots on the card: the unnamed ones as a record a tier (building-pack.js), which the
+// vertex shader raises into boxes, and the named towers' faces (crowns, antennas) as quads. Each
+// set keeps its own vertex array object, so drawing it is one bind.
 function upload(gl,blocks) {
-  const faces=[];
+  const records=[],faces=[];
   for(const block of blocks)for(const lot of block.plots) {
-    const height=Math.ceil(lot.tip||lot.top), box=[lot.u,lot.v,lot.bw,lot.bh], step=lampStep(lot.key);
-    // win for a face without windows: only the lot's height, for the cut.
-    const bare=Array.from({length:16},(_,i)=>i%4===2?2048*height:0);
-    function face(points,material,windows=bare) {
-      if(points.length===3)points=[...points,points[2]];
-      faces.push({points,ink:lot.name ? -1-material : material,box,windows});
-    }
-    // Each wall's windows as the painter lays them (city.js facade and upperWindows).
-    let tier=0;
-    storeyVertices(lot,(side,...points)=>{
-      if(side===4){face(points,lot.style*5+side);tier++;return;}
-      const z0=points[0][2], z1=points[2][2], length=Math.hypot(points[1][0]-points[0][0],points[1][1]-points[0][1]);
-      const [across,up]=wallPhase(lot.key,side), storeys=(z1-z0)/3.6;
-      const bays=tier ? Math.floor(length/4) : Math.max(1,Math.floor(length/4));
-      const first=tier ? 0 : 1, last=tier ? (z1-z0>4 ? Math.floor(storeys) : 0) : Math.floor(z1/3.6);
-      const packed=across+8*((up+(tier ? Math.floor(z0/3.6) : 0))%16)+128*step+2048*height, limits=bays+256*last+65536*first;
-      const along=[0,length/4,length/4,0], rise=[0,0,storeys,storeys];
-      face(points,lot.style*5+side,along.flatMap((s,i)=>[s,rise[i],packed,limits]));
-    });
-    if(!lot.name)continue;
-    const antenna=crownGeometry(lot,(u,v,z)=>[u,v,z],(points,ink)=>face(points,wallRows+crownInks.indexOf(ink)));
-    if(lot.tip>antenna) {
-      const u=lot.u+lot.bw/2,v=lot.v+lot.bh/2,r=1.1;
-      const base=[[u-r,v-r],[u+r,v-r],[u+r,v+r],[u-r,v+r]];
-      for(let i=0;i<4;i++){
-        const a=base[i], b=base[(i+1)%4];
-        face([[...a,antenna],[...b,antenna],[...b,lot.tip],[...a,lot.tip]],paletteRows-1);
+    if(lot.name)looseFaces(lot,faces); else addInstances(lot,records);
+  }
+  const mesh={bytes:0,drawn:0,used:0,boxes:null,loose:null};
+  if(records.length) {
+    const data=Float32Array.from(records),buffer=gl.createBuffer(),vao=gl.createVertexArray();
+    gl.bindVertexArray(vao);gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW);
+    for(let i=0;i<6;i++){gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,4,gl.FLOAT,false,INSTANCE*4,16*i);gl.vertexAttribDivisor(i,1);}
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,state.tierIndex);
+    mesh.boxes={vao,buffer,count:records.length/INSTANCE};mesh.bytes+=data.byteLength;
+  }
+  if(faces.length) {
+    const vertices=new Float32Array(faces.length*4*12),indices=new Uint16Array(faces.length*6);
+    for(let i=0;i<faces.length;i++){
+      const {points,ink,box,windows}=faces[i], first=i*4;
+      for(let j=0;j<4;j++){
+        const offset=(first+j)*12;
+        vertices.set(points[j],offset);vertices[offset+3]=ink;
+        vertices.set(box,offset+4);vertices.set(windows.slice(4*j,4*j+4),offset+8);
       }
+      indices.set([first,first+1,first+2,first,first+2,first+3],i*6);
     }
+    const buffer=gl.createBuffer(),index=gl.createBuffer(),vao=gl.createVertexArray();
+    gl.bindVertexArray(vao);gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,index);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,indices,gl.STATIC_DRAW);
+    for(let i=0;i<3;i++){gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,4,gl.FLOAT,false,48,16*i);}
+    mesh.loose={vao,buffer,index,count:indices.length};mesh.bytes+=vertices.byteLength+indices.byteLength;
   }
-  const vertices=new Float32Array(faces.length*4*12),indices=new Uint16Array(faces.length*6);
-  for(let i=0;i<faces.length;i++){
-    const {points,ink,box,windows}=faces[i], first=i*4;
-    for(let j=0;j<4;j++){
-      const offset=(first+j)*12;
-      vertices.set(points[j],offset);vertices[offset+3]=ink;
-      vertices.set(box,offset+4);vertices.set(windows.slice(4*j,4*j+4),offset+8);
-    }
-    indices.set([first,first+1,first+2,first,first+2,first+3],i*6);
-  }
-  const buffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.STATIC_DRAW);
-  const index=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,index);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,indices,gl.STATIC_DRAW);
-  return {buffer,index,count:indices.length,bytes:vertices.byteLength+indices.byteLength,drawn:0,used:0};
+  gl.bindVertexArray(null);
+  return mesh;
 }
 
 // The picture is kept between frames. Rendering it and copying it out of WebGL on every frame was
@@ -276,6 +327,27 @@ function upload(gl,blocks) {
 // BUDGET: bytes of meshes kept on the GPU whether or not they are in use (see trim).
 const SLIP=.4, GUARD=4, TONE=1/1024, BUDGET=12e6;
 let kept=null, copy=null, pen=null, needWas=0, used=0, idle=0, drawn=0;
+// A weak card: the steps studioCard.pacer takes (by the gaps between the frames this draws in)
+// are the pixels a CSS pixel the blocks are rendered at, 1.5 at most (see render), then 1, then
+// two thirds. A good card never leaves the first.
+const CAPS=[1.5,1,.66];
+let cap=CAPS[0], lastNeed=0, rebuilt=false;
+const pacing=typeof studioCard!=='undefined'?studioCard.pacer({steps:['1 pixel a pixel','two thirds'],onStep(level){cap=CAPS[level];}}):null;
+if(typeof studioCard!=='undefined')studioCard.surface('city',()=>({on:Boolean(state)&&!failed,why:!studioCard.wanted('city')?'switched off':failed?(lostContext?'context lost':'no card'):'not drawn yet',
+  level:pacing.level,step:pacing.step,typical:pacing.info.typical,ms:state?.clock?.ms,density:lastNeed}));
+/** For tests, or trying a weaker card's steps by hand: fixes the step (0 is the default) and stops the check. */
+export function pinField(level){if(pacing)pacing.pin(level);}
+/** Whether the card can draw the blocks (making its context if it has not been asked yet). */
+export function fieldUsable() {
+  if(failed)return false;
+  try {
+    state ??= make();
+    if(state && !state.gl.isContextLost())return true;
+  } catch { /* falls to the painter */ }
+  failed=true;release();return false;
+}
+/** For tests: the bytes of building meshes kept on the card. */
+export const fieldBytes=()=>state?.bytes??0;
 const plans=new Map(), live=[], shown=[], fit=[1,0,0];
 const pa=new Float64Array(36), pb=new Float64Array(36);
 
@@ -301,15 +373,17 @@ export function drawBuildingField(ctx,w,h,frame,regions,alpha,painted) {
   }
 }
 function drawRegions(ctx,w,h,frame,regions,alpha,painted) {
+  if(pacing)pacing.take();
   // The mesh is drawn at the canvas's own resolution, up to 1.5 pixels a CSS pixel.
-  const scale=ctx.canvas.width/w,need=Math.min(1.5,scale),rising=needWas>0&&need>needWas*1.0001;
-  needWas=need;used=performance.now();
+  const scale=ctx.canvas.width/w,need=Math.min(cap,scale),rising=needWas>0&&need>needWas*1.0001;
+  needWas=lastNeed=need;used=performance.now();rebuilt=false;
   if(!idle)idle=setTimeout(rest,3000);
   const note=globalThis.SCALE_FIELD_LOG;
   const why=kept ? stale(kept,frame,w,h,need,regions,painted) || slip(kept,frame,w,h,scale) : 'first';
   if(!why && globalThis.SCALE_FIELD_CACHE!==false && !(pen.isContextLost && pen.isContextLost())){
     if(note)note('kept',kept.error);
     paint(ctx,w,h,kept,fit,alpha);
+    if(pacing)pacing.frame(false);
     return;
   }
   if(note)note(why||'fresh',kept?kept.error:0);
@@ -323,6 +397,7 @@ function drawRegions(ctx,w,h,frame,regions,alpha,painted) {
     paint(ctx,w,h,direct,fit,alpha,state.canvas);
   }
   else paint(ctx,w,h,kept,fit,alpha);
+  if(pacing)pacing.frame(rebuilt);
 }
 // A picture's rectangle (CSS pixels from the middle of the frame) drawn where the camera has it now.
 function paint(ctx,w,h,p,[a,bx,by],alpha,source=copy) {
@@ -443,7 +518,7 @@ function slip(k,frame,w,h,scale) {
 // Renders the lots beyond the cut and copies the picture into the 2D canvas it is kept in.
 // Returns what was rendered and how: the camera, the light, and the picture's rectangle.
 function render(w,h,frame,need,rising) {
-  const {canvas,gl,uniforms,attributes,texture,chunks}=state;
+  const {canvas,gl,texture,chunks}=state;
   // While the canvas it is drawn into is growing (the street coming back into focus), render with
   // room to spare, so the picture serves the next sizes too.
   const res=rising?Math.min(1.5,need*1.3):need;
@@ -460,29 +535,46 @@ function render(w,h,frame,need,rising) {
   if(ex<=sx||ey<=sy)return null;
   const up=n=>Math.min(Math.ceil(n/64)*64,4096),cw=up(ex-sx),ch=up(ey-sy);
   // (Each of a WebGL canvas's sizes that changes reallocates its buffers: set only those that do.)
-  if(canvas.width<cw||canvas.height<ch||canvas.width*canvas.height>2.2*cw*ch){if(canvas.width!==cw)canvas.width=cw;if(canvas.height!==ch)canvas.height=ch;}
+  if(canvas.width<cw||canvas.height<ch||canvas.width*canvas.height>2.2*cw*ch){if(canvas.width!==cw)canvas.width=cw;if(canvas.height!==ch)canvas.height=ch;rebuilt=true;}
   if(state.revision!==themeRevision){ uploadPalette(gl,texture);state.revision=themeRevision; }
   gl.viewport(-sx,canvas.height-(H-sy),W,H);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
-  gl.uniform3fv(uniforms.U,frame.gridU); gl.uniform3fv(uniforms.V,frame.gridV); gl.uniform3fv(uniforms.Z,frame.gridZ); gl.uniform3fv(uniforms.origin,frame.origin);
-  gl.uniform2f(uniforms.lens,2*frame.focal/(w+2*gx),2*frame.focal/(h+2*gy)); gl.uniform1f(uniforms.near,frame.near);
-  gl.uniform1f(uniforms.cut,frame.cut??0);gl.uniform1f(uniforms.dpr,kx);
-  gl.uniform1f(uniforms.focal,frame.focal);gl.uniform1f(uniforms.horizon,frame.horizon);gl.uniform1f(uniforms.glow,frame.glow??0);gl.uniform2f(uniforms.eye,frame.eye[0],frame.eye[1]);
   // The light now (daylight.js), as city.js passes it.
   const L=frame.light;
-  gl.uniform1f(uniforms.day,L.day);gl.uniform3fv(uniforms.nightK,L.nightK);gl.uniform3fv(uniforms.hazeColor,L.haze);
-  gl.uniform3fv(uniforms.glass,GLASS);gl.uniform3fv(uniforms.faceLight,L.faces);gl.uniform3fv(uniforms.faceShade,L.shadeFaces);gl.uniform2f(uniforms.canyon,L.canyon[0],L.canyon[1]);gl.uniform1f(uniforms.hazeRange,HAZE_M);gl.uniform1f(uniforms.hazeShare,frame.hazeShare??1);
+  for(const {program,uniforms} of [state.boxes,state.loose]) {
+    gl.useProgram(program);
+    gl.uniform3fv(uniforms.U,frame.gridU); gl.uniform3fv(uniforms.V,frame.gridV); gl.uniform3fv(uniforms.Z,frame.gridZ); gl.uniform3fv(uniforms.origin,frame.origin);
+    gl.uniform2f(uniforms.lens,2*frame.focal/(w+2*gx),2*frame.focal/(h+2*gy)); gl.uniform1f(uniforms.near,frame.near);
+    gl.uniform1f(uniforms.cut,frame.cut??0);gl.uniform1f(uniforms.dpr,kx);
+    gl.uniform1f(uniforms.focal,frame.focal);gl.uniform1f(uniforms.horizon,frame.horizon);gl.uniform1f(uniforms.glow,frame.glow??0);gl.uniform2f(uniforms.eye,frame.eye[0],frame.eye[1]);
+    gl.uniform1f(uniforms.day,L.day);gl.uniform3fv(uniforms.nightK,L.nightK);gl.uniform3fv(uniforms.hazeColor,L.haze);
+    gl.uniform3fv(uniforms.glass,GLASS);gl.uniform3fv(uniforms.faceLight,L.faces);gl.uniform3fv(uniforms.faceShade,L.shadeFaces);gl.uniform2f(uniforms.canyon,L.canyon[0],L.canyon[1]);gl.uniform1f(uniforms.hazeRange,HAZE_M);gl.uniform1f(uniforms.hazeShare,frame.hazeShare??1);
+  }
   // Nearest first, so a GPU that tests depth before it shades skips most of what is hidden.
   shown.sort((a,b)=>a.front-b.front);
   drawn++;
+  state.clock?.begin();
   for(const plan of shown){
     let mesh=chunks.get(plan.key);
-    if(!mesh){mesh=upload(gl,plan.blocks);chunks.set(plan.key,mesh);state.bytes+=mesh.bytes;}
+    if(!mesh){mesh=upload(gl,plan.blocks);chunks.set(plan.key,mesh);state.bytes+=mesh.bytes;rebuilt=true;}
     mesh.drawn=drawn;mesh.used=used;
-    gl.bindBuffer(gl.ARRAY_BUFFER,mesh.buffer);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,mesh.index);
-    attributes.forEach((a,i)=>{if(a>=0)gl.vertexAttribPointer(a,4,gl.FLOAT,false,48,16*i);});
-    gl.drawElements(gl.TRIANGLES,mesh.count,gl.UNSIGNED_SHORT,0);
   }
+  // The boxes of every region, then the named towers' faces (they stand in their own footprints).
+  gl.useProgram(state.boxes.program);
+  for(const plan of shown){
+    const box=chunks.get(plan.key).boxes;
+    if(!box)continue;
+    gl.bindVertexArray(box.vao);
+    gl.drawElementsInstanced(gl.TRIANGLES,30,gl.UNSIGNED_BYTE,0,box.count);
+  }
+  gl.useProgram(state.loose.program);
+  for(const plan of shown){
+    const loose=chunks.get(plan.key).loose;
+    if(!loose)continue;
+    gl.bindVertexArray(loose.vao);
+    gl.drawElements(gl.TRIANGLES,loose.count,gl.UNSIGNED_SHORT,0);
+  }
+  gl.bindVertexArray(null);
+  state.clock?.end();
   const light=new Float32Array(38);
   light.set(L.nightK,0);light.set(L.haze,3);light.set(L.faces,6);light.set(L.shadeFaces,21);light.set(L.canyon,36);
   const picture={w,h,res,revision:themeRevision,glow:frame.glow??0,hazeShare:frame.hazeShare??1,eye:[frame.eye[0],frame.eye[1]],horizon:frame.horizon,light,seen:L,
@@ -555,7 +647,7 @@ function trim(now) {
   const {gl,chunks}=state;
   for(const [key,mesh] of chunks){
     if((kept && mesh.drawn===drawn) || now-mesh.used<20000)continue;
-    gl.deleteBuffer(mesh.buffer);gl.deleteBuffer(mesh.index);
+    for(const part of [mesh.boxes,mesh.loose])if(part){gl.deleteVertexArray(part.vao);gl.deleteBuffer(part.buffer);if(part.index)gl.deleteBuffer(part.index);}
     chunks.delete(key);state.bytes-=mesh.bytes;
   }
 }

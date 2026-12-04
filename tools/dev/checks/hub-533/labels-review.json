@@ -1,0 +1,550 @@
+{
+  "sourceCommit": "ad8381bf6de86c799ec99705c6368b17b00029fa",
+  "workflowRun": 47337377868,
+  "job": 145056099745,
+  "artifact": 15844286386,
+  "scan": {
+    "samples": 961,
+    "from": 530,
+    "to": 770,
+    "step": 0.25,
+    "allSamplesRecorded": true,
+    "githubConclusion": "failure",
+    "failureInterpretation": "False-positive atlas-only coverage assertion. All facade text used the native Canvas2D fallback at fractional geometry; native fillText interception records this path. Historical artifact retained unchanged. Corrected facade interception and path counters verified separately.",
+    "width": 920.625,
+    "height": 544,
+    "nativeTextCalls": 16681,
+    "atlasTextCalls": 0
+  },
+  "eventCount": 18,
+  "confirmedNewDefects": 0,
+  "reviewMethod": "Inspect raw records in every flagged frame and preceding frame, including labels outside analyzer bounds; verify source text dispatch and separate narrow facade diagnostic. No screenshot claim.",
+  "events": [
+    {
+      "slider": 627.75,
+      "kind": "APPEAR",
+      "text": "QUEENS",
+      "detail": "alpha 0.90 at (915,393) edge",
+      "classification": "analysis-boundary entry, no confirmed defect",
+      "previousSlider": 627.5,
+      "previous": [
+        [
+          "f",
+          "QUEENS",
+          933,
+          396,
+          0.9
+        ]
+      ],
+      "current": [
+        [
+          "f",
+          "QUEENS",
+          915,
+          393,
+          0.9
+        ]
+      ],
+      "reason": "right of analysis bounds"
+    },
+    {
+      "slider": 629.25,
+      "kind": "APPEAR",
+      "text": "BRONX",
+      "detail": "alpha 0.90 at (839,-2) edge",
+      "classification": "analysis-boundary entry, no confirmed defect",
+      "previousSlider": 629.0,
+      "previous": [
+        [
+          "f",
+          "BRONX",
+          853,
+          -12,
+          0.9
+        ]
+      ],
+      "current": [
+        [
+          "f",
+          "BRONX",
+          839,
+          -2,
+          0.9
+        ]
+      ],
+      "reason": "above analysis bounds"
+    },
+    {
+      "slider": 632.0,
+      "kind": "APPEAR",
+      "text": "BROOKLYN",
+      "detail": "alpha 0.90 at (523,543) edge",
+      "classification": "analysis-boundary entry, no confirmed defect",
+      "previousSlider": 631.75,
+      "previous": [
+        [
+          "f",
+          "BROOKLYN",
+          526,
+          553,
+          0.9
+        ]
+      ],
+      "current": [
+        [
+          "f",
+          "BROOKLYN",
+          523,
+          543,
+          0.9
+        ]
+      ],
+      "reason": "below analysis bounds"
+    },
+    {
+      "slider": 632.0,
+      "kind": "APPEAR",
+      "text": "ESSEX",
+      "detail": "alpha 0.86 at (9,204) edge",
+      "classification": "analysis-boundary entry, no confirmed defect",
+      "previousSlider": 631.75,
+      "previous": [
+        [
+          "f",
+          "ESSEX",
+          -7,
+          201,
+          0.834
+        ]
+      ],
+      "current": [
+        [
+          "f",
+          "ESSEX",
+          9,
+          204,
+          0.862
+        ]
+      ],
+      "reason": "left of analysis bounds"
+    },
+    {
+      "slider": 633.5,
+      "kind": "APPEAR",
+      "text": "UNION",
+      "detail": "alpha 0.90 at (10,451) edge",
+      "classification": "analysis-boundary entry, no confirmed defect",
+      "previousSlider": 633.25,
+      "previous": [
+        [
+          "f",
+          "UNION",
+          -7,
+          458,
+          0.9
+        ]
+      ],
+      "current": [
+        [
+          "f",
+          "UNION",
+          10,
+          451,
+          0.9
+        ]
+      ],
+      "reason": "left of analysis bounds"
+    },
+    {
+      "slider": 634.75,
+      "kind": "APPEAR",
+      "text": "STATEN ISLAND",
+      "detail": "alpha 0.90 at (266,536) edge",
+      "classification": "analysis-boundary entry, no confirmed defect",
+      "previousSlider": 634.5,
+      "previous": [
+        [
+          "f",
+          "STATEN ISLAND",
+          259,
+          546,
+          0.9
+        ]
+      ],
+      "current": [
+        [
+          "f",
+          "STATEN ISLAND",
+          266,
+          536,
+          0.9
+        ]
+      ],
+      "reason": "inside analyzer ruler exclusion box"
+    },
+    {
+      "slider": 636.0,
+      "kind": "APPEAR",
+      "text": "BERGEN",
+      "detail": "alpha 0.90 at (374,13)",
+      "classification": "analysis-boundary entry, no confirmed defect",
+      "previousSlider": 635.75,
+      "previous": [
+        [
+          "f",
+          "BERGEN",
+          368,
+          -6,
+          0.9
+        ]
+      ],
+      "current": [
+        [
+          "f",
+          "BERGEN",
+          374,
+          13,
+          0.9
+        ]
+      ],
+      "reason": "above analysis bounds"
+    },
+    {
+      "slider": 637.25,
+      "kind": "APPEAR",
+      "text": "MORRIS",
+      "detail": "alpha 0.90 at (3,160) edge",
+      "classification": "analysis-boundary entry, no confirmed defect",
+      "previousSlider": 637.0,
+      "previous": [
+        [
+          "f",
+          "MORRIS",
+          -13,
+          156,
+          0.9
+        ]
+      ],
+      "current": [
+        [
+          "f",
+          "MORRIS",
+          3,
+          160,
+          0.9
+        ]
+      ],
+      "reason": "left of analysis bounds"
+    },
+    {
+      "slider": 638.0,
+      "kind": "APPEAR",
+      "text": "SOMERSET",
+      "detail": "alpha 0.90 at (-4,461) edge",
+      "classification": "analysis-boundary entry, no confirmed defect",
+      "previousSlider": 637.75,
+      "previous": [
+        [
+          "f",
+          "SOMERSET",
+          -20,
+          467,
+          0.9
+        ]
+      ],
+      "current": [
+        [
+          "f",
+          "SOMERSET",
+          -4,
+          461,
+          0.9
+        ]
+      ],
+      "reason": "left of analysis bounds"
+    },
+    {
+      "slider": 638.75,
+      "kind": "APPEAR",
+      "text": "PASSAIC",
+      "detail": "alpha 0.62 at (252,31)",
+      "classification": "analysis-boundary entry, no confirmed defect",
+      "previousSlider": 638.5,
+      "previous": [
+        [
+          "f",
+          "PASSAIC",
+          211,
+          -16,
+          0.701
+        ]
+      ],
+      "current": [
+        [
+          "f",
+          "PASSAIC",
+          252,
+          31,
+          0.624
+        ]
+      ],
+      "reason": "above analysis bounds"
+    },
+    {
+      "slider": 639.75,
+      "kind": "APPEAR",
+      "text": "MIDDLESEX",
+      "detail": "alpha 0.90 at (216,513)",
+      "classification": "analysis-boundary entry, no confirmed defect",
+      "previousSlider": 639.5,
+      "previous": [
+        [
+          "f",
+          "MIDDLESEX",
+          207,
+          522,
+          0.9
+        ]
+      ],
+      "current": [
+        [
+          "f",
+          "MIDDLESEX",
+          216,
+          513,
+          0.9
+        ]
+      ],
+      "reason": "inside analyzer ruler exclusion box"
+    },
+    {
+      "slider": 640.5,
+      "kind": "APPEAR",
+      "text": "ROCKLAND",
+      "detail": "alpha 0.90 at (440,3) edge",
+      "classification": "analysis-boundary entry, no confirmed defect",
+      "previousSlider": 640.25,
+      "previous": [
+        [
+          "f",
+          "ROCKLAND",
+          440,
+          -6,
+          0.9
+        ]
+      ],
+      "current": [
+        [
+          "f",
+          "ROCKLAND",
+          440,
+          3,
+          0.9
+        ]
+      ],
+      "reason": "above analysis bounds"
+    },
+    {
+      "slider": 640.5,
+      "kind": "APPEAR",
+      "text": "WESTCHESTER",
+      "detail": "alpha 0.90 at (579,-3) edge",
+      "classification": "analysis-boundary entry, no confirmed defect",
+      "previousSlider": 640.25,
+      "previous": [
+        [
+          "f",
+          "WESTCHESTER",
+          583,
+          -13,
+          0.9
+        ]
+      ],
+      "current": [
+        [
+          "f",
+          "WESTCHESTER",
+          579,
+          -3,
+          0.9
+        ]
+      ],
+      "reason": "above analysis bounds"
+    },
+    {
+      "slider": 642.0,
+      "kind": "APPEAR",
+      "text": "MONMOUTH",
+      "detail": "alpha 0.90 at (362,546) edge",
+      "classification": "analysis-boundary entry, no confirmed defect",
+      "previousSlider": 641.75,
+      "previous": [
+        [
+          "f",
+          "MONMOUTH",
+          358,
+          556,
+          0.9
+        ]
+      ],
+      "current": [
+        [
+          "f",
+          "MONMOUTH",
+          362,
+          546,
+          0.9
+        ]
+      ],
+      "reason": "below analysis bounds"
+    },
+    {
+      "slider": 644.0,
+      "kind": "APPEAR",
+      "text": "ORANGE",
+      "detail": "alpha 0.90 at (360,5) edge",
+      "classification": "analysis-boundary entry, no confirmed defect",
+      "previousSlider": 643.75,
+      "previous": [
+        [
+          "f",
+          "ORANGE",
+          356,
+          -5,
+          0.9
+        ]
+      ],
+      "current": [
+        [
+          "f",
+          "ORANGE",
+          360,
+          5,
+          0.9
+        ]
+      ],
+      "reason": "above analysis bounds"
+    },
+    {
+      "slider": 649.0,
+      "kind": "APPEAR",
+      "text": "NEW YORK",
+      "detail": "alpha 0.48 at (303,-3) edge",
+      "classification": "analysis-boundary entry, no confirmed defect",
+      "previousSlider": 648.75,
+      "previous": [
+        [
+          "f",
+          "NEW YORK",
+          297,
+          -13,
+          0.422
+        ]
+      ],
+      "current": [
+        [
+          "f",
+          "NEW YORK",
+          303,
+          -3,
+          0.48
+        ]
+      ],
+      "reason": "above analysis bounds"
+    },
+    {
+      "slider": 699.75,
+      "kind": "APPEAR",
+      "text": "Moon",
+      "detail": "alpha 1.00 at (6,493) edge",
+      "classification": "analysis-boundary entry, no confirmed defect",
+      "previousSlider": 699.5,
+      "previous": [
+        [
+          "f",
+          "Moon",
+          -11,
+          501,
+          1
+        ]
+      ],
+      "current": [
+        [
+          "f",
+          "Moon",
+          6,
+          493,
+          1
+        ]
+      ],
+      "reason": "left of analysis bounds"
+    },
+    {
+      "slider": 740.25,
+      "kind": "APPEAR",
+      "text": "Sun",
+      "detail": "alpha 1.00 at (373,547) edge",
+      "classification": "analysis-boundary entry, no confirmed defect",
+      "previousSlider": 740.0,
+      "previous": [
+        [
+          "f",
+          "Sun",
+          368,
+          559,
+          1
+        ]
+      ],
+      "current": [
+        [
+          "f",
+          "Sun",
+          373,
+          547,
+          1
+        ]
+      ],
+      "reason": "below analysis bounds"
+    }
+  ],
+  "gumRegression": {
+    "slider": 556.75,
+    "before": {
+      "previous": [
+        "f",
+        "CHEWING GUM",
+        813,
+        464,
+        0.227
+      ],
+      "current": [
+        "f",
+        "CHEWING GUM",
+        913,
+        512,
+        0.492
+      ],
+      "movementPx": 110.923,
+      "alphaChange": 0.265
+    },
+    "after": {
+      "previous": [
+        "f",
+        "CHEWING GUM",
+        813,
+        464,
+        0.227
+      ],
+      "current": [
+        "f",
+        "CHEWING GUM",
+        830,
+        472,
+        0.305
+      ],
+      "movementPx": 18.788,
+      "alphaChange": 0.078
+    },
+    "test": "tests/ink-fade.test.mjs: returning visible ghost preserves position and opacity for tag and block"
+  }
+}

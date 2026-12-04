@@ -22,6 +22,8 @@
 // of galaxies"). Their names stand where their papers put them (see STRUCTURES).
 // Drawn, not measured: the detail inside each galaxy, each cluster's soft glow, Laniakea's edge
 // as a sphere and the Boötes Void's as a circle.
+import { parseFull, decodePositions, createGalaxyCard } from './far-gl.js';
+import { viaCard } from './pullback.js';
 const Z = cosmicZoom, RAD = Math.PI / 180, TAU = Math.PI * 2;
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
 const ease = x => { x = clamp(x); return x * x * (3 - 2 * x); };
@@ -124,21 +126,31 @@ export const widest = (w, h) => 2 * EDGE / .82 * Math.max(1, w / h);
 // ── the surveys' galaxies ──────────────────────────────────────────────────────────────────
 // Fetched once, when the frame first heads out past the Earth: null until then, false if the
 // file could not be had (the superstructures are then drawn as bands, as they were at first).
-let web = null, asked = false;
+let web = null, asked = false, wake = null;
+// Preview switches (?full=galaxies,splat,ceiling,glow,positions, or ?full=all): each removes one of
+// the 2D picture's compromises on the card. Off by default; the 2D drawing ignores them (far-gl.js).
+const FULL = parseFull();
+const cardWanted = () => typeof studioCard !== 'undefined' && studioCard.wanted('galaxies');
 /** Fetch the surveys' galaxies; `then` is called when they are ready to draw. */
 export function load(then) {
   // The small Milky Way drawn once the model is too small is a picture of the model's stars;
   // it is built in the background so the zoom out does not stop to make it.
   Z.prewarm?.('Milky Way');
-  if (asked) return; asked = true;
-  import('./galaxies.js').then(m => {
+  if (asked) return; asked = true; wake = then;
+  // `positions`: 32-bit positions (scale/galaxies32.js, written by tools/build_galaxies.py) in place
+  // of the 16-bit ones. The file is fetched only under the switch; where it is missing the 16-bit ones stay.
+  const finer = FULL.has('positions') && onCard() ? import('./galaxies32.js').catch(() => null) : null;
+  Promise.all([import('./galaxies.js'), finer]).then(([m, m32]) => {
     web = m.GALAXIES.surveys.map(s => {
-      const bin = atob(s.data), n = bin.length / 6, at = new Float32Array(n * 3);
-      for (let i = 0; i < n * 3; i++) { const v = bin.charCodeAt(2 * i) | bin.charCodeAt(2 * i + 1) << 8; at[i] = (v > 32767 ? v - 65536 : v) * s.unit; }
+      const fine = m32?.GALAXIES32?.surveys?.find(f => f.key === s.key && f.count === s.count);
+      const at = decodePositions(fine || s), n = s.count;
       // Each galaxy's light and colour (see tools/build_galaxies.py), where the file has them.
       const look = s.look ? Uint8Array.from(atob(s.look), c => c.charCodeAt(0)) : null;
-      return { key: s.key, name: s.name, count: n, at, look };
+      return { key: s.key, name: s.name, count: n, at, look, bits: fine ? 32 : 16 };
     });
+    // The card's programs are built and the galaxies sent to it now, while the frame is still out past the Earth.
+    const c = cardWanted() ? onCard() : null;
+    if (c && !uploaded) { for (const set of web) c.upload(set); uploaded = true; }
     then && then();
   }).catch(() => { web = false; then && then(); });
 }
@@ -174,33 +186,92 @@ function blur(a, w, h, r, tmp) {
   }
 }
 const TONES = new Float32Array(2049);
+// On the card (far-gl.js) the same sums are made by instanced points into a float framebuffer; the
+// picture is copied once into `pane`, the 2D canvas the frame draws from, whenever the view changes.
+// (The galaxies cannot be a canvas of their own stacked under or over the page's: the frame draws the
+// Milky Way's small picture and its field below them and the rings, clusters, labels and the edge
+// above, all on one canvas.) Nothing is read back; a lost context leaves `pane` as it was.
+let rested = false, gpu = null, tried = false, uploaded = false, pacer = null, restDue = 0, lastDensity = 0, why = '', cardSize = '';
+const NONE = new Set(), STEPS = ['three quarters of the pixels', 'every second galaxy'];
+function onCard() {
+  if (tried) return gpu && !gpu.dead ? gpu : null;
+  tried = true;
+  if (typeof studioCard === 'undefined') why = 'no card module';
+  else if (!studioCard.wanted('galaxies')) why = 'switched off';
+  // Safari: the copy from the card to the 2D canvas is a synchronous read there, and it is not measured on an iPhone yet.
+  else if (/AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Edg/.test(navigator.userAgent) && !studioCard.forced('galaxies')) why = 'Safari: 2D unless ?galaxies=gpu';
+  else {
+    gpu = createGalaxyCard(document.createElement('canvas'), { onRestored: () => { paneKey = ''; cardSize = ''; wake && wake(); } });
+    if (!gpu) why = 'no WebGL 2, or software WebGL';
+    else pacer = studioCard.pacer({ steps: STEPS, onStep: () => { paneKey = ''; wake && wake(); } });
+  }
+  if (typeof studioCard !== 'undefined') studioCard.surface('galaxies', () => ({ on: !!gpu && !gpu.dead, why: why || (gpu?.dead ? 'context lost' : ''), level: pacer ? pacer.level : 0, step: pacer && pacer.step,
+    typical: pacer ? pacer.info.typical : 0, ms: gpu ? gpu.ms : null, density: lastDensity }));
+  return gpu;
+}
+/** For tests: whether the galaxies are on the card, the weak-card level (pin(n) fixes it) and the bits of the positions. */
+export const galaxyCard = {
+  get on() { onCard(); return !!gpu && !gpu.dead; }, get why() { return why; }, get switches() { return [...FULL]; },
+  get bits() { return web ? web.map(s => s.bits) : []; }, get precision() { return gpu ? gpu.info.precision : ''; }, get density() { return lastDensity; },
+  pin(level) { onCard(); if (pacer) pacer.pin(level); }, get canvas() { return gpu ? gpu.canvas : null; },
+};
+// The card's memory and the pictures' are given back once the frame has been away from the galaxies a while.
+function rest() {
+  if (performance.now() < restDue) { setTimeout(rest, restDue - performance.now() + 50); return; }
+  gpu?.release(); if (pane) pane.width = pane.height = 0; if (bloom) bloom.width = bloom.height = 0;
+  paneKey = ''; cardSize = ''; sums = tints = glow = glowTint = spare = around = image = glowImage = null;
+}
 function dots(ctx, w, h, right, down, px, ox, oy, W, alpha) {
-  const s = Math.min(1.65, ctx.getTransform().a || 1, Math.sqrt(1.4e6 / (w * h))), bw = Math.max(2, Math.round(w * s)), bh = Math.max(2, Math.round(h * s));
+  const card = onCard(), full = card ? FULL : NONE, level = card && pacer ? (pacer.take(), pacer.level) : 0;
+  // Today's picture: at most 1.65 pixels a pixel and 1.4 million pixels. `galaxies`: the device's own density.
+  const today = Math.min(1.65, ctx.getTransform().a || 1, Math.sqrt(1.4e6 / (w * h)));
+  let s = full.has('galaxies') ? studioCard.density(w, h) : today;
+  // The glow is a wide, soft thing: its grid keeps its size on the screen when the picture gets finer.
+  const cell = full.has('galaxies') ? Math.max(Q, Math.round(Q * s / today)) : Q;
+  if (level >= 1) s *= .75;
+  const bw = Math.max(2, Math.round(w * s)), bh = Math.max(2, Math.round(h * s));
+  lastDensity = s;
   pane ??= document.createElement('canvas');
   // The dots' two colors, faint and crowded, as the page's theme turns them: the site's theme
   // changes every colour a canvas is given (in light mode the sky is pale and the galaxies dark),
   // but these pixels are written directly, so the colours are passed through a context first.
   const pen = pane.getContext('2d'), inked = c => { pen.fillStyle = c; const v = String(pen.fillStyle); return /^#[0-9a-f]{6}$/i.test(v) ? v : c; };
   const blue = inked('#94afff'), plain = inked('#e9ecf8'), gold = inked('#ffc67e'), crowded = inked('#fff8ee'), rgb = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
-  const key = [bw, bh, px, ox, oy, right, down, blue, plain, gold, crowded].join();
+  const key = [bw, bh, px, ox, oy, right, down, blue, plain, gold, crowded, card ? 'card' + level + [...full].join('+') : 'cpu'].join();
+  let rebuilt = false;
   if (key !== paneKey) {
     paneKey = key;
-    const gw = Math.ceil(bw / Q), gh = Math.ceil(bh / Q);
-    if (pane.width !== bw || pane.height !== bh) {
-      pane.width = bw; pane.height = bh; sums = new Float32Array(bw * bh); tints = new Float32Array(bw * bh); image = pane.getContext('2d').createImageData(bw, bh);
-      bloom ??= document.createElement('canvas'); bloom.width = gw; bloom.height = gh;
-      glow = new Float32Array(gw * gh); glowTint = new Float32Array(gw * gh); spare = new Float32Array(gw * gh); glowImage = bloom.getContext('2d').createImageData(gw, gh); around = new Float32Array(gw * gh);
-    }
-    sums.fill(0); tints.fill(0); glow.fill(0); glowTint.fill(0);
     // A galaxy is a soft dot about three pixels across while there are few enough light-years to
     // a pixel to tell them apart, and a single pixel's worth of light once they crowd.
     const wide = clamp(1 - Math.log(1 / px / 5e5) / Math.log(6), 0, 1), side = .5 * wide, corner = .18 * wide * wide, k = px * s;
     const ax = right[0] * k, ay = right[1] * k, az = right[2] * k, bx = down[0] * k, by = down[1] * k, bz = down[2] * k, x0 = ox * s, y0 = oy * s;
     const into = cross(right, down), thick = 1 / (.11 * W * clamp(w / 900, .45, 1)) ** 2, FAINT = .1;   // a narrow frame crowds sooner: a thinner slice
+    // The near survey holds every galaxy it found and the far one a ninth of its own, so from
+    // far out the near one would be a white ball in the middle: it is turned down as the frame widens.
+    const lumOf = set => set.key === '2mrs' ? 1 - .62 * ease(Math.log(W / 1.2e9) / Math.log(3.5)) : 1;
+    let drawn = false;
+    if (card) {
+      // A changed camera needs another picture, not new card buffers. Ignore only allocation
+      // and upload frames; ignoring every changed picture kept the pacer blind during zooms.
+      const sizeKey = [bw, bh, cell, full.has('glow')].join();
+      rebuilt = sizeKey !== cardSize || !uploaded; cardSize = sizeKey;
+      if (!uploaded) { for (const set of web) card.upload(set); uploaded = true; }
+      if (pane.width !== bw || pane.height !== bh) { pane.width = bw; pane.height = bh; }
+      const out = card.render({ bw, bh, A: [ax, ay, az], B: [bx, by, bz], O: [x0, y0], into, thick, wide, side, corner, Q: cell, density: s, ref: full.has('galaxies') ? today : s, stride: level >= 2 ? 2 : 1,
+        colors: { blue: rgb(blue).map(v => v / 255), plain: rgb(plain).map(v => v / 255), gold: rgb(gold).map(v => v / 255), hi: rgb(crowded).map(v => v / 255) },
+        sets: web.map(set => ({ set, lum: lumOf(set) })), full: { splat: full.has('splat'), ceiling: full.has('ceiling'), glow: full.has('glow') } });
+      if (out) { pen.clearRect(0, 0, bw, bh); pen.drawImage(out, 0, 0); drawn = true; }
+    }
+    if (!drawn) {
+    const gw = Math.ceil(bw / Q), gh = Math.ceil(bh / Q);
+    if (pane.width !== bw || pane.height !== bh || !sums) {
+      pane.width = bw; pane.height = bh; sums = new Float32Array(bw * bh); tints = new Float32Array(bw * bh); image = pane.getContext('2d').createImageData(bw, bh);
+      bloom ??= document.createElement('canvas'); bloom.width = gw; bloom.height = gh;
+      glow = new Float32Array(gw * gh); glowTint = new Float32Array(gw * gh); spare = new Float32Array(gw * gh); glowImage = bloom.getContext('2d').createImageData(gw, gh); around = new Float32Array(gw * gh);
+    }
+    sums.fill(0); tints.fill(0); glow.fill(0); glowTint.fill(0);
     for (const set of web) {
-      // The near survey holds every galaxy it found and the far one a ninth of its own, so from
-      // far out the near one would be a white ball in the middle: it is turned down as the frame widens.
-      const a = set.at, look = set.look, lum = set.key === '2mrs' ? 1 - .62 * ease(Math.log(W / 1.2e9) / Math.log(3.5)) : 1;
+      const a = set.at, look = set.look, lum = lumOf(set);
       for (let i = 0; i < a.length; i += 3) {
         const x = x0 + a[i] * ax + a[i + 1] * ay + a[i + 2] * az, y = y0 + a[i] * bx + a[i + 1] * by + a[i + 2] * bz;
         if (x < 1 || y < 1 || x >= bw - 2 || y >= bh - 2) continue;
@@ -259,11 +330,61 @@ function dots(ctx, w, h, right, down, px, ox, oy, W, alpha) {
     }
     bloom.getContext('2d').putImageData(glowImage, 0, 0);
     pen.save(); pen.globalCompositeOperation = 'destination-over'; pen.imageSmoothingEnabled = true; pen.drawImage(bloom, 0, 0, gw * Q, gh * Q); pen.restore();
+    }
   }
   ctx.save(); ctx.globalAlpha = alpha; ctx.drawImage(pane, 0, 0, w, h); ctx.restore();
+  if (card && pacer) pacer.frame(rebuilt);
+  restDue = performance.now() + 15000; if (!rested) { rested = true; setTimeout(() => { rested = false; rest(); }, 15000); }
 }
 
 const SIDE = new Map();
+// A ring's name stays on its ring. It stands at a place of its own along the circle (a fraction of the way between two of
+// the 120 points) and slides along the circle toward the best place (the point farthest toward the upper right that is
+// in the frame), at most about 1,500 px a second, however big the circle: the best place can pass from one part of a
+// large circle to another between two frames, and the name used to be carried across the frame in a few of them. It
+// fades over the 30 px before the frame's edge. Where it has run out of sight, the old name fades out there and a new
+// one comes up at the new place. The two ends of the visible arc can score nearly the same: the name keeps its place
+// while that is within thirty points of the best.
+const RING_NAME = new Map();
+let ringSliding = false, ringGen = 0;
+function ringName(name, path, w, h, spent) {
+  const n = path.length - 1, now = performance.now();
+  const at = u => { const i = Math.floor(u), t = u - i, a = path[(i % n + n) % n], b = path[((i + 1) % n + n) % n]; return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; };
+  const zones = [x => x > 70 && x < w - 70, y => y > 60 && y < h - 90], wide = [x => x > 40 && x < w - 40, y => y > 30 && y < h - 60];
+  let here = null, best = null, bestU = -1;
+  for (const [okX, okY] of [zones, wide]) {
+    here = p => okX(p[0]) && okY(p[1]) ? p : null;
+    for (let i = 0; i < n; i++) { const p = here(path[i]); if (p && (!best || p[0] - p[1] * .4 > best[0] - best[1] * .4)) { best = p; bestU = i; } }
+    if (best) {
+      const centre = bestU;
+      for (const side of [-1, 1]) for (let k = 1; k < 8; k++) { const u = centre + side * k / 8, p = here(at(u)); if (p && p[0] - p[1] * .4 > best[0] - best[1] * .4) { best = p; bestU = u; } }
+      break;
+    }
+  }
+  let on = RING_NAME.get(name);
+  if (best && on && now - on.t <= 400) { const c = here(at(on.u)); if (c && c[0] - c[1] * .4 > best[0] - best[1] * .4 - 30) { best = c; bestU = on.u; } }
+  if (!on || now - on.t > 400) { if (!best) { RING_NAME.delete(name); return null; } on = { u: bestU, t: now, gen: ++ringGen }; RING_NAME.set(name, on); }
+  const edge = u => { const [x, y] = at(u); return [x, y, ease(Math.min(x - 40, w - 40 - x, y - 30, h - 60 - y) / 30)]; };
+  if (best && edge(on.u)[2] < .005) { on.u = bestU; on.gen = ++ringGen; }
+  else if (best) {
+    let d = bestU - on.u; d -= n * Math.round(d / n);
+    if (spent > 0) {
+      const [x0, y0] = at(on.u), [x1, y1] = at(on.u + Math.sign(d || 1)), pixels = Math.hypot(x1 - x0, y1 - y0) || 1, most = 330 * spent / pixels;
+      on.u += Math.max(-most, Math.min(most, d * Math.min(1, spent * 1.9)));
+    }
+    if (Math.abs(d) > .02) ringSliding = true;
+  }
+  on.t = now;
+  const [x, y, inside] = edge(on.u);
+  return { key: name + '\u0002' + on.gen, x, y, inside };
+}
+// Each name keeps how far it has faded in (p) and where it was last written, so one that finds no
+// room, or leaves the places it may be written, fades out where it was over a fifth of a second
+// instead of vanishing in a frame; and one that comes back fades in again. Clock in milliseconds.
+const NAMES = new Map(), NAME_FADE = 220;
+let nameAt = 0, namesBusy = false;
+/** Whether names are still fading, so the page draws another frame. */
+export const busy = () => namesBusy;
 export function draw(ctx, w, h, W, R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], onSource = null) {
   const W1 = start(w, h), px = w / W, largest = Math.max(w, h), home = Z.finished(w, h), sw = swing(w, h);
   // The turn and the move to the Local Group's middle are done by 1.6 million light-years across.
@@ -283,7 +404,7 @@ export function draw(ctx, w, h, W, R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], onSour
 
   // The Milky Way: the homepage's model while it is large enough to show, then one small picture.
   const model = ease((disc - 22) / 30);
-  if (model > 0) Z.draw(ctx, w, h, 0, 1, null, 0, 1, 0, { x: mx, y: my, r: home.poseRadius * disc / home.discRadius, normal: Z.axis, fit: 1 }, [[dot(right, S0), dot(right, S1), dot(right, S2)], [dot(down, S0), dot(down, S1), dot(down, S2)]], 1, model > .5 ? onSource : null);
+  if (model > 0) viaCard(ctx, c => Z.draw(c, w, h, 0, 1, null, 0, 1, 0, { x: mx, y: my, r: home.poseRadius * disc / home.discRadius, normal: Z.axis, fit: 1 }, [[dot(right, S0), dot(right, S1), dot(right, S2)], [dot(down, S0), dot(down, S1), dot(down, S2)]], 1, model > .5 ? onSource : null));
   if (model < 1) {
     ctx.save(); ctx.globalAlpha = 1 - model; studioScenes.field(ctx, w, h, '#10121c');
     const r = Math.max(disc, 1.6), glow = ctx.createRadialGradient(mx, my, 0, mx, my, Math.max(r * .4, 2.4));
@@ -299,31 +420,46 @@ export function draw(ctx, w, h, W, R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], onSour
 
   // Circles of fixed radius around the Milky Way, in its plane.
   ctx.save(); ctx.lineWidth = .8; ctx.strokeStyle = '#9fb3c8';
+  const spent = nameAt ? clamp((performance.now() - nameAt) / NAME_FADE, 0, .34) : .34; ringSliding = false;
   for (const [r, name] of RINGS) {
-    const alpha = between(r * px, 34, 1.25 * largest) * notes; if (alpha < .02) continue;
-    ctx.globalAlpha = alpha * .3; ctx.setLineDash([2, 5]); ctx.beginPath(); let best = null;
-    for (let i = 0; i <= 120; i++) { const [x, y] = at(pointing(i * 3, 0, r).map((c, j) => c + CENTRE[j])); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); if (x > 70 && x < w - 70 && y > 60 && y < h - 90 && (!best || x - y * .4 > best[0] - best[1] * .4)) best = [x, y]; }
+    const alpha = between(r * px, 34, 1.25 * largest) * notes; if (alpha < .02) { RING_NAME.delete(name); continue; }
+    ctx.globalAlpha = alpha * .3; ctx.setLineDash([2, 5]); ctx.beginPath(); const path = [];
+    for (let i = 0; i <= 120; i++) { const p = at(pointing(i * 3, 0, r).map((c, j) => c + CENTRE[j])); path.push(p); if (i) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); }
     ctx.stroke(); ctx.setLineDash([]);
-    if (best) labels.push({ text: name, x: best[0], y: best[1] - 9, alpha: alpha * .8, ink: '#aebfd2', gap: 6, rank: 5 });
+    const spot = ringName(name, path, w, h, spent);
+    if (spot) labels.push({ text: name, key: spot.key, x: spot.x, y: spot.y - 9, alpha: alpha * .8 * spot.inside, ink: '#aebfd2', gap: 6, rank: 5 });
   }
   ctx.restore();
 
   // The galaxies. Once a galaxy is within a few pixels of the Milky Way it is part of the same dot.
+  const own = typeof studioCanvas2D !== 'undefined' && studioCanvas2D.full('galaxies');
+  // While the view turns toward the Local Group's plane, a galaxy tens of millions of light-years out along the line of
+  // sight sweeps across the frame in a few steps of the zoom (the Pinwheel Galaxy, at 640,000 light-years across): the
+  // frame shows only what lies within a few frame widths in depth of the Milky Way, and the rest fades in as it widens.
+  const into = cross(right, down);
   for (const g of galaxies) {
-    const [x, y] = at(g.at), radius = g.size / 2 * px, merged = ease((Math.hypot(x - mx, y - my) - 3) / 6);
+    const [x, y] = at(g.at), radius = g.size / 2 * px, depth = Math.abs(dot(into, g.at) - dot(into, CENTRE)) / W, merged = ease((Math.hypot(x - mx, y - my) - 3) / 6) * (1 - ease((depth - 6) / 10));
     if (merged < .01 || x < -radius - 4 || x > w + radius + 4 || y < -radius - 4 || y > h + radius + 4) continue;
     if (onSource) onSource(g.name, x, y, g.d / (g.d + W * .5), merged * (g.big ? 1 : .35));
     ctx.save(); ctx.globalAlpha = merged;
-    if (radius < 2) {
+    // A galaxy a pixel or two across is a soft dot; as it grows the dot hands over to its own picture
+    // through a crossfade (it used to switch at a radius of 2 pixels: the dot's glow shrank and the picture came in whole).
+    const grown = ease((radius - 1.2) / 2), spiral = g.kind === 'spiral';
+    if (grown < 1) {
       const r = Math.max(1.3, radius * 1.3), f = ctx.createRadialGradient(x, y, 0, x, y, r * 1.8);
-      f.addColorStop(0, '#f6efdf'); f.addColorStop(.35, '#e8dfcc90'); f.addColorStop(1, '#e8dfcc00'); ctx.fillStyle = f; ctx.fillRect(x - r * 1.8, y - r * 1.8, r * 3.6, r * 3.6);
-    } else {
-      const r = Math.max(2.2, radius * (g.kind === 'spiral' ? .34 : .4)), f = ctx.createRadialGradient(x, y, 0, x, y, r);
-      f.addColorStop(0, g.kind === 'spiral' ? '#fff4dc' : '#eef0ff'); f.addColorStop(.3, g.kind === 'spiral' ? '#ffe2b49a' : '#dde2fa80'); f.addColorStop(1, '#d8dcf000'); ctx.fillStyle = f; ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
+      f.addColorStop(0, '#f6efdf'); f.addColorStop(.35, '#e8dfcc90'); f.addColorStop(1, '#e8dfcc00'); ctx.globalAlpha = merged * (1 - grown); ctx.fillStyle = f; ctx.fillRect(x - r * 1.8, y - r * 1.8, r * 3.6, r * 3.6);
+    }
+    if (grown > 0) {
+      ctx.globalAlpha = merged * grown;
+      const r = Math.max(2.2, radius * (spiral ? .34 : .4)), f = ctx.createRadialGradient(x, y, 0, x, y, r);
+      f.addColorStop(0, spiral ? '#fff4dc' : '#eef0ff'); f.addColorStop(.3, spiral ? '#ffe2b49a' : '#dde2fa80'); f.addColorStop(1, '#d8dcf000'); ctx.fillStyle = f; ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
       let ux = dot(g.major, right), uy = dot(g.major, down), vx = dot(g.minor, right), vy = dot(g.minor, down);
-      if (g.kind !== 'spiral') { const n = Math.hypot(ux, uy) || 1, f = g.kind === 'cloud' ? .72 : 1; [ux, uy] = [ux / n, uy / n]; [vx, vy] = [-uy * f, ux * f]; }
-      ctx.transform(ux * radius, uy * radius, vx * radius, vy * radius, x, y); ctx.drawImage(Z.picture(g.kind, g.name), -1, -1, 2, 2);
-      if (g.kind === 'spiral' && radius < 90) { ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = merged * .55; ctx.drawImage(Z.picture(g.kind, g.name), -1, -1, 2, 2); }
+      if (!spiral) { const n = Math.hypot(ux, uy) || 1, f = g.kind === 'cloud' ? .72 : 1; [ux, uy] = [ux / n, uy / n]; [vx, vy] = [-uy * f, ux * f]; }
+      // ?full=galaxies (the homepage's row): each galaxy its own picture, at about its size on the screen.
+      const t = ctx.getTransform(), pictures = Z.galaxyPictures(g.name, g.kind, g.name, 2 * radius * Math.hypot(t.a, t.b), own), a0 = ctx.globalAlpha;
+      ctx.transform(ux * radius, uy * radius, vx * radius, vy * radius, x, y);
+      for (const [image, k] of pictures) { ctx.globalAlpha = a0 * k; ctx.drawImage(image, -1, -1, 2, 2); }
+      if (spiral && radius < 90) { ctx.globalCompositeOperation = 'lighter'; for (const [image, k] of pictures) { ctx.globalAlpha = merged * grown * .55 * k; ctx.drawImage(image, -1, -1, 2, 2); } }
       if (radius > 4) boxes.push([x - radius * .8, y - radius * .8, x + radius * .8, y + radius * .8]);
     }
     ctx.restore();
@@ -346,18 +482,19 @@ export function draw(ctx, w, h, W, R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], onSour
   if (huge > .01) {
     ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     const L = STRUCTURES.laniakea, [lx, ly] = at(L.at), lr = L.r * px;
-    if (lr > 20) {
+    const sphere = ease((lr - 10) / 20);                              // fades in as it grows: it used to appear whole at 20 pixels
+    if (sphere > .01) {
       const f = ctx.createRadialGradient(lx, ly, 0, lx, ly, lr); f.addColorStop(0, '#c4fa7910'); f.addColorStop(1, '#c4fa7904');
-      ctx.globalAlpha = huge; ctx.fillStyle = f; ctx.beginPath(); ctx.arc(lx, ly, lr, 0, TAU); ctx.fill();
-      ctx.globalAlpha = huge * (web ? .45 : .7); ctx.strokeStyle = '#c4fa79'; ctx.lineWidth = 1; ctx.setLineDash([6, 5]); ctx.stroke(); ctx.setLineDash([]);
-      labels.push({ text: w < 600 ? L.short : L.name, x: lx + lr * .7071, y: ly - lr * .7071, alpha: huge, ink: '#d8f7b8', gap: 6, rank: 1 });
+      ctx.globalAlpha = huge * sphere; ctx.fillStyle = f; ctx.beginPath(); ctx.arc(lx, ly, lr, 0, TAU); ctx.fill();
+      ctx.globalAlpha = huge * sphere * (web ? .45 : .7); ctx.strokeStyle = '#c4fa79'; ctx.lineWidth = 1; ctx.setLineDash([6, 5]); ctx.stroke(); ctx.setLineDash([]);
+      labels.push({ text: w < 600 ? L.short : L.name, x: lx + lr * .7071, y: ly - lr * .7071, alpha: huge * sphere, ink: '#d8f7b8', gap: 6, rank: 1 });
     }
     for (const v of STRUCTURES.voids) {
-      const [x, y] = at(v.at), r = v.r * px; if (r < 6) continue;
+      const [x, y] = at(v.at), r = v.r * px, vis = ease((r - 3) / 6); if (vis < .01) continue;
       ctx.beginPath(); ctx.arc(x, y, r, 0, TAU);
-      if (!web) { ctx.globalAlpha = huge * .35; ctx.fillStyle = '#05060a'; ctx.fill(); }
-      ctx.globalAlpha = huge * (web ? .4 : .6); ctx.strokeStyle = '#8a93b8'; ctx.lineWidth = 1; ctx.setLineDash([2, 4]); ctx.stroke(); ctx.setLineDash([]);
-      labels.push({ text: w < 600 ? v.short : v.name, x, y, alpha: huge, ink: '#b8c0dc', gap: 4, rank: 2 });
+      if (!web) { ctx.globalAlpha = huge * vis * .35; ctx.fillStyle = '#05060a'; ctx.fill(); }
+      ctx.globalAlpha = huge * vis * (web ? .4 : .6); ctx.strokeStyle = '#8a93b8'; ctx.lineWidth = 1; ctx.setLineDash([2, 4]); ctx.stroke(); ctx.setLineDash([]);
+      labels.push({ text: w < 600 ? v.short : v.name, x, y, alpha: huge * vis, ink: '#b8c0dc', gap: 4, rank: 2 });
     }
     for (const s of STRUCTURES.walls) {
       const pts = []; for (let i = 0; i < s.path.length - 1; i++) for (let k = 0; k < 12; k++) pts.push(at(along(s.path[i], s.path[i + 1], k / 12)));
@@ -394,25 +531,51 @@ export function draw(ctx, w, h, W, R = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], onSour
   // Names, the most important first, each on whichever side of its mark is free.
   ctx.save(); ctx.font = FONT; ctx.textBaseline = 'middle';
   // What the dots are, in the frame's lower corner; pressing it opens the note that says how they were mapped.
-  if (mapped > .3) {
+  const captioned = ease((mapped - .1) / .4);
+  if (captioned > .01) {
     // (On a narrow frame the ruler has the lower edge, so it goes in the upper corner.)
     const text = w < 600 ? 'Each dot · one galaxy' : 'Each dot · one galaxy, where two surveys measured it', tw = ctx.measureText(text).width, ty = w < 600 ? 14 : h - 17;
-    ctx.globalAlpha = mapped * .7; ctx.fillStyle = '#0b0d15'; ctx.fillRect(w - 21 - tw, ty - 8, tw + 10, 16);
-    ctx.globalAlpha = mapped * .9; ctx.lineWidth = 2.6; ctx.strokeStyle = '#12121ca8'; ctx.strokeText(text, w - 16 - tw, ty); ctx.fillStyle = '#c9d3e6'; ctx.fillText(text, w - 16 - tw, ty);
+    ctx.globalAlpha = captioned * .7; ctx.fillStyle = '#0b0d15'; ctx.fillRect(w - 21 - tw, ty - 8, tw + 10, 16);
+    ctx.globalAlpha = captioned * .9; ctx.lineWidth = 2.6; ctx.strokeStyle = '#12121ca8'; ctx.strokeText(text, w - 16 - tw, ty); ctx.fillStyle = '#c9d3e6'; ctx.fillText(text, w - 16 - tw, ty);
   }
+  const clock = performance.now(); if (clock - nameAt > 1500) NAMES.clear();
+  const dt = nameAt ? clamp((clock - nameAt) / NAME_FADE, 0, .34) : .34; nameAt = clock; namesBusy = ringSliding;   // (never more than a third of the fade in one frame: a slow frame does not make it a jump)
+  const written = new Set();
+  const write = (text, e) => {
+    if (e.a < .01) return;
+    // Among the dots a name needs a plate under it to be read.
+    if (e.plate > .05) { ctx.globalAlpha = e.a * e.plate * .7; ctx.fillStyle = '#0b0d15'; ctx.fillRect(e.bx - 3, e.by, e.width + 6, 14); }
+    ctx.globalAlpha = e.a; ctx.lineWidth = 2.6; ctx.strokeStyle = '#12121ca8'; ctx.strokeText(text, e.bx + 2, e.by + 7); ctx.fillStyle = e.ink; ctx.fillText(text, e.bx + 2, e.by + 7);
+  };
   for (const l of labels.sort((a, b) => a.rank - b.rank)) {
-    if (l.alpha < .03 || l.x < 4 || l.x > w - 4 || l.y < 4 || l.y > h - 4) continue;
+    // A name does not appear whole where its mark comes within reach of the frame's edge: it fades in over the last 30 pixels.
+    const edge = ease(Math.min(l.x - 4, w - 4 - l.x, l.y - 4, h - 4 - l.y) / 30), alpha = l.alpha * edge;
+    if (alpha < .03) continue;
     // The side it had last frame first, so names do not jump from side to side.
-    const width = ctx.measureText(l.text).width + 4, g = l.gap, from = SIDE.get(l.text) || 0;
+    const key = l.key || l.text, width = ctx.measureText(l.text).width + 4, g = l.gap, from = SIDE.get(key) || 0;
     const sides = [[g, 0], [-g - width, 0], [g * .6, 13], [g * .6, -13], [-g * .6 - width, 13], [-g * .6 - width, -13], [-width / 2, g + 9], [-width / 2, -g - 9]];
     for (let n = 0; n < sides.length; n++) {
       const k = (from + n) % sides.length, [dx, dy] = sides[k], b = [l.x + dx - 2, l.y + dy - 7, l.x + dx + width, l.y + dy + 7];
       if (b[2] > w - 6 || b[0] < 6 || b[1] < 6 || b[3] > h - 6 || boxes.some((o, i) => !(l.free && i === 3) && b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1])) continue;
-      SIDE.set(l.text, k); boxes.push(b);
-      // Among the dots a name needs a plate under it to be read.
-      if (mapped > .05) { ctx.globalAlpha = l.alpha * mapped * .7; ctx.fillStyle = '#0b0d15'; ctx.fillRect(b[0] - 3, b[1], width + 6, 14); }
-      ctx.globalAlpha = l.alpha; ctx.lineWidth = 2.6; ctx.strokeStyle = '#12121ca8'; ctx.strokeText(l.text, b[0] + 2, b[1] + 7); ctx.fillStyle = l.ink; ctx.fillText(l.text, b[0] + 2, b[1] + 7); break;
+      SIDE.set(key, k); boxes.push(b);
+      let e = NAMES.get(key); if (!e) { e = { a: 0, ox: dx, oy: dy, text: l.text }; NAMES.set(key, e); }
+      // A name that changes sides glides to the new one, and one that fades does so at a pace of a fifth of a second
+      // from nothing to full, so neither a jump of place nor a jump of strength shows (back from a fade-out, from the level it had).
+      // (A mark that itself jumps, as a ring's name does where the ring leaves the places a name may stand, keeps its name where it was and glides it over.)
+      if (e.mx !== undefined && Math.hypot(l.x - e.mx, l.y - e.my) > 30) { e.ox += e.mx - l.x; e.oy += e.my - l.y; }
+      e.mx = l.x; e.my = l.y;
+      // (At most about 1,500 px a second: a name that crosses its mark, from the right of a big disc to its left, used to cover a third of the way in its first frame.)
+      const glide = Math.min(1, dt * 3.2); let mx = (dx - e.ox) * glide, my = (dy - e.oy) * glide; const run = Math.hypot(mx, my), most = 330 * dt; if (run > most) { mx *= most / run; my *= most / run; }
+      e.ox += mx; e.oy += my;
+      e.a += clamp(alpha - e.a, -dt, dt); e.bx = l.x + e.ox - 2; e.by = l.y + e.oy - 7; e.width = width; e.ink = l.ink; e.plate = mapped;
+      written.add(key); write(l.text, e); if (Math.abs(alpha - e.a) > .005 || Math.hypot(dx - e.ox, dy - e.oy) > .5) namesBusy = true; break;
     }
+  }
+  // Names not written this frame fade out where they were.
+  for (const [key, e] of NAMES) {
+    if (written.has(key)) continue;
+    e.a -= dt; if (e.a <= .005) { NAMES.delete(key); continue; }
+    write(e.text, e); namesBusy = true;
   }
   ctx.restore();
 }

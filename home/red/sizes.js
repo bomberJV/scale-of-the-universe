@@ -1107,6 +1107,112 @@ const redSizes = (() => {
   // Micrometers: one hair 100 µm across along local x, curving gently; once it is wide enough,
   // the cuticle's scales, overlapping like tiles, every 6 µm (drawn).
   const HAIR_INK = '#6b4a2e';
+
+  // Two millimeter-scale specimens beside the hand. Their supports have finite ends and
+  // move out of the frame with their occupants as the camera approaches the skin.
+  function specimen(B, length, reach) {
+    const q = B.pl.s([0, 0, 0]), mm = B.px * q[3], a = flierOpacity(B, length);
+    if (a < .005 || !inView(B.pl.view, q[0], q[1], reach * mm)) return null;
+    return { M:B.as(B.alpha * a), pixels:length * mm };
+  }
+  function specimenName(M, name, length, pixels, at, body) {
+    const caption = ease((pixels - 13) / 17);
+    M.name(at, name, { focus:ease((pixels - 4) / 7), caption, size:length * 1e-3,
+      body, hitRadius:clamp(pixels * .28, 13, 54),
+      leader:{ rise:clamp(pixels * .52, 26, 74), reach:clamp(pixels * .36, 18, 70) } });
+  }
+
+  // An adult head louse, 2.6 mm from the back of its abdomen to the tip of the head.
+  // One side grips a separate loose hair. The opposing thumb and hooked claw on each
+  // short tibia are particularly conspicuous when seen from above.
+  const LOUSE_SEGMENTS = [[-1.19,.18],[-1.02,.32],[-.82,.41],[-.62,.45],[-.42,.46],[-.22,.43],[-.035,.355]];
+  const louseBack = (x,y) => [x,y,.275+.15*Math.sqrt(Math.max(0,1-((x+.58)/.81)**2-(y/.439)**2))+.009];
+  function headLouse(B, t) {
+    const pass = specimen(B, 2.6, 4.3); if (!pass) return;
+    const {M, pixels} = pass, detail = ease((pixels - 14) / 30);
+    const shaft = x => [x, -.62 + .022 * x * x, .06 + .014 * x];
+    const strand = [-3.7,-2.8,-1.8,-.85,0,.9,1.9,2.95].map(shaft);
+    M.chain(strand, [.043,.044,.043,.042,.041,.04,.039,.036], HAIR_INK);
+    for (const s of SIDES) {
+      for (let pair = 0; pair < 3; pair++) {
+        const x = [.56,.29,.07][pair], rake = [.20,.015,-.25][pair];
+        const wrist = x + rake, target = shaft(wrist), y = s * (s < 0 ? -target[1] : .62 + pair * .035);
+        const z = target[2] + (s > 0 ? .09 : 0), joint = [wrist-.06, y+s*.09, z+.055];
+        M.chain([[x,s*.18,.19],[x+rake*.3,s*.42,.24],joint], [.077,.065,.05], '#b89660');
+        M.k(joint,.052,[wrist+.055,y+s*.018,z+.042],.034,'#aa8054');
+        M.k(joint,.033,[wrist-.02,y-s*.035,z+.035],.012,'#76583e');
+        M.chain([[wrist+.055,y+s*.018,z+.042],[wrist+.075,y-s*.065,z+.01],[wrist+.01,y-s*.09,z-.028],[wrist-.025,y-s*.047,z-.036]], [.031,.022,.014,.005], '#75573b');
+      }
+    }
+    // Continuous pale cuticle over the scalloped abdomen, with amber edges and a
+    // narrow darker gut visible through it. Spiracles sit just inside its margin.
+    M.e([-.58,0,.275],[.81,.439,.15],'#cfba94');
+    M.e([-.55,0,.39],[.62,.115,.039],'#a88c71',{ alpha:.63 * detail });
+    for (const [x,w] of LOUSE_SEGMENTS) for (const s of SIDES) {
+      M.e([x,s*w*.82,.265],[.142,w*.23,.094],'#b99b70');
+      M.l([louseBack(x-.10,s*w*.81),louseBack(x-.078,s*w*.56),louseBack(x-.13,s*w*.15)],.014,'#8b7657',{ min:.28,alpha:.69*detail });
+      M.e(louseBack(x,s*w*.85),[.033,.022,.015],'#6b5239',{ alpha:detail });
+      M.l([[x-.03,s*w,.31],[x-.11,s*(w+.075),.33]],.009,'#8b7858',{ min:.25,alpha:.68*detail });
+    }
+    M.e([.34,0,.295],[.38,.32,.16],'#c8a674');
+    M.e([.34,0,.426],[.25,.13,.034],'#e0c799',{ alpha:.74 * detail });
+    M.e([.77,0,.25],[.18,.15,.10],'#a68861');
+    M.e([.98,0,.29],[.23,.212,.13],'#c2a372');
+    for (const s of SIDES) {
+      M.e([.935,s*.184,.345],[.045,.03,.033],'#453a31');
+      const antenna = [[1.075,s*.14,.34],[1.13,s*.25,.36],[1.2,s*.34,.37],[1.3,s*.408,.375],[1.405,s*(.435+.025*Math.sin(t*1.6+s)),.385]];
+      M.chain(antenna,[.038,.032,.026,.021,.012],'#9a7953');
+    }
+    specimenName(M, 'Head louse · 2.6 mm', 2.6, pixels, [.93,.16,.37], [-.45,0,.43]);
+  }
+
+  // Female blacklegged tick, 3.3 mm including the forward-projecting mouthparts.
+  // The hind legs hold the grass while the first pair samples the air (questing).
+  const TICK_LEGS = [[.76,.98,1.51,2.02,.85],[.58,.72,1.06,.78,1.10],[.36,.15,-.12,-.40,1.17],[.15,-.32,-.89,-1.28,1.03]];
+  const tickBack = (x,y) => [x,y,.26+.245*Math.sqrt(Math.max(0,1-((x+.26)/1.42)**2-(y/.86)**2))+.012];
+  const TICK_SHIELD = (() => {
+    const side = [[-.30,0],[-.20,.23],[.01,.44],[.30,.60],[.56,.65],[.79,.57],[.95,.41],[1.055,.22],[1.07,0]];
+    const outline = [...side,...side.slice(1,-1).reverse().map(([x,y])=>[x,-y])];
+    const middle = tickBack(.53,0);
+    return outline.map(([x,y],i) => [middle,tickBack(x,y),tickBack(...outline[(i+1)%outline.length])]);
+  })();
+  function blackleggedTick(B, t) {
+    const pass = specimen(B, 3.3, 6); if (!pass) return;
+    const {M, pixels} = pass, detail = ease((pixels - 15) / 34);
+    // A grass blade folds along its midrib and narrows to a point beside her head.
+    const x = [-5.4,-4.9,-3.6,-1.8,-.1,1.3], widths = [.85,1.03,.98,.85,.60,0];
+    const blade = (i,side) => [x[i]+(i === 0 ? .30*side : 0), side*widths[i]-.035*x[i]*x[i], -.115+.012*x[i]*x[i]-Math.abs(side)*.105*widths[i]];
+    for (let i = 1; i < x.length; i++) for (const s of SIDES) {
+      M.p([blade(i-1,0),blade(i-1,s),blade(i,s),blade(i,0)],s < 0 ? '#78804a' : '#909457');
+      for (const fraction of [.27,.57,.84]) {
+        M.l([blade(i-1,s*fraction),blade(i,s*fraction)].map(p=>add(p,[0,0,.009])),.016,'#bbc188',{ min:.35,alpha:detail*.73 });
+      }
+    }
+    M.chain(x.map((_,i)=>add(blade(i,0),[0,0,.01])),[.035,.032,.028,.021,.012,.001],'#9ca365');
+    for (const s of SIDES) for (const [i,[hip,knee,ankle,tip,spread]] of TICK_LEGS.entries()) {
+      const lift = i ? 0 : .12 * Math.sin(t * 1.45 + s), y = i ? .47 - tip * .16 : 1.08 + lift;
+      const foot = [tip, s*y, i ? -.06 : .48+lift];
+      M.chain([[hip,s*.43,.16],[knee,s*.85,.29],[ankle,s*spread,.255+lift],foot], [.095,.073,.054,.030], '#4c3b32');
+      M.k(foot,.03,[tip+.10,s*(y-.065),foot[2]-.04],.012,'#685747');
+    }
+    // The unfed idiosoma is flattened and unsegmented. A dark anterior dorsal
+    // shield covers the copper cuticle at the shoulders, leaving the rear exposed.
+    M.e([-.26,0,.22],[1.42,.89,.26],'#894532');
+    M.e([-.26,0,.26],[1.42,.86,.245],'#b96647');
+    for (const panel of TICK_SHIELD) M.p(panel,'#483a31',{ bias:.15 });
+    for (const s of SIDES) {
+      M.l([tickBack(-1.42,s*.20),tickBack(-1.13,s*.38),tickBack(-.72,s*.45),tickBack(-.44,s*.44)],.019,'#934f39',{ min:.28,alpha:.70*detail });
+      M.l([tickBack(.30,s*.28),tickBack(.53,s*.35),tickBack(.79,s*.27)].map(p=>add(p,[0,0,.014])),.022,'#786455',{ min:.35,alpha:.74*detail,bias:.17 });
+      for (let i = 0; i < 12; i++) {
+        const x = .50+(hash(i,s,879)-.5)*.91, y = s*(.035+hash(i,s,880)*.34);
+        M.e(add(tickBack(x,y),[0,0,.012]),[.020,.015,.009],'#302820',{ alpha:detail*.84,bias:.17 });
+      }
+    }
+    M.e([1.12,0,.27],[.25,.252,.115],'#60483b');
+    M.k([1.23,0,.27],.081,[1.62,0,.234],.032,'#815c43');
+    for (const s of SIDES) M.k([1.19,s*.16,.29],.087,[1.56,s*.104,.269],.042,'#70513e');
+    specimenName(M, 'Blacklegged tick · 3.3 mm', 3.3, pixels, [.58,.25,.50], [-.25,0,.51]);
+  }
   function hair(B, t, view) {
     const S = view.S, a = between(S, 4e-2, 1.8e-2, 1.6e-4, 1e-4); if (a < .01) return;
     const H = B.as(B.alpha * a), x0 = B.pl.local(view.C)[0], reach = 2.2 * view.W / 1e-6 + 300, n = 36, step = 2 * reach / n, R = 50;
@@ -1687,39 +1793,92 @@ const redSizes = (() => {
       [-28,29,-47], [-49,6,-61], [-41,-54,-57], [18,-201,-18]]);
     bendTo(2, [[-96,230,-93], [-68,83,-76], [-47,15,-53], [-25,-8,-39],
       [-16,-22,-30], [11,-24,-26], [27,-9,-24], [41,19,-41], [-30,68,-24]]);
-    // Resolve the selected loop and the five flanking loops into core-and-DNA beads.
-    // The central stretch has the explicit base-pair path.
-    const beads = [], linkers = [];
-    for(const pts of [approach,departure,...flanks]) {
-      const flank = flanks.includes(pts);
+    // Folded chains behind the exposed locus. Each one leaves and rejoins the long
+    // arm. Their depth, turn radius and points of contact vary along the chromosome.
+    // Human metaphase microscopy shows irregular packing (Nishino et al., 2012).
+    const packed = [
+      [.13,-.046,.11, [[-140,139,-98],[-78,84,-65],[-66,39,-31],[-42,12,-27],[-11,10,-17],
+        [-1,21,-23],[17,42,-43],[28,82,-54],[12,119,-64],[34,150,-72]]],
+      [1.88,-.11,.027, [[104,-125,-92],[60,-86,-75],[32,-54,-45],[21,-25,-21],[5,-11,-19],
+        [-9,-26,-22],[-40,-42,-33],[-74,-29,-63],[-82,3,-76],[-61,55,-86]]],
+      [.74,-.095,.077, [[-135,96,-81],[-112,56,-81],[-81,45,-52],[-41,67,-43],[-14,68,-51],
+        [7,39,-65],[12,5,-45],[39,-15,-49],[79,-7,-54],[112,32,-88],[133,78,-104]]],
+      [2.33,-.061,.105, [[154,-76,-118],[98,-99,-94],[65,-89,-70],[60,-57,-47],[82,-33,-51],
+        [77,-4,-62],[51,20,-49],[20,7,-40],[-16,2,-48],[-50,34,-79],[-74,87,-101]]],
+      [.39,-.12,.051, [[-166,-81,-128],[-119,-67,-106],[-91,-26,-82],[-111,8,-73],[-93,54,-84],
+        [-70,60,-78],[-34,39,-68],[-44,1,-49],[-30,-27,-53],[8,-64,-74],[64,-85,-102]]],
+      [2.76,-.048,.131, [[150,133,-145],[118,91,-106],[128,44,-87],[99,20,-78],[59,38,-82],
+        [37,76,-72],[6,82,-63],[-34,63,-74],[-60,77,-94],[-54,134,-120]]],
+      [1.49,-.14,.12, [[-180,-130,-146],[-135,-122,-112],[-96,-153,-94],[-42,-141,-77],[-23,-103,-58],
+        [-49,-77,-65],[-57,-46,-74],[-29,-26,-83],[7,-43,-92],[49,-91,-116],[108,-121,-136]]]
+    ].map(([theta, start, end, knots]) => smooth([
+      local(surface(1,locus+start,theta)), ...knots.map(p=>apply(localFold,p)), local(surface(1,locus+end,theta+.16))
+    ]));
+    // Resolve each chain into cores, their DNA windings and the intervening linkers.
+    // Only the selected stretch carries individual base pairs.
+    const beads = [], linkers = [], packedRuns = [];
+    for(const pts of [approach,departure,...flanks,...packed]) {
+      const neighbor = packed.includes(pts), flank = neighbor || flanks.includes(pts);
+      const firstBead=beads.length, firstLink=linkers.length;
       let next=12, previous = pts[0];
       for(let i=1;i<pts.length;i++) {
         const d=sub(pts[i],pts[i-1]), length=Math.hypot(...d), along=unit(d);
         while(next<length) {
           const c=add(pts[i-1],times(along,next));
-          const x=unit(cross(along,Math.abs(along[2])<.85 ? [0,0,1] : [1,0,0])), y=cross(along,x);
+          let normal=along, x=unit(cross(along,Math.abs(along[2])<.85 ? [0,0,1] : [1,0,0])), y=cross(along,x);
+          if (neighbor) {
+            // Tilt consecutive cores about different axes inside a folded chain.
+            const turn=TAU*hash(beads.length,34), tilt=.35+hash(beads.length,86);
+            normal=unit(add(along,add(times(x,tilt*Math.cos(turn)),times(y,tilt*Math.sin(turn)))));
+            x=unit(cross(y,normal)); y=cross(normal,x);
+          }
           const wrap=[];
-          for(let j=0;j<=40;j++) {
-            const t=j/40, angle=t*TAU*1.65;
-            wrap.push(add(c,add(times(along,(t-.5)*4),add(times(x,4.3*Math.cos(angle)),times(y,4.3*Math.sin(angle))))));
+          const steps=neighbor?24:40;
+          for(let j=0;j<=steps;j++) {
+            // x, y and normal are right-handed. Positive rise and decreasing
+            // angle give the same left-handed superhelix as the selected core.
+            const t=j/steps, angle=-t*TAU*COIL.turns;
+            wrap.push(add(c,add(times(normal,(t-.5)*4),add(times(x,4.3*Math.cos(angle)),times(y,4.3*Math.sin(angle))))));
           }
           const lobes = Array.from({length:8}, (_, j) => {
             const a = (j % 4) * TAU / 4 + (j < 4 ? 0 : .59);
-            return add(c, add(times(along, j < 4 ? -.9 : .9), add(times(x, 1.7 * Math.cos(a)), times(y, 1.7 * Math.sin(a)))));
+            return add(c, add(times(normal, j < 4 ? -.9 : .9), add(times(x, 1.7 * Math.cos(a)), times(y, 1.7 * Math.sin(a)))));
           });
-          beads.push({c,wrap,lobes,flank});
+          // Short arcs can sort in front of or behind their own core. Cache the
+          // short polylines for the more numerous, optically recessed neighbors.
+          const arcs = neighbor ? Array.from({length:6},(_,j)=>wrap.slice(j*4,j*4+5)) : null;
+          beads.push({c,wrap,lobes,flank,arcs});
           linkers.push({p:previous, q:wrap[0], flank});
           previous = wrap.at(-1);
-          next += 18 + 5*hash(i,beads.length);
+          next += neighbor ? 13 + 7*hash(i,beads.length) : 18 + 5*hash(i,beads.length);
         }
         next-=length;
       }
       linkers.push({p:previous, q:pts.at(-1), flank});
+      if (neighbor) for (let start=firstBead;start<beads.length;start+=4) {
+        const end=Math.min(start+4,beads.length), first=firstLink+start-firstBead;
+        const group=beads.slice(start,end), path=[linkers[first].p];
+        const axis=[start===firstBead ? pts[0] : beads[start-1].c,...group.map(b=>b.c)];
+        for (const bead of group) {
+          for (let i=0;i<bead.wrap.length;i+=3) path.push(bead.wrap[i]);
+        }
+        if (end===beads.length) { path.push(pts.at(-1)); axis.push(pts.at(-1)); }
+        const center=group[group.length>>1].c;
+        const radius=Math.max(...path.map(p=>Math.hypot(...sub(p,center))))+5;
+        const run={path,axis,center,radius,resolved:0};
+        // Distant windings and their intervening linkers are one stroke. The
+        // close view resolves the very same stretch into individually lit cores.
+        for (let i=0;i<group.length;i++) {
+          group[i].run=run; linkers[first+i].run=run;
+        }
+        if (end===beads.length) linkers.at(-1).run=run;
+        packedRuns.push(run);
+      }
     }
     const backbone = CHAIN.path.filter((_,i)=>i%3===0 || i===CHAIN.path.length-1).map(p=>p.p);
     // Each sister's kinetochore sits on its outer face at the centromere, facing a pole.
     const kinetochores = [-1,1].map(side => local(surface(side,0,side>0 ? 0 : Math.PI)));
-    return {middle,centromere,arms,approach,departure,flanks,beads,linkers,backbone,kinetochores,
+    return {middle,centromere,arms,approach,departure,flanks,packedRuns,beads,linkers,backbone,kinetochores,
       armCentre:local(axis(1,.31)),loopCentre:apply(axes,[10,8,24])};
   })();
   const TERRITORY_CENTRE = chromosome.middle;
@@ -2046,14 +2205,30 @@ const redSizes = (() => {
     const individual = narrowing(S,240e-9,80e-9);
     const windingInk = hexMix('#e9c399','#a6bcd1',individual);
     const linkerInk = hexMix('#ffe0a7','#acc9de',individual);
+    const packedInk = hexMix('#ad9691','#889ba8',individual);
+    const packing = detail*narrowing(S,1.8e-6,420e-9);
     // A long flank can cross the screen in projection while lying well beyond the
     // current slice of the chromosome. Section its individual segments in depth.
     const nm = S / 1e-9;
     const halfDepth = nm*mix(1.65,.57,narrowing(S,85e-9,27e-9));
     const inSlab = z => 1-ease((Math.abs(z)-halfDepth)/(nm*.45));
+    const backgroundShade = z => -.10-.36*ease(-z/Math.max(48,nm*.45));
+    const slice = narrowing(S,350e-9,180e-9);
+    const envelope=packing*(1-narrowing(S,850e-9,320e-9));
+    for (const run of chromosome.packedRuns) {
+      run.resolved=0;
+      if (packing<.005) continue;
+      const [x,y,z,perspective]=F.pl.s(run.center), depth=z*1e9;
+      if (!inView(view,x,y,2*run.radius*F.px*perspective) ||
+          (slice===1 && Math.abs(depth)-run.radius>halfDepth+nm*.45)) continue;
+      run.resolved=ease((7*F.px*perspective-14)/7);
+      const slab=mix(1,inSlab(depth),slice), distant=packing*(1-run.resolved)*slab;
+      const shade=backgroundShade(depth);
+      if (envelope*slab>.005) F.l(run.axis,3.1+5.2*loopWidth,tone('#827477',shade),{alpha:envelope*slab,min:.75});
+      if (distant>.005) F.l(run.path,2.3,tone(packedInk,shade),{alpha:distant,min:.65});
+    }
     function loopStroke(pts, width, color, alpha, min) {
       if (nm >= 350) { F.l(pts,width,color,{alpha,min}); return; }
-      const slice = narrowing(S,350e-9,180e-9);
       let z0 = F.pl.v(pts[0])[2]*1e9;
       for (let i=1;i<pts.length;i++) {
         const z1 = F.pl.v(pts[i])[2]*1e9;
@@ -2074,18 +2249,36 @@ const redSizes = (() => {
     }
     // Follow DNA from the exit of one wrap to the entry of the next. At close
     // range there is no extra centerline through the middle of the histones.
-    if (individual > .005) for (const {p,q,flank} of chromosome.linkers) {
+    if (individual > .005 || packing > .005) for (const {p,q,flank,run} of chromosome.linkers) {
+      const strength=run ? packing*run.resolved : individual;
+      if (strength<.005) continue;
       const a = F.pl.s(p), b = F.pl.s(q), pad = 2 * F.px;
       if (Math.max(a[0],b[0]) < -pad || Math.min(a[0],b[0]) > view.w+pad ||
           Math.max(a[1],b[1]) < -pad || Math.min(a[1],b[1]) > view.h+pad) continue;
-      const alpha = individual * inSlab((a[2]+b[2])*5e8);
-      F.k(p,.9,q,.9,flank ? windingInk : linkerInk,{alpha});
+      const depth=(a[2]+b[2])*5e8, alpha=strength*inSlab(depth);
+      if (alpha > .005) F.k(p,.9,q,.9,run ? tone(packedInk,backgroundShade(depth)) : flank ? windingInk : linkerInk,{alpha});
     }
-    if(detail>.015) for(const {c,wrap,lobes,flank} of chromosome.beads) {
+    if(detail>.015) for(const {c,wrap,lobes,flank,arcs,run} of chromosome.beads) {
+      if (run && run.resolved<.005) continue;
       const [x,y,z,perspective] = F.pl.s(c), pad = 7*F.px*perspective;
       if (x < -pad || y < -pad || x > view.w+pad || y > view.h+pad) continue;
-      const alpha=detail*mix(1,inSlab(z*1e9),narrowing(S,350e-9,180e-9));
+      const alpha=detail*mix(1,inSlab(z*1e9),slice);
       if (alpha < .005) continue;
+      if (arcs) {
+        // A shaded core and a single winding read together at a distance. Split
+        // the turns in depth and reveal subunits as the core resolves on screen.
+        const density=alpha*packing*run.resolved, relief=ease((pad-10)/12), subunits=ease((pad-23)/12);
+        if (density < .005) continue;
+        const shade=backgroundShade(z*1e9), fiberInk=tone(packedInk,shade);
+        F.e(c,[3.6,3.6,3],'#79655c',{alpha:density*(1-.28*subunits)});
+        if (relief < 1) F.l(wrap,1.75,fiberInk,{alpha:density*(1-relief),min:.55});
+        if (relief > 0) for (const arc of arcs) F.l(arc,1.75,fiberInk,{alpha:density*relief,min:.55});
+        if (subunits > 0) {
+          const lobeInk=tone('#a88978',shade);
+          for (const lobe of lobes) F.e(lobe,[1.6,1.6,1.45],lobeInk,{alpha:density*subunits});
+        }
+        continue;
+      }
       const resolved = ease((pad - 5) / 10);
       F.e(c,[3.5,3.5,3],flank?'#9f7159':'#af7e66',{alpha:alpha*(1-.65*resolved)});
       if (resolved > .005) {
@@ -2377,6 +2570,91 @@ const redSizes = (() => {
   const PLANE = mul(rotX(.5), rotZ(.3));
   // Where the proton's quarks are at `t`, round its middle, in femtometers.
   const quarks = t => [0, 1, 2].map(i => { const a = i / 3 * TAU + t * .35 + Math.sin(t * 1.7 + i) * .3, r = .84; return apply(PLANE, [Math.cos(a) * r * .45, Math.sin(a) * r * .45, Math.sin(t + i) * r * .12]); });
+  // Illustrative valence positions in femtometers. Each fluctuates independently.
+  const VALENCE = [[-.27,.28,.14],[-.2,-.35,-.16],[.39,.06,.04]];
+  const QUARK_INKS = ['#ff966e','#63efb4','#79acff'];
+  const quarkRadius = (w,h) => clamp(Math.min(w,h)*.038,14,23);
+  const valenceAt = (i,t) => {
+    const [x,y,z] = VALENCE[i], p = i * 2.2;
+    return [x+.072*Math.sin(t*(.49+i*.07)+p)+.025*Math.sin(t*1.3-p),
+      y+.085*Math.cos(t*(.39+i*.05)-p), z+.11*Math.sin(t*.59+p)];
+  };
+  // The dim, short-lived paired marks share a volume with the brighter valence markers.
+  const PROTON_SEA = fib(42).map((v,i) => ({
+    p: times(v,.16+.57*Math.cbrt(hash(i,17))), phase: TAU*hash(i,4),
+    width:.025+.035*hash(i,9), ink:['#bb87c4','#8dc8c7','#dfba8b'][i%3],
+  }));
+  function quarkMarker(ctx,x,y,r,i,t,alpha) {
+    const ink=QUARK_INKS[i];
+    glow(ctx,x,y,r*3.5,ink+'bc',alpha*.74);
+    ctx.save(); ctx.translate(x,y); ctx.rotate(i*2.2+.32*Math.sin(t*.58+i));
+    // Open wisps at the point keep their screen-sized shape as the surrounding field grows.
+    for (let side=0;side<2;side++) {
+      const tip=r*(2.55+.29*Math.sin(t*.94+i+side)), bend=r*(.94+.22*Math.cos(t*1.07-i-side));
+      const plume=ctx.createLinearGradient(0,0,tip,0);
+      plume.addColorStop(0,ink+'32'); plume.addColorStop(.32,ink+'b9'); plume.addColorStop(.7,ink+'57'); plume.addColorStop(1,ink+'00');
+      ctx.beginPath(); ctx.moveTo(-r*.43,-r*.38);
+      ctx.bezierCurveTo(r*.08,-r*1.45,r*1.03,-r*1.56,tip,-bend*.4);
+      ctx.bezierCurveTo(r*1.42,-bend,r*1.03,-r*.77,r*.37,r*.27);
+      ctx.fillStyle=plume; ctx.globalAlpha=alpha*(side?.52:.78); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(r*.12,-r*.65);
+      ctx.bezierCurveTo(r*.7,-r*1.25,r*1.43,-bend*1.2,tip,-bend*.39);
+      ctx.strokeStyle=plume; ctx.lineWidth=clamp(r*.072,.55,1.5); ctx.globalAlpha=alpha; ctx.stroke();
+      ctx.rotate(2.75);
+    }
+    ctx.restore();
+    const light = ctx.createRadialGradient(x-r*.19,y-r*.24,0,x,y,r);
+    light.addColorStop(0,'#fffbee'); light.addColorStop(.18,'#fff6df');
+    light.addColorStop(.43,hexMix(ink,'#fff3da',.62)); light.addColorStop(.71,ink);
+    light.addColorStop(.91,tone(ink,-.24)); light.addColorStop(1,ink+'00');
+    ctx.globalAlpha=alpha; ctx.fillStyle=light; ctx.beginPath(); ctx.arc(x,y,r,0,TAU); ctx.fill();
+  }
+  function protonField(B,c,q,t,opacity,view) {
+    const P=placed(view,B.world(c),PROTON_AXES,B.pl.k);
+    const sq=q.map(P.s), R=P.px, alpha=B.alpha*opacity;
+    B.f(c,(ctx,s)=>{
+      glow(ctx,s[0],s[1],R*.91,'#38253eff',alpha*.93);
+      ctx.lineCap='round';
+      for (const {p,phase,width,ink} of PROTON_SEA) {
+        const pulse=.5+.5*Math.sin(t*.84+phase*3);
+        const at=add(p,[.032*Math.sin(t*.62+phase),.04*Math.cos(t*.49-phase),.05*Math.sin(t*.42+phase)]);
+        const a=P.s(at), d=width*(.5+pulse);
+        const b=P.s(add(at,[d*Math.cos(phase),d*Math.sin(phase),d*.5]));
+        glow(ctx,a[0],a[1],Math.min(R*(.22+.09*pulse),210),ink+'ab',alpha*.16);
+        ctx.globalAlpha=alpha*pulse*.29; ctx.lineWidth=clamp(R*.004,.55,1.75); ctx.strokeStyle=ink;
+        const dx=b[0]-a[0], dy=b[1]-a[1];
+        ctx.beginPath(); ctx.moveTo(a[0],a[1]); ctx.quadraticCurveTo(a[0]+dx*.5-dy*.28,a[1]+dy*.5+dx*.28,b[0],b[1]); ctx.stroke();
+        glow(ctx,a[0],a[1],clamp(R*.019,1.5,6),ink+'ff',alpha*pulse*.67);
+        glow(ctx,b[0],b[1],clamp(R*.014,1.1,4),ink+'ed',alpha*pulse*.55);
+      }
+      // Bundles of open field contours exchange light between the markers. Depth,
+      // phase and width vary across each bundle, so the visitor can turn through it.
+      for (let i=0;i<3;i++) {
+        const j=(i+1)%3, delta=sub(q[j],q[i]), axis=unit(delta), normal=unit(cross([0,0,1],axis)), binormal=cross(axis,normal);
+        const grad=ctx.createLinearGradient(sq[i][0],sq[i][1],sq[j][0],sq[j][1]);
+        const crest=.5+.24*Math.sin(t*.87+i*2), phase=.68*Math.sin(t*.83+i);
+        grad.addColorStop(0,QUARK_INKS[i]); grad.addColorStop(crest-.16,hexMix(QUARK_INKS[i],'#dbc1d7',.48));
+        grad.addColorStop(crest,'#ffe0bc'); grad.addColorStop(crest+.17,hexMix(QUARK_INKS[j],'#caaad9',.5)); grad.addColorStop(1,QUARK_INKS[j]);
+        for (let strand=0;strand<6;strand++) {
+          const phi=strand*2.4+i*.86, sweep=.12+.085*(1+Math.sin(phi)), steps=36;
+          ctx.beginPath();
+          for (let k=0;k<=steps;k++) {
+            const u=k/steps, envelope=Math.sin(Math.PI*u);
+            const angle=TAU*u*.87+phi+phase+.28*Math.sin(2*TAU*u-t*1.36+phi);
+            const curl=envelope*(sweep+.024*Math.sin(2*TAU*u-t*1.5+phi));
+            const offset=curl*Math.sin(angle)+envelope*.12, depth=curl*Math.cos(angle);
+            const p=q[i].map((v,n)=>v+delta[n]*u+normal[n]*offset+binormal[n]*depth);
+            const a=P.s(p); if (k) ctx.lineTo(a[0],a[1]); else ctx.moveTo(a[0],a[1]);
+          }
+          ctx.strokeStyle=grad; ctx.globalAlpha=alpha*.075; ctx.lineWidth=clamp(R*.065,2.4,24); ctx.stroke();
+          ctx.globalAlpha=alpha*(strand%3===0?.77:.30); ctx.lineWidth=clamp(R*(strand%3===0?.010:.004),.55,2.8); ctx.stroke();
+        }
+      }
+      const r=clamp(R*.071,2.8,quarkRadius(view.w,view.h));
+      for(const [i,a] of sq.entries()) quarkMarker(ctx,a[0],a[1],r,i,t,alpha);
+    },3);
+    return sq;
+  }
   function nucleus(B, t, view) {
     const S = view.S, show = presence(SIZES.nucleus14 * 2, S, [3, 8]), held = THINGS[index.nucleus14].span * HOLD_RATE, into = ease(Math.log(held / S) / Math.log(held / THINGS[index.proton].span)), pFocus = focusOf(index.proton, S);
     const gone = 1 - narrowing(S, 5e-16, 1.2e-16);                      // past the proton, the quark's field takes over
@@ -2384,7 +2662,7 @@ const redSizes = (() => {
     B.f([0, 0, 0], (ctx, s) => glow(ctx, s[0], s[1], 2.56 * 1.6 * B.px * s[3], '#ffd9a0aa', B.alpha * show * .35), -10);
     for (const [p, kind, ph] of NUCLEONS) {
       const own = p === PROTON[0], c = own ? p : add(p, times([Math.sin(t * 2 + ph * 9), Math.cos(t * 2.3 + ph * 7), Math.sin(t * 1.7 + ph * 5)], .05));
-      const a = own ? Math.max(show, into) * (1 - into * .8) : show * (1 - into);
+      const a = own ? Math.max(show, into) * (1 - into * (view.explorer ? 1 : .8)) : show * (1 - into);
       if (a > .01) B.e(c, [.84, .84, .84], kind === 'p' ? '#ef8f78' : '#c9cbbf', { alpha: a });
     }
     if (B.focus > .02) {
@@ -2396,15 +2674,24 @@ const redSizes = (() => {
     }
     // The proton: its quarks and the gluon field between them.
     if (into > .01) {
-      const c = PROTON[0], r = .84, k = into * gone, qs = quarks(t).map(q => add(c, q));
-      B.f(c, (ctx, s) => glow(ctx, s[0], s[1], r * 1.3 * B.px * s[3], '#ffb09ab0', B.alpha * k * .5), 2);
-      const sq = qs.map(B.pl.s), R = r * B.px;
+      const c = PROTON[0], r = .84, k = into * gone;
+      const q = view.explorer ? VALENCE.map((_,i)=>valenceAt(i,t)) : quarks(t);
+      const qs = q.map(p=>add(c,view.explorer ? apply(PROTON_AXES,p) : p)), R = r * B.px;
+      const sq = view.explorer ? protonField(B,c,q,t,k,view) : qs.map(B.pl.s);
+      if (!view.explorer) B.f(c, (ctx, s) => glow(ctx, s[0], s[1], r * 1.3 * B.px * s[3], '#ffb09ab0', B.alpha * k * .5), 2);
       if (view.particles) sq.forEach(([x, y, z], id) => {
         const pan = 2 * x / view.w - 1, vert = 2 * y / view.h - 1;
         const level = B.alpha * k * (1 - ease((Math.max(Math.abs(pan), Math.abs(vert)) - .85) / .3));
         if (level > .02) view.particles.push({ id, pan: clamp(pan, -1, 1), depth: clamp(.4 - z / view.W), level });
       });
-      B.f(c, ctx => {
+      if (view.explorer) {
+        const caption=clamp((into-.2)*2.5)*gone*(1-narrowing(S,7e-16,3e-16));
+        B.f(c,ctx=>{
+          for (const [i,a] of sq.entries()) redInk.note(ctx,QUARKS[i]+' quark',a[0],a[1]+clamp(R*.15,14,29),B.alpha*caption,'center',redInk.INK,true);
+        },3.1);
+        for (const [i,q] of qs.entries()) B.name(q,QUARKS[i]+' quark',{focus:k,hitRadius:clamp(R*.12,14,27),pickOnly:true});
+        B.name(add(c,apply(PROTON_AXES,[.10,.66,.03])),'Gluon field',{focus:clamp((into-.3)*2)*gone,body:c,hitRadius:18});
+      } else B.f(c, ctx => {
         ctx.globalAlpha = B.alpha * k * .8; ctx.strokeStyle = '#ffe3a8'; ctx.lineWidth = Math.max(1, Math.min(R * .02, 6));
         // The field between them as lattice QCD computes it for three quarks: one Y-shaped tube
         // that meets at a junction, drawn as a soft band (Takahashi et al. 2004).
@@ -2418,7 +2705,7 @@ const redSizes = (() => {
         sq.forEach(q => glow(ctx, q[0], q[1], Math.max(3, Math.min(R * .1, 60)), '#fff1d8ff', B.alpha * k));
         if (into > .2) for (let i = 0; i < 3; i++) redInk.note(ctx, QUARKS[i] + ' quark', sq[i][0], sq[i][1] + Math.max(14, Math.min(R * .16, 40)), B.alpha * clamp((into - .2) * 2.5) * gone, 'center', redInk.INK, true);
       }, 3);
-      B.name(times(add(add(qs[0], qs[1]), qs[2]), 1 / 3), 'Gluon field · holds the three quarks together', { focus: clamp((into - .3) * 2) * gone, leader: true });
+      if (!view.explorer) B.name(times(add(add(qs[0], qs[1]), qs[2]), 1 / 3), 'Gluon field · holds the three quarks together', { focus: clamp((into - .3) * 2) * gone, leader: true });
       if (pFocus > .02) {
         B.f(c, (ctx, s) => ring(ctx, s[0], s[1], R * s[3], B.alpha * pFocus * .5), 4);
         B.radius(c, add(c, [r, 0, 0]), '0.84 fm charge radius', pFocus);
@@ -2447,6 +2734,7 @@ const redSizes = (() => {
     [SIZES.gut, 'Where the forces may unite · theory, not measured', 'about 2 × 10⁻³² m', 't'],
     [SIZES.planck, 'Planck length', '1.6 × 10⁻³⁵ m', 'p'],
   ].map(([size, name, figure, kind]) => ({ size, name: [name], figure, kind }));
+  const planckMark = MARKS.find(m => m.size === SIZES.planck);
   // In the long gaps between experimental and model-dependent scales, a radius of exactly
   // one power of ten is a ruler. Each sphere grows in meters under the camera before the
   // next becomes visible. Omit a decade if a named radius already lies close to it.
@@ -2518,19 +2806,21 @@ const redSizes = (() => {
     ctx.globalAlpha = show; ctx.fillStyle = field; ctx.fillRect(0, 0, w, h);
     // The glyph marks an unresolved quark. Retire it as the explorer passes its size bound.
     const quark = show * (1 - ease(Math.log(2e-19 / (drawTheory ? view.S : W)) / Math.log(3)));
-    const glyph = drawTheory ? quark : show;
-    const qr = clamp(Math.min(w, h) * .03, 12, 26);
-    if (glyph > .01) { glow(ctx, cx, cy, qr * 3.2, '#ffe6c840', glyph); ball(ctx, cx, cy, qr, KIND_INK.q, glyph); }
+    const glyph = view.explorer || drawTheory ? quark : show;
+    const qr = view.explorer ? quarkRadius(w,h) : clamp(Math.min(w, h) * .03, 12, 26);
+    if (!view.explorer && glyph > .01) { glow(ctx, cx, cy, qr * 3.2, '#ffe6c840', glyph); ball(ctx, cx, cy, qr, KIND_INK.q, glyph); }
     const shortSide = view.S * px, marks = models ? explorerMarks(models) : MARKS;
     const subjects = referencesAt(view.S, models, shortSide);
-    // The standing wave carries its own radius. Fade the surrounding ruler as
-    // the loop takes the frame, then let the Planck sphere grow on the same axis.
-    const loopShare = subjects.find(entry => entry.m.bareLoop)?.w ?? 0;
-    const sphereVisibility = ease((.9 - loopShare) / .9);
+    // Ground the illustrative loop radius in the same Planck ruler used at the next stop.
+    const loop = subjects.find(entry => entry.m.comparePlanck);
+    if (loop) {
+      const planck = subjects.find(entry => entry.m === planckMark);
+      if (planck) planck.w += loop.w;
+      else subjects.push({ m: planckMark, w: loop.w });
+    }
     for (const m of marks) {
-      if (m.bareLoop) continue;
       const r = m.size * px, mx = cx, my = cy;
-      const alpha = show * sphereAlpha(r / shortSide, shortSide) * sphereVisibility;
+      const alpha = show * sphereAlpha(r / shortSide, shortSide);
       if (alpha < .012) continue;
       const ink = m.kind === 'p' ? '#e9c79a' : m.kind === 't' ? '#9fc3ff' : m.kind === 'r' ? '#88a9b3' : '#c4fa79';
       const faint = m.kind === 't', ruler = m.kind === 'r';
@@ -2545,7 +2835,7 @@ const redSizes = (() => {
     }
     for (const { m, w: share } of subjects) {
       const r = m.size*px, mx = cx, my = cy;
-      const alpha = show * sphereAlpha(r/shortSide,shortSide) * share * (m.bareLoop ? 1 : sphereVisibility);
+      const alpha = show * sphereAlpha(r/shortSide,shortSide) * share;
       let edge = [mx + r * .7071, my - r * .7071];
       let anchor = [mx - r * .7071, my + r * .7071];
       if (drawTheory && m.size <= SIZES.collider) {
@@ -2556,13 +2846,25 @@ const redSizes = (() => {
       }
       dims.push({ a:[mx,my], b:edge, A:[mx,my], B:edge, text:m.figure, alpha, radius:true });
       const label = m.kind === 't' && m.size === SIZES.gut && models ? ['Grand unification · model scale'] : m.kind === 'r' && m.alt ? [m.name[0] + '\u200a', ...m.name.slice(1)] : m.name;
-      names.push({ at:anchor, lines:label, alpha, leader:true });
-      names.push({ at:[mx,my], lines:label, alpha, hitRadius:r, pickOnly:true });
+      // Let both leaders clear the loop while the two reference radii are being compared.
+      const comparison = loop && (m === planckMark || m === loop.m);
+      const clearance = comparison ? Math.max(0, Math.min(loop.m.size*px, shortSide*.3) - Math.abs(anchor[1]-my)) * loop.w : 0;
+      names.push({ at:anchor, lines:label, alpha, leader:clearance ? {rise:24+clearance} : true });
+      // Keep the center of the size guide open to the visible up quark.
+      names.push({ at:[mx,my], lines:label, alpha, hitRadius:r, innerRadius:view.explorer && quark > .15 ? qr*1.5 : 0, pickOnly:true, guide:true });
     }
+    // The translucent rulers go behind the bright quark that the camera followed here.
+    if (view.explorer && glyph > .01) quarkMarker(ctx,cx,cy,qr,0,time,glyph);
     // Inside the proton, on the way down to one of its quarks: say where the frame is.
     const inside = show * ease(Math.log(THINGS[index.proton].span / 2 / W) / Math.log(2)) * (1 - ease(Math.log(THINGS[index.quark].span * 12 / W) / Math.log(3)));
     if (inside > .02) names.push({ at: [w / 2, redInk.room.top + 40], lines: w < 600 ? INSIDE_NARROW : INSIDE, alpha: inside, leader: false });
-    if (quark > .02) names.push({ at: [cx, cy], lines: w < 600 ? QUARK_NAME_NARROW : QUARK_NAME, alpha: quark, leader: true });
+    if (quark > .02) {
+      if (view.explorer) {
+        const narrow=w<600;
+        names.push({at:[cx,narrow ? cy+clamp(shortSide*.24,76,104) : cy],body:[cx,cy],hitRadius:Math.max(16,qr*1.5),
+          lines:linesOf('Up quark · radius unresolved'),alpha:quark,leader:!narrow});
+      } else names.push({at:[cx,cy],lines:w<600 ? QUARK_NAME_NARROW : QUARK_NAME,alpha:quark,leader:true});
+    }
     if (!drawTheory) for (const [from, to, words] of CAPTIONS) {
       redInk.caption(ctx, w, h, words, show * ease(Math.log(from / W) / Math.log(2.2)) * (1 - ease(Math.log(to * 2.2 / W) / Math.log(2.2))));
     }
@@ -2617,6 +2919,7 @@ const redSizes = (() => {
   const index = Object.fromEntries(THINGS.map((t, i) => [t.key, i]));
   // The proton is the nucleus's proton nearest the eye in the deep view.
   const PAIR_VIEW = mul(rotX(.32), T3(PAIR_ROT)), Q_STREET = quatOf(rotX(PITCH)), Q_DEEP = quatOf(DEEP), Q_PAIR = quatOf(PAIR_VIEW), Q_DIVE = slerp(Q_STREET, Q_DEEP, .5), PAIR_EYE = apply(T3(PAIR_VIEW), [0, 0, 1]);
+  const PROTON_AXES = T3(PAIR_VIEW);
   {
     PROTON = NUCLEONS.reduce((best, n) => n[1] === 'p' && dot(n[0], PAIR_EYE) > dot(best[0], PAIR_EYE) ? n : best, NUCLEONS[0]);
     THINGS[index.proton].d = times(PROTON[0], 1e-15);
@@ -4209,7 +4512,12 @@ const redSizes = (() => {
   // Skin-plane coordinates of the neutral camera's right and up vectors.
   // The hand mesh and the optical section share the same origin and orientation.
   const handTextureBasis = mul(T3(SKIN.rot), AIR_ROT);
-  const EXPLORER_SCENES = [['nearhand', EXPLORER_AIR, AIR_ROT, nearHand, 4e-3], ['skin', SKIN.P0, SKIN.rot, skinSurface, 4e-3], ['epidermis', SKIN.P0, SKIN.rot, epidermis, 4e-5], ['mitosis', SKIN.M, SKIN.spindle, mitosis, 1.5e-5]];
+  const EXPLORER_SCENES = [
+    ['nearhand', EXPLORER_AIR, AIR_ROT, nearHand, 4e-3, 1e-6, true],
+    ['tick', add(EXPLORER_AIR, apply(AIR_ROT, [-.0043,.00215,.00025])), mul(AIR_ROT, rotZ(.65)), blackleggedTick, .018, 1e-3, true],
+    ['louse', add(EXPLORER_AIR, apply(AIR_ROT, [.00155,-.00272,.0005])), mul(AIR_ROT, rotZ(.27)), headLouse, .01, 1e-3, true],
+    ['skin', SKIN.P0, SKIN.rot, skinSurface, 4e-3], ['epidermis', SKIN.P0, SKIN.rot, epidermis, 4e-5], ['mitosis', SKIN.M, SKIN.spindle, mitosis, 1.5e-5]
+  ];
   // The dividing cell is drawn as it is, unstained, in the tissue's own colors (no fluorescence):
   // its cytoplasm added as light like the cells round it, a little brighter and more even (a
   // rounded-up mitotic cell is clearer than its flat neighbors, its rim catching the light); the
@@ -4387,6 +4695,8 @@ const redSizes = (() => {
   const HAND_STOPS = [
     { key:'hand', title:'His hand', note:'The back of the walker’s hand, holding the lead', span:.1, travel:12, hold:HOLD, centre:SKIN.P0 },
     { key:'skin', title:'Skin', note:'Furrows, fine hairs and sweat pores on the back of his hand', span:4e-3, travel:12, hold:HOLD, centre:SKIN.P0 },
+    { key:'tick', title:'Blacklegged tick', note:'An unfed adult female reaching from a blade of grass', span:.018 },
+    { key:'louse', title:'Head louse', note:'A six-legged insect gripping a loose hair', span:.01 },
     { key:'surface', title:'Skin surface', note:'Dead, flattened cells, overlapping like shingles', span:3.2e-4, travel:12, hold:HOLD, centre:depthPoint(diveDepth(3.2e-4), -3, 2) },
     // A stop on the existing camera path, at the granular layer's focal width.
     { key:'granular', title:'Granular layer', note:'Nuclei and keratohyalin granules are visible in the living cells beneath the surface.', span:DIVE_KNOTS[1][0] },
@@ -4417,7 +4727,7 @@ const redSizes = (() => {
     return K[K.length - 1][0];
   }
   // Where the frame's middle is when the zoom has closed on the proton's first quark, which moves.
-  const quarkAt = t => add(THINGS[index.proton].pos, times(quarks(t)[0], 1e-15));
+  const quarkAt = (t,explorer) => add(THINGS[index.proton].pos, times(explorer ? apply(PROTON_AXES,valenceAt(0,t)) : quarks(t)[0], 1e-15));
 
   // The frame's usable shorter side, in pixels: the screen less what covers it (on red's
   // homepage, the header and the rail; layout() sets it for a page without them).
@@ -4536,7 +4846,7 @@ const redSizes = (() => {
     if (n.alpha < .03) return false;
     const I = redInk;
     const alpha = n.alpha;                                          // zoom() has already faded it toward the frame's edge
-    if (n.leader) return I.tag(ctx, n.lines, n.at[0], n.at[1], w, h, alpha);
+    if (n.leader) return I.tag(ctx, n.lines, n.at[0], n.at[1], w, h, alpha, n.leader === true ? undefined : n.leader);
     // Above the point, then higher or lower in steps; the step that worked last frame first, and
     // nowhere at all rather than over other words.
     const x = clamp(n.at[0], 10, w - 10), y0 = clamp(n.at[1] - 10, bounds[0], h - bounds[1]), key = n.lines[0], from = steps.get(key) || 0;
@@ -4580,8 +4890,9 @@ const redSizes = (() => {
     if (poreFocus>0) C = add(C,times(sub(add(THINGS[index.pore].centre,cellShift),C),poreFocus));
     // Through the skin the plane in focus goes down with the frame at its own steady pace (diveDepth).
     if (o.explorer && !o.centre && !o.end && S < HAND_STOPS[1].span * HOLD_RATE && S > DIVE[1]) C = add(C, times(SKIN.U, (depthOf(C) - diveDepth(S)) * 1e-6));
-    const closing = o.centre ? 0 : narrowing(S, THINGS[index.proton].span * HOLD_RATE, THINGS[index.quark].span);
-    if (closing > 0) C = add(times(C, 1 - closing), times(quarkAt(time), closing));
+    // Land on the same up quark before its screen-sized marker takes over the field.
+    const closing = o.centre ? 0 : narrowing(S, THINGS[index.proton].span * HOLD_RATE, o.explorer ? 7.5e-16 : THINGS[index.quark].span);
+    if (closing > 0) C = add(C,times(sub(quarkAt(time,o.explorer),C),closing));
     const base = baseView(S, o.explorer && !o.end), hx = .5 * w / short(w, h), hy = .5 * h / short(w, h);
     const visitorTurn = flat(turn);
     let R = mul(visitorTurn, base);
@@ -4628,11 +4939,11 @@ const redSizes = (() => {
       SIZE = thing.span; thing.build(builder(pl, items, dims, names, thing.fly ? thing.shows * overhead : overhead, focus, time), time, view); SIZE = 0;
       if (o.explorer && thing.flyX) overSkin.push([from, items.length]);
     }
-    if (o.explorer) for (const [key, pos, rot, build, span] of EXPLORER_SCENES) {
+    if (o.explorer) for (const [key, pos, rot, build, span, unit = 1e-6, aboveSkin] of EXPLORER_SCENES) {
       if (o.only && !o.only.includes(key)) continue;
-      const pl = placed(view, pos, rot, 1e-6), focus = o.only ? ((o.measured || o.only).includes(key) ? 1 : 0) : focusAt(span, S), from = items.length;
+      const pl = placed(view, pos, rot, unit), focus = o.only ? ((o.measured || o.only).includes(key) ? 1 : 0) : focusAt(span, S), from = items.length;
       SIZE = span; build(builder(pl, items, dims, names, 1, focus, time), time, view); SIZE = 0;
-      if (key === 'nearhand') overSkin.push([from, items.length]);
+      if (aboveSkin) overSkin.push([from, items.length]);
     }
     // What is over the skin is painted after it, even when the view is turned: the skin is one
     // item at the depth where the middle of the frame meets it, so something over the skin off to
@@ -4722,7 +5033,7 @@ const redSizes = (() => {
         if (n.bodyVisible || n.alpha > .15 || (!n.hitRadius && n.strength > .15 && off <= 1)) {
           const r = n.hitRadius ? Math.max(12,n.hitRadius) : clamp((n.size || S*.15)*view.px*.5,16,64);
           const marker = (n.pickOnly ? 0 : caption) * (n.hitRadius ? 1 : ease((n.strength - .15) / .3)) * (1 - ease((off - .6) / .4));
-          picks.push({ x, y, r, text: n.lines[0], marker, at, reach });
+          picks.push({ x, y, r, innerRadius:n.innerRadius || 0, text: n.lines[0], marker, at, reach, guide:n.guide });
         }
       }
       n.alpha *= caption;
@@ -4756,9 +5067,18 @@ const redSizes = (() => {
   // The named thing at a point of the last frame drawn (the name as written, for its note), or null.
   let picks = [], all = [];
   function pick(x, y) {
-    let best = null, least = 1;
-    for (const p of picks) { const d = Math.hypot(x - p.x, y - p.y) / p.r; if (d < least) { least = d; best = p; } }
-    return best ? best.text : null;
+    let best = null, least = 1, innerGuide = null, guideCount = 0;
+    for (const p of picks) {
+      const distance = Math.hypot(x - p.x, y - p.y), d = distance / p.r;
+      if (distance < p.innerRadius || d >= 1) continue;
+      if (p.guide) {
+        guideCount++;
+        if (!innerGuide || p.r < innerGuide.r) innerGuide = p;
+      }
+      if (d < least) { least = d; best = p; }
+    }
+    // Several centered disks can cover one point. Choose the innermost disk that covers the tap.
+    return (guideCount > 1 ? innerGuide : best)?.text ?? null;
   }
   // Every name the last frame had, in view or not (for the check that each has a note).
   const named = () => all.slice();

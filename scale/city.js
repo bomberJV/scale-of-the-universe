@@ -407,7 +407,7 @@ function labelsFor(scr, NEAR, w, h) {
 function paintWalker(ctx, t, S) {
   const { at, scr, NEAR, F, w, h, W, L, alpha, detail, quiet } = S;
   S.streetLight(L.sun > .002 ? sunlitAt(t.u, t.v, 1.2, L) : 0);
-  const box = drawWalker(ctx, t, at, scr, NEAR, F, w, h, alpha * detail);
+  const box = drawWalker(ctx, t, at, scr, NEAR, F, w, h, alpha * detail, S.handHit);
   if (!box) return;
   S.objects.push([...box, 'Man walking the puppy']);
   if (!quiet && box[2]-box[0] > 12) S.reserve(box[0]-2,box[1]-2,box[2]-box[0]+4,box[3]-box[1]+4);
@@ -444,7 +444,7 @@ function paintDog(ctx, t, S) {
  * with the street). In every view tried the street's own ordering (architecture.js
  * orderStreetScene, which sorts them among the towers and the traffic) has the two farthest
  * first as well. */
-function pairAlone(ctx, w, h, W, time, alpha, V, lock, bark, quiet, centre, onlyHand = false) {
+function pairAlone(ctx, w, h, W, time, alpha, V, lock, bark, quiet, centre, onlyHand = false, handHit = null) {
   const found = { puppy: null }, objects = found.objects = [];
   found.pick = (x, y) => { for (let i = objects.length - 1; i >= 0; i--) { const o = objects[i]; if (x >= o[0] && x <= o[2] && y >= o[1] && y <= o[3]) return o[4]; } return null; };
   const detail = below(W, 500, 1100), near = below(W, 150, 350);
@@ -456,7 +456,7 @@ function pairAlone(ctx, w, h, W, time, alpha, V, lock, bark, quiet, centre, only
   if (onlyHand) {
     const { walker } = dogWalk(time);
     streetLightFor(L, W, w, h)(L.sun > .002 ? sunlitAt(walker.u, walker.v, 1.2, L) : 0);
-    drawLeadHand(ctx, walker, at, NEAR, F, w, h);
+    drawLeadHand(ctx, walker, at, NEAR, F, w, h, handHit);
     return found;
   }
   const scr = p => [cx + p[0] * F / p[2], cy + p[1] * F / p[2]];
@@ -465,7 +465,7 @@ function pairAlone(ctx, w, h, W, time, alpha, V, lock, bark, quiet, centre, only
   const { labels, label } = labelsFor(scr, NEAR, w, h);
   // His breath shows where the street's detail does (street-detail.js).
   const air = near > .001 && globalThis.SCALE_STREET_DETAIL !== false ? { at, scr, NEAR, F, time, night: L.night, breath: breathShows(sunNow()) } : null;
-  const S = { at, scr, NEAR, F, w, h, W, L, time, alpha, detail, quiet, bark, found, objects, label, reserve: redInk.take, streetLight: streetLightFor(L, W, w, h),
+  const S = { at, scr, NEAR, F, w, h, W, L, time, alpha, detail, quiet, bark, found, objects, label, handHit, reserve: redInk.take, streetLight: streetLightFor(L, W, w, h),
     breath: air && ((c, mouth, face, seed) => breathCloud(c, air, mouth, face, seed)) };
   // Each within its box on the ground (the walker 1.1 m square, the puppy and his lead 4 m), 2 m tall.
   const pair = dogWalk(time), seen = [];
@@ -518,10 +518,10 @@ export function planCityLights(w, h, W, alpha, V, lock, centre = crossing, layer
 /** The city, W meters across the frame at the point the camera looks at. centre: east, north
  * and, optionally, the height looked at. layer: 'pair' draws only the walker and his dog (sharp,
  * over a blurred street close up); 'nopair' leaves them out. */
-export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false, centre = crossing, layer = null) {
+export function city(ctx, w, h, W, time, alpha, V, lock, bark = 0, quiet = false, centre = crossing, layer = null, handHit = null) {
   const found = { puppy: null };
   if (alpha < .01) return found;
-  if (layer === 'pair' || layer === 'hand') return pairAlone(ctx, w, h, W, time, alpha, V, lock, bark, quiet, centre, layer === 'hand');
+  if (layer === 'pair' || layer === 'hand') return pairAlone(ctx, w, h, W, time, alpha, V, lock, bark, quiet, centre, layer === 'hand', handHit);
   // The light now (daylight.js): the Sun over Times Square, the sky, and how much the city's own
   // lights show; the same curves as the lights seen from orbit (night-lights.js).
   const L = daylight(sunNow()), lightsOn = L.lights;

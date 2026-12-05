@@ -1332,15 +1332,33 @@ function paintClothes(pt, B, arms, tall) {
   }
 }
 
+// Keep the already projected, visible hand quads only when there is a leaf behind
+// the hand. The same silhouette gates its note and bracket; no canvas readback.
+function keepHandSilhouette(hit, items, first = 0) {
+  if (!hit) return;
+  const faces = items.slice(first).filter(q => q.m);
+  hit.covers = (x, y) => {
+    let s;
+    const crosses = (a, b) => {
+      a *= 2; b *= 2;
+      return (s[a+1] > y) !== (s[b+1] > y) && x < s[a] + (s[b]-s[a]) * (y-s[a+1]) / (s[b+1]-s[a+1]);
+    };
+    return faces.some(q => {
+      s = q.m.S;
+      return crosses(q.k0,q.k1) ^ crosses(q.k1,q.k2) ^ crosses(q.k2,q.k3) ^ crosses(q.k3,q.k0);
+    });
+  };
+}
 // Once the hand fills the frame, draw just its curved, lit, textured surface.
-export function drawLeadHand(ctx, actor, at, near, focal, w, h) {
+export function drawLeadHand(ctx, actor, at, near, focal, w, h, handHit = null) {
   const pt = new Painter(at, w, h, focal, near), H = handFrame(actor);
   H.origin = actor.hand; pt.gain = exposure(pt, actor);
   paintHand(pt, H, 'fist', 1, false, true);
+  keepHandSilhouette(handHit, pt.items);
   pt.flush(ctx, 1);
 }
 // The whole walker. Returns his box on screen, or null when none of him is in view.
-export function drawWalker(ctx, actor, at, scr, near, focal, w, h, alpha) {
+export function drawWalker(ctx, actor, at, scr, near, focal, w, h, alpha, handHit = null) {
   const { u, v, z, sway } = actor, pt = new Painter(at, w, h, focal, near);
   const body = pt.frame([u, v, z], [1, 0, 0], [0, 1, 0], [0, 0, 1]);
   const mid = pt.cam(body, [0, 0, 1]), tall = pt.px(mid, 1.78);
@@ -1379,7 +1397,9 @@ export function drawWalker(ctx, actor, at, scr, near, focal, w, h, alpha) {
   paintHand(pt, RH, 'cup', -1, false);
   if (globalThis.SCALE_STREET_DETAIL !== false) paintCup(pt, RH);
   pt.handCover = null;
+  const handStart = pt.items.length;
   paintHand(pt, H, 'fist', 1, false, true);
+  keepHandSilhouette(handHit, pt.items, handStart);
   paintClothes(pt, B, arms, tall);
   if (actor.dog) paintLead(pt, H, collarPoint(actor.dog, actor.dog.time ?? actor.time ?? 0));
   if (!pt.items.length) return null;

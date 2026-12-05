@@ -126,7 +126,7 @@ function hearSource(id, x, y, depth, level) {
 // frame's shape in measure().
 const SMALL = [...redSizes.explorerStops, ...THEORY_STOPS].filter(s => s.title).sort((a, b) => a.span - b.span);
 const STOPS = [
-  ...SMALL.map(s => [s.title, null, s.note]),
+  ...SMALL.map(s => [s.title, null, s.note, s.past]),
   ["Beagle puppy", 3.6, "A beagle on a lead at the Times Square crossing"],
   ["Man walking the puppy", 7, "The dog and his walker on the pedestrian refuge"],
   ["Cars", 22, "A yellow cab, a sedan, an SUV and a pickup, 4.6 to 5.9 m"],
@@ -136,7 +136,7 @@ const STOPS = [
   ["Milky Way", null, "100,000 light-years across"], ["Local Group", 4.2e6 * LY, "Andromeda, 2.6 million light-years away"],
   ["Virgo Cluster", 1.3e8 * LY, "The nearest large cluster"], ["Laniakea", 1.5e9 * LY, "Our supercluster, 520 million light-years across"],
   ["Great walls", 4.2e9 * LY, "The CfA2 and Sloan Great Walls, and the Boötes Void"], ["Everything we can see", null, "93 billion light-years across"],
-].map(([name, width, note]) => ({ name, width, note }));
+].map(([name, width, note, past]) => ({ name, width, note, past }));
 
 const list = $("#stops");
 let poreSelected = false, poreFocus = 0;
@@ -222,7 +222,9 @@ function thingAt(x, y) {
   if (caption) return caption;
   const streetObject = cityFound?.pick?.(x, y);
   if (lw >= Math.log10(24)) return streetObject;
-  if (streetObject === "Beagle puppy" || streetObject === "Man walking the puppy") return streetObject;
+  // At the hand the street hit is the whole walker's bounding box. Let a
+  // visible foreground specimen open its own note, including beyond a finger.
+  if (lw >= Math.log10(.65) && (streetObject === "Beagle puppy" || streetObject === "Man walking the puppy")) return streetObject;
   return redSizes.pick(x, y) || streetObject;
 }
 // The text at a point: the whole name for either line of one written on two (red/ink.js).
@@ -269,6 +271,7 @@ function draw() {
     const onHand = below(W, .45, 5), hand = onHand > 0 ? handTarget(clock) : null;
     const aim = c => onHand > 0 ? [c[0] + (hand[0] - c[0]) * onHand, c[1] + (hand[1] - c[1]) * onHand, TARGET[2] + (hand[2] - TARGET[2]) * onHand] : c;
     const handCamera = W < .65 && W > 5e-6 ? camera.handView(W, handFacing(clock)) : null;
+    let drawHand = null;
     const streetV = handCamera?.street || (W < 1.5 ? camera.streetView(W) : V);
     // Behind his hand the street goes out of focus, the way it would behind a macro lens: soft is
     // the blur. Until it shows, the street is drawn as it is above, in one pass.
@@ -367,16 +370,18 @@ function draw() {
       // At a few centimeters the back of the hand occludes the dog and walker.
       // Keep the street behind any exposed edge, and only shade the hand itself.
       const focused = W <= .033 - .018 * oblique;
-      const pair = street(ctx, w, h, W, clock, 1, streetV, streetLens, barking(), true, aim(cityViews.midtown.centre), focused ? 'hand' : 'pair');
-      if (pair.objects?.length) { const base = cityFound; cityFound = { ...pair, pick: (x, y) => pair.pick(x, y) || (base && base.pick(x, y)) }; seenPuppy = pair.puppy || seenPuppy; }
+      drawHand = (g, hit) => {
+        const pair = street(g, w, h, W, clock, 1, streetV, streetLens, barking(), true, aim(cityViews.midtown.centre), focused ? 'hand' : 'pair', hit);
+        if (pair.objects?.length) { const base = cityFound; cityFound = { ...pair, pick: (x, y) => pair.pick(x, y) || (base && base.pick(x, y)) }; seenPuppy = pair.puppy || seenPuppy; }
+      };
     }
     else if (underSkin) {
       if (VOID) { ctx.fillStyle = "#ff00ff"; ctx.fillRect(0, 0, w, h); }
-      if (W > .006) street(ctx, w, h, W, clock, 1, streetV, streetLens, 0, true, hand, 'hand');
+      if (W > .006) drawHand = (g, hit) => street(g, w, h, W, clock, 1, streetV, streetLens, 0, true, hand, 'hand', hit);
     }
     // Safari keeps a canvas's memory until it is resized; give the blur's canvases up when unused.
     if (back && (streetShown || underSkin)) { back.width = back.height = 0; back = null; backFound = null; if (backMid) { backMid.width = backMid.height = 0; backMid = null; } }
-    if (W < 24) { ctx.save(); field.bee = air(ctx, w, h, W, clock, V, sound.active ? field.particles : null, poreFocus, fullBlur && place === "skin" ? skinLayer : null, handCamera?.local); ctx.restore(); }
+    if (W < 24) { ctx.save(); field.bee = air(ctx, w, h, W, clock, V, sound.active ? field.particles : null, poreFocus, fullBlur && place === "skin" ? skinLayer : null, handCamera?.local, drawHand); ctx.restore(); }
   } else if (lw <= range.galaxy) {
     Z.beyond(0);
     // Move the focus along the disc as it comes into view. Both scenes rotate
@@ -490,7 +495,8 @@ function readout() {
     best.button.setAttribute("aria-current", "true");
     activeStop = best;
   }
-  const caption = borough || best;
+  const past = best.past && W * redSizes.short(w,h) / w <= best.past.span;
+  const caption = borough || (past ? best.past : best);
   if (here.textContent !== caption.name) here.textContent = caption.name;
   const note = returning ? "The camera follows the route back toward the Times Square crossing." : caption.note;
   if (hereNote.textContent !== note) hereNote.textContent = note;

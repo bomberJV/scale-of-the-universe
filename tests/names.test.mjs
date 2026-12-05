@@ -50,18 +50,26 @@ function names() {
   return [...seen];
 }
 
-test('three distinguishable valence quarks open their notes and the zoom centers the same up quark', () => {
+test('the zoom centers one valence quark, crosses its marker, then exposes the separate radius bound', () => {
   const inks = ['#ff966e', '#63efb4', '#79acff'];
   sizes.layout({chrome:0, press:true});
+  const quarkStop = sizes.explorerStops.find(s=>s.key==='quark');
+  const boundStop = sizes.explorerStops.find(s=>s.key==='quark-bound');
+  assert.equal(quarkStop.title,'Up quark');
+  assert.equal(boundStop.title,'Quark radius bound');
   for (const [w,h] of [[370,468],[940,640]]) {
     const render = (span, time, turn) => {
       const markers = [], particles = [];
       const ctx = new Proxy({}, {get(obj,key) {
-        if (key === 'createRadialGradient') return (_x,_y,_r,x,y) => ({
+        if (key === 'createRadialGradient') return (_x,_y,_r,x,y,r) => ({
           addColorStop(_stop,color) {
-            if (inks.includes(color)) markers.push({x,y,color});
+            if (inks.includes(color)) this.marker = {x,y,r,color};
           },
         });
+        if (key === 'fill') return () => {
+          const marker = obj.fillStyle?.marker;
+          if (inks.includes(marker?.color)) markers.push({...marker,alpha:obj.globalAlpha});
+        };
         return obj[key] ?? any();
       }});
       ink.begin();
@@ -80,16 +88,24 @@ test('three distinguishable valence quarks open their notes and the zoom centers
         assert.ok(Math.abs(particles[i].pan - (2*p.x/w-1)) < 1e-7);
       }
       for (const turn of [null, [0,0,1,0,1,0,-1,0,0]]) {
-        for (const span of [7.5e-16,5e-16,2.5e-18]) {
-          const target = render(span,time,turn).markers.filter(p=>p.color===inks[0]);
-          assert.ok(target.length > 0);
-          for (const p of target) assert.ok(Math.hypot(p.x-w/2,p.y-h/2) < 1e-6, 'up quark moved during the handoff');
-          const hit = sizes.pick(w/2,h/2);
-          assert.ok(hit?.startsWith('Up quark'), 'center opened '+hit+' at '+span+' on '+w+' px');
-          if (span===2.5e-18) {
-            assert.ok(sizes.pick(w/2+8,h/2)?.startsWith('Up quark'));
-            assert.match(sizes.pick(w/2+sizes.SIZES.quark/span*sizes.short(w,h)*.82,h/2),/radius bound/);
-          }
+        const sample = span => {
+          const coral = render(span,time,turn).markers.filter(p=>p.color===inks[0]);
+          assert.ok(coral.length<=1,'selected marker drawn twice');
+          if (coral.length) assert.ok(Math.hypot(coral[0].x-w/2,coral[0].y-h/2)<1e-6,'off-axis passage');
+          return {r:coral[0]?.r,alpha:coral[0]?.alpha,hit:sizes.pick(w/2,h/2)};
+        };
+        const spans = [7.5e-16,quarkStop.span,4.1e-16,3e-16,2e-16,1.8e-16,1e-16,boundStop.span];
+        const inward = spans.map(sample);
+        assert.deepEqual(spans.toReversed().map(sample).reverse(),inward);
+        assert.match(inward[1].hit,/^Up quark/);
+        assert.equal(inward[1].alpha,1);
+        for (let i=2;i<=4;i++) {
+          assert.ok(inward[i].r>inward[i-1].r,'marker did not open out');
+          assert.ok(inward[i].alpha<inward[i-1].alpha,'core stayed bright through focus');
+        }
+        for (const past of inward.slice(5)) {
+          assert.equal(past.r,undefined,'quark marker followed the camera past its plane');
+          assert.doesNotMatch(past.hit??'',/^Up quark/);
         }
       }
     }
@@ -119,6 +135,42 @@ test('a named thing in the frame can be pressed, whether or not its name is writ
   assert.ok(found.size >= 4, `only ${[...found].join(', ')} can be pressed`);
   assert.ok(![...found].some((n) => !/[A-Za-z]{3}/.test(n)), 'a bare figure is offered to press');
   assert.equal(sizes.pick(-500, -500), null);
+});
+
+test('the proton sea fluctuates in pairs at fixed magnification and retraces at a fixed clock', () => {
+  const w=386, h=500, inks=new Set(['#d5a9dc','#9bd5d4','#e8bd91']);
+  sizes.layout({chrome:0});
+  function frame(time, span=1.75e-15, turn=null) {
+    const filled=[], hollow=[];
+    let circle=null;
+    const ctx=new Proxy({globalAlpha:1}, {get(obj,key) {
+      if (key==='beginPath') return () => { circle=null; };
+      if (key==='arc') return (x,y) => { circle=[x,y]; };
+      if (key==='fill' || key==='stroke') return () => {
+        const ink=key==='fill' ? obj.fillStyle : obj.strokeStyle;
+        if (circle && inks.has(ink)) (key==='fill' ? filled : hollow).push([...circle,obj.globalAlpha]);
+      };
+      return obj[key] ?? any();
+    }});
+    ink.begin();
+    sizes.zoom(ctx,w,h,span*w/sizes.short(w,h),time,turn,{explorer:true});
+    assert.equal(filled.length,hollow.length);
+    return filled.map((p,i)=>({p,q:hollow[i]}));
+  }
+  const times=Array.from({length:23},(_,i)=>43+i*.16);
+  const frames=times.map(t=>frame(t));
+  assert.ok(new Set(frames.map(pairs=>pairs.length)).size>2, 'the same pairs were drawn throughout');
+  for (const pairs of frames) {
+    assert.ok(pairs.some(({p,q})=>p[2]>.45 && Math.hypot(p[0]-q[0],p[1]-q[1])>8));
+    assert.ok(pairs.every(({p,q})=>p[2]===q[2]), 'only one member of a pair faded');
+  }
+  const close=frame(43,.8e-15);
+  assert.equal(frame(43,2.5e-18).length,0);
+  assert.deepEqual(frame(43,.8e-15),close);
+  assert.deepEqual(frame(43),frames[0]);
+  const turned=frame(43,1.75e-15,[0,0,1,0,1,0,-1,0,0]);
+  assert.deepEqual(turned.map(({p})=>p[2]),frames[0].map(({p})=>p[2]));
+  assert.notDeepEqual(turned[0].p.slice(0,2),frames[0][0].p.slice(0,2));
 });
 
 test('an unlabeled dust particle retains its hit area without a floating marker in the explorer', () => {
@@ -269,7 +321,7 @@ test('the size spheres share a center and the closed string shows one Planck len
     for (const turn of [null,[0,0,1, 0,1,0, -1,0,0]]) {
       const quarkSpan = 2.5e-18, bound = sizes.SIZES.quark * side / quarkSpan;
       spheres(quarkSpan*w/side,w,h,turn);
-      assert.match(sizes.pick(w/2,h/2),/^Up quark/);
+      assert.match(sizes.pick(w/2,h/2),/radius bound/);
       assert.match(sizes.pick(w/2+bound*.72,h/2),/radius bound/);
       assert.match(sizes.pick(w/2+bound*1.45,h/2),/^Reference radius/);
       for (const span of [loopSpan,4.5e-34]) {

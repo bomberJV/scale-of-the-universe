@@ -216,7 +216,7 @@ const redSizes = (() => {
         const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1); g.addColorStop(0, '#020504'); g.addColorStop(1, '#02050400'); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 1, 0, TAU); ctx.fill(); ctx.restore(); } });
     };
     // Anything else, drawn at the depth of a local point.
-    B.f = (c, draw, bias = 0) => { const s = pl.s(c); items.push({ z: s[2] + bias * pl.k, draw: ctx => draw(ctx, s) }); };
+    B.f = (c, draw, bias = 0) => { const s = pl.s(c), item = { z: s[2] + bias * pl.k, draw: ctx => draw(ctx, s) }; items.push(item); return item; };
     // An electron cloud round the local point c, r local units in radius (cloud(), below). On
     // the card its dots are spread through the sphere in depth, twelve times as many and fainter.
     B.cloud = (c, r, a, seed, time, ink, wash, dots, bias = 0) => {
@@ -533,16 +533,131 @@ const redSizes = (() => {
     const depth = Math.abs(center[2]) / B.pl.view.W;
     return ease((pixels - .35) / 3.2) * (1 - ease((depth - 1.2) / 1.8));
   }
+  const OAK_NAME = 'Oak leaf · about 12 cm long';
+  // The blade is a tilted sheet. Keep its real outline, veins and camera-space depth
+  // together, including when another specimen crosses only one lobe.
   function leaf(B, t, view) {
-    const a = view.explorer ? flierOpacity(B, OAK.L) : between(view.S, 2, 1.2, .14, .1);
-    const center = B.pl.s([0, 0, 0]);
-    if (a < .005 || !inView(view, center[0], center[1], OAK.L * 1.15 * B.px * center[3])) return;
-    const H = B.as(B.alpha * a), L = OAK.L;
-    H.p(OAK.out.map(([x, y]) => [x, y, 0]), '#b9722c', { edge: '#7c4718', edgeAlpha: .8, edgeWidth: 1 });
-    H.l([[0, -.025, .0004], [0, L * .97, .0004]], .0014, '#7c4718', { min: .6 });
-    for (let k = 0; k < 4; k++) for (const sd of SIDES) { const y = L * (.16 + k * .2); H.l([[0, y, .0004], [sd * L * .2, y + L * .09, .0004]], .0007, '#8f5520', { min: .5, alpha: .8 }); }
+    const { pl } = B, L = OAK.L, center = pl.s([0, 0, 0]);
+    const a = B.alpha * (view.explorer ? ease((L * B.px * center[3] - .35) / 3.2) : between(view.S, 2, 1.2, .14, .1));
+    if (a < .005 || !inView(view, center[0], center[1], L * 1.15 * B.px * center[3])) return;
+    const blade = OAK.out.map(([x, y]) => pl.s([x, y, 0])), veins = [];
+    function vein(a, b, width, ink, opacity, min) {
+      const p = pl.s([...a, 0]), q = pl.s([...b, 0]);
+      veins.push({ p, q, width: Math.max(min, width * B.px * p[3]), ink, opacity });
+    }
+    vein([0, -.025], [0, L * .97], .0014, '#7c4718', 1, .6);
+    for (let k = 0; k < 4; k++) for (const side of SIDES) {
+      const y = L * (.16 + k * .2);
+      vein([0, y], [side * L * .2, y + L * .09], .0007, '#8f5520', .8, .5);
+    }
+    const normal = [pl.N[2], pl.N[5], pl.N[8]], plane = dot(normal, pl.o);
+    const color = tone('#b9722c', -.3 + .45 * Math.abs(dot(normal, LIGHT3)));
+    const handNormal = apply(view.R, SKIN.U), handOrigin = apply(view.R, sub(SKIN.P0, view.C));
+    const handSide = p => dot(handNormal, sub(p, handOrigin));
+    const corners = [[-.05,-.029],[.05,-.029],[.05,.124],[-.05,.124]].map(([x,y]) => pl.v([x,y,0]));
+    const points = [...blade, veins[0].p], low = Math.min(...points.map(p => p[2])), high = Math.max(...points.map(p => p[2]));
+    // As the close focus physically passes the leaf, the near limit cuts across its
+    // tilted blade. Only this narrow moving edge fades; the interior still blocks light.
+    const near = view.explorer ? 4.25 * view.S : Infinity, transition = .24 * view.S;
+    if (low >= near) return;
+    const exposure = z => 1 - ease((z - (near - transition)) / transition);
+    const bounds = [Math.min(...points.map(p => p[0])), Math.min(...points.map(p => p[1])), Math.max(...points.map(p => p[0])), Math.max(...points.map(p => p[1]))];
+    if (bounds[2] < -2 || bounds[0] > view.w + 2 || bounds[3] < -2 || bounds[1] > view.h + 2) return;
+    function bladeDepth(x, y) {
+      const xy = (normal[0] * (x - view.cx) + normal[1] * (view.cy - y)) / view.px;
+      return (plane - xy) / (normal[2] - xy / view.D);
+    }
+    function handHides(x, y, z = bladeDepth(x,y)) {
+      if (!view.handCovers) return false;
+      const unit = (1 - z / view.D) / view.px;
+      return handSide([(x-view.cx)*unit,(view.cy-y)*unit,z]) < 0 && view.handCovers(x,y);
+    }
+    function coverage(x, y, z) {
+      if (x < bounds[0] || y < bounds[1] || x > bounds[2] || y > bounds[3] || z >= high) return 0;
+      const depth = bladeDepth(x,y);
+      if (!Number.isFinite(depth) || depth <= z + 1e-7 || depth >= near) return 0;
+      let inside = false, distance = Infinity;
+      for (let j = 0, i = blade.length - 1; j < blade.length; i = j++) {
+        const p = blade[i], q = blade[j], dx = q[0] - p[0], dy = q[1] - p[1];
+        if ((p[1] > y) !== (q[1] > y) && x < p[0] + dx * (y - p[1]) / dy) inside = !inside;
+        const u = clamp(((x - p[0]) * dx + (y - p[1]) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+        distance = Math.min(distance, (x - p[0] - u * dx) ** 2 + (y - p[1] - u * dy) ** 2);
+      }
+      return inside && !handHides(x,y,depth) ? a * exposure(depth) * ease(Math.sqrt(distance) / 2) : 0;
+    }
+    function draw(ctx, opacity) {
+      ctx.globalAlpha = opacity; ctx.fillStyle = color; ctx.beginPath();
+      blade.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]));
+      ctx.closePath(); ctx.fill(); ctx.globalAlpha = opacity * .8;
+      ctx.strokeStyle = '#7c4718'; ctx.lineWidth = 1; ctx.stroke(); ctx.lineCap = ctx.lineJoin = 'round';
+      for (const v of veins) {
+        ctx.globalAlpha = opacity * v.opacity; ctx.strokeStyle = v.ink; ctx.lineWidth = v.width;
+        ctx.beginPath(); ctx.moveTo(v.p[0], v.p[1]); ctx.lineTo(v.q[0], v.q[1]); ctx.stroke();
+      }
+    }
+    view.leaf = { coverage, handHides, low, high, near, transition, exposure, corners, draw, a, handSide };
+    const H = B.as(a * exposure(center[2]));
     H.dim([0, 0, 0], [0, L, 0], [1, 0, 0], L * .42, '12 cm', { focus: B.focus });
-    H.name([0, L * 1.05, 0], 'Oak leaf · about 12 cm long', { focus: B.focus, leader: true });
+    H.name([0, L * 1.05, 0], OAK_NAME, { focus: B.focus, leader: true });
+  }
+  // Clip a plane in camera coordinates before projecting it, so the same mask applies
+  // to the solid silhouette, its outline and all its veins on both renderers.
+  function clipLeaf(polygon, distance) {
+    const result = [];
+    for (let j = 0, i = polygon.length - 1; j < polygon.length; i = j++) {
+      const a = polygon[i], b = polygon[j], da = distance(a), db = distance(b);
+      if ((da >= 0) !== (db >= 0)) result.push(add(a, times(sub(b,a), da / (da-db))));
+      if (db >= 0) result.push(b);
+    }
+    return result;
+  }
+  function paintLeaf(items, view, behindHand = false) {
+    const leaf = view.leaf;
+    if (!leaf) return;
+    const { low, high, near, transition } = leaf;
+    let corners = leaf.corners, handCut = false;
+    if (view.drawHand) {
+      const outside = p => (behindHand ? -1 : 1) * leaf.handSide(p);
+      if (!corners.every(p => outside(p) >= 0)) {
+        corners = clipLeaf(corners, outside);
+        if (corners.length < 3) return;
+        handCut = true;
+      }
+    }
+    const end = Math.min(high, near);
+    const crossed = items.filter(it => it.z > low && it.z < end).map(it => it.z).sort((a,b) => a-b);
+    const cuts = [low];
+    // Group neighboring primitive depths to subpixel precision. Limit the number of
+    // Canvas/WebGL crossings when thousands of hairs occupy the same narrow band.
+    if (crossed.length) {
+      const step = Math.max(.00005 * view.S, (crossed[crossed.length-1] - crossed[0]) / 20);
+      for (const z of crossed) if (z - cuts[cuts.length-1] > step) cuts.push(z);
+    }
+    if (near - transition < end) for (let i = 0; i < 6; i++) {
+      const z = near - transition + i * transition / 6;
+      if (z > low && z < end) cuts.push(z);
+    }
+    cuts.push(end); cuts.sort((a,b) => a-b);
+    for (let i = 1; i < cuts.length; i++) {
+      const lo = cuts[i-1], hi = cuts[i], z = (lo+hi)/2, a = leaf.a * leaf.exposure(z);
+      if (a < .005) continue;
+      let clip = null;
+      if (handCut || lo > low || hi < high) {
+        let polygon = lo > low ? clipLeaf(corners,p => p[2]-lo) : corners;
+        if (hi < high) polygon = clipLeaf(polygon,p => hi-p[2]);
+        if (polygon.length < 3) continue;
+        clip = polygon.map(view.screen);
+      }
+      items.push({ z, barrier: true, draw: ctx => {
+        if (clip) {
+          ctx.save(); ctx.beginPath();
+          clip.forEach((p,i) => i ? ctx.lineTo(p[0],p[1]) : ctx.moveTo(p[0],p[1]));
+          ctx.closePath(); ctx.clip();
+        }
+        leaf.draw(ctx,a);
+        if (clip) ctx.restore();
+      } });
+    }
   }
   // An acorn, the oak's seed: about 2.5 cm long, in millimeters, its cup uppermost, falling.
   function acorn(B, t, view) {
@@ -566,7 +681,7 @@ const redSizes = (() => {
     H.l([[0, 0, 0], [0, -8.2, 0]], .09, '#d9d2b8', { min: .6 });
     H.k([0, -8, 0], .35, [0, -11, 0], .5, '#8a6a3c');
     H.dim([-6, 3.4, 0], [6, 3.4, 0], [0, 1, 0], 6.5, '12 mm', { focus: B.focus });
-    H.name([0, -9.5, 0], 'Dandelion seed · 3 mm, under its parachute', { focus: B.focus, leader: true });
+    H.name([0, -9.5, 0], 'Dandelion seed · 3 mm, under its parachute', { focus: B.focus, leader: true, body: [0, -9, 0] });
   }
 
   // ── a honey bee ──────────────────────────────────────────────────────────────────────────
@@ -603,7 +718,7 @@ const redSizes = (() => {
       }
     }
     H.dim([-7.2, -.55, 0], [5.7, 0, 0], [0, -1, 0], 5.4, '13 mm', { focus: B.focus });
-    H.name([.5, 4.3, 0], 'Western honey bee worker · 12 to 15 mm', { focus: B.focus, leader: true });
+    H.name([.5, 4.3, 0], 'Western honey bee worker · 12 to 15 mm', { focus: B.focus, leader: true, body: [1.75, .22, 0] });
   }
 
   // ── a mosquito, hovering by the bee ────────────────────────────────────────────────────
@@ -947,7 +1062,7 @@ const redSizes = (() => {
       for (const phi of [.52 + flick, 2.09 + flick]) { wing([1.6, 1.32, s * 1.2], HINDWING, phi, s, .05, .2, 2.95); wing([2.45, 1.42, s * 1.32], FOREWING, phi, s, .06, .28, 3.05); }
     }
     H.dim([-7.32, -.74, 0], [5.66, -1.76, 0], [0, -1, 0], 5.2, '13 mm', { focus: B.focus });
-    H.name([.5, 3.2, 0], 'Western honey bee worker · 12 to 15 mm', { focus: B.focus, leader: true });
+    H.name([.5, 3.2, 0], 'Western honey bee worker · 12 to 15 mm', { focus: B.focus, leader: true, body: [1.75, .22, 0] });
     if (coat && coat.Lpx > 12) H.name(add(TC, [.4, TR[1] + .3, -.6]), 'Branched hairs · they catch pollen', { focus: B.alpha * ease((coat.Lpx - 16) / 14) * (1 - ease((coat.Lpx - 260) / 160)), leader: true, size: 1.2e-3 * clamp(coat.Lpx / 30, .5, 3) });
   }
   // The facets as a repeating tile: flat-topped hexagons 20 px a side (34.64 px across), three
@@ -2177,7 +2292,7 @@ const redSizes = (() => {
     // (It shows with the other chromosomes, as the plane in focus reaches the dividing cell: see mitosis.)
     const S = view.S, focal = depthOf(view.C), stage = narrowing(S,90e-6,40e-6)*plateShows(focal,B.px*6250);
     if (stage<.008 || S<4e-9) return;
-    B = lifted(B,view,(MCELL+.5)*1e3*(1-narrowing(S,1.6e-6,700e-9)));
+    B = lifted(B,view,plateLift(S)*1e3);
     // Closing on the loop, the chromatid's solid body goes first and leaves its granules, the
     // packed chromatin, which thin out round the loop as the frame reaches it.
     const solid = stage*(1-narrowing(S,1.4e-6,370e-9)), grains = stage*(1-narrowing(S,780e-9,160e-9));
@@ -2574,32 +2689,45 @@ const redSizes = (() => {
   const VALENCE = [[-.27,.28,.14],[-.2,-.35,-.16],[.39,.06,.04]];
   const QUARK_INKS = ['#ff966e','#63efb4','#79acff'];
   const quarkRadius = (w,h) => clamp(Math.min(w,h)*.038,14,23);
+  // These are camera framings on the short axis. The luminous point marks a position.
+  const QUARK_CENTER_SPAN = 7.5e-16, QUARK_STOP_SPAN = 5.5e-16, QUARK_PASS_SPAN = 1.8e-16;
   const valenceAt = (i,t) => {
     const [x,y,z] = VALENCE[i], p = i * 2.2;
     return [x+.072*Math.sin(t*(.49+i*.07)+p)+.025*Math.sin(t*1.3-p),
       y+.085*Math.cos(t*(.39+i*.05)-p), z+.11*Math.sin(t*.59+p)];
   };
-  // The dim, short-lived paired marks share a volume with the brighter valence markers.
-  const PROTON_SEA = fib(42).map((v,i) => ({
-    p: times(v,.16+.57*Math.cbrt(hash(i,17))), phase: TAU*hash(i,4),
-    width:.025+.035*hash(i,9), ink:['#bb87c4','#8dc8c7','#dfba8b'][i%3],
-  }));
-  function quarkMarker(ctx,x,y,r,i,t,alpha) {
+  // Sample the volume of the proton. Each site's clock is independent of the camera.
+  const PROTON_SEA = fib(42).map((v,i) => {
+    const angle=TAU*hash(i,8), tilt=hash(i,11)*1.5-.75, lateral=Math.sqrt(1-tilt*tilt);
+    return {
+      p:times(v,.16+.57*Math.cbrt(hash(i,17))), phase:hash(i,4),
+      axis:[lateral*Math.cos(angle),lateral*Math.sin(angle),tilt],
+      bend:[-Math.sin(angle),Math.cos(angle),0], spread:.058+.064*hash(i,9),
+      period:3.6+2.7*hash(i,15), lifetime:1.25+.74*hash(i,14),
+      ink:['#d5a9dc','#9bd5d4','#e8bd91'][i%3],
+    };
+  });
+  function quarkMarker(ctx,x,y,r,i,t,alpha,depth=1) {
     const ink=QUARK_INKS[i];
-    glow(ctx,x,y,r*3.5,ink+'bc',alpha*.74);
+    // Broaden the marker as its focal plane approaches; the wisps peel away to either side.
+    // Its central light loses contrast before crossing. The measured guides retain their own scale.
+    const focus=ease(depth), coreAlpha=alpha*focus*focus;
+    r /= mix(.12,1,depth);
+    glow(ctx,x,y,r*3.5,ink+'bc',coreAlpha*.74);
     ctx.save(); ctx.translate(x,y); ctx.rotate(i*2.2+.32*Math.sin(t*.58+i));
-    // Open wisps at the point keep their screen-sized shape as the surrounding field grows.
     for (let side=0;side<2;side++) {
+      ctx.save(); ctx.translate(r*(1-depth)*2.8,0);
       const tip=r*(2.55+.29*Math.sin(t*.94+i+side)), bend=r*(.94+.22*Math.cos(t*1.07-i-side));
       const plume=ctx.createLinearGradient(0,0,tip,0);
       plume.addColorStop(0,ink+'32'); plume.addColorStop(.32,ink+'b9'); plume.addColorStop(.7,ink+'57'); plume.addColorStop(1,ink+'00');
       ctx.beginPath(); ctx.moveTo(-r*.43,-r*.38);
       ctx.bezierCurveTo(r*.08,-r*1.45,r*1.03,-r*1.56,tip,-bend*.4);
       ctx.bezierCurveTo(r*1.42,-bend,r*1.03,-r*.77,r*.37,r*.27);
-      ctx.fillStyle=plume; ctx.globalAlpha=alpha*(side?.52:.78); ctx.fill();
+      ctx.fillStyle=plume; ctx.globalAlpha=alpha*focus*(side ? .52 : .78); ctx.fill();
       ctx.beginPath(); ctx.moveTo(r*.12,-r*.65);
       ctx.bezierCurveTo(r*.7,-r*1.25,r*1.43,-bend*1.2,tip,-bend*.39);
-      ctx.strokeStyle=plume; ctx.lineWidth=clamp(r*.072,.55,1.5); ctx.globalAlpha=alpha; ctx.stroke();
+      ctx.strokeStyle=plume; ctx.lineWidth=clamp(r*.072,.55,1.5); ctx.globalAlpha=alpha*focus; ctx.stroke();
+      ctx.restore();
       ctx.rotate(2.75);
     }
     ctx.restore();
@@ -2607,7 +2735,7 @@ const redSizes = (() => {
     light.addColorStop(0,'#fffbee'); light.addColorStop(.18,'#fff6df');
     light.addColorStop(.43,hexMix(ink,'#fff3da',.62)); light.addColorStop(.71,ink);
     light.addColorStop(.91,tone(ink,-.24)); light.addColorStop(1,ink+'00');
-    ctx.globalAlpha=alpha; ctx.fillStyle=light; ctx.beginPath(); ctx.arc(x,y,r,0,TAU); ctx.fill();
+    ctx.globalAlpha=coreAlpha; ctx.fillStyle=light; ctx.beginPath(); ctx.arc(x,y,r,0,TAU); ctx.fill();
   }
   function protonField(B,c,q,t,opacity,view) {
     const P=placed(view,B.world(c),PROTON_AXES,B.pl.k);
@@ -2615,17 +2743,31 @@ const redSizes = (() => {
     B.f(c,(ctx,s)=>{
       glow(ctx,s[0],s[1],R*.91,'#38253eff',alpha*.93);
       ctx.lineCap='round';
-      for (const {p,phase,width,ink} of PROTON_SEA) {
-        const pulse=.5+.5*Math.sin(t*.84+phase*3);
-        const at=add(p,[.032*Math.sin(t*.62+phase),.04*Math.cos(t*.49-phase),.05*Math.sin(t*.42+phase)]);
-        const a=P.s(at), d=width*(.5+pulse);
-        const b=P.s(add(at,[d*Math.cos(phase),d*Math.sin(phase),d*.5]));
-        glow(ctx,a[0],a[1],Math.min(R*(.22+.09*pulse),210),ink+'ab',alpha*.16);
-        ctx.globalAlpha=alpha*pulse*.29; ctx.lineWidth=clamp(R*.004,.55,1.75); ctx.strokeStyle=ink;
-        const dx=b[0]-a[0], dy=b[1]-a[1];
-        ctx.beginPath(); ctx.moveTo(a[0],a[1]); ctx.quadraticCurveTo(a[0]+dx*.5-dy*.28,a[1]+dy*.5+dx*.28,b[0],b[1]); ctx.stroke();
-        glow(ctx,a[0],a[1],clamp(R*.019,1.5,6),ink+'ff',alpha*pulse*.67);
-        glow(ctx,b[0],b[1],clamp(R*.014,1.1,4),ink+'ed',alpha*pulse*.55);
+      for (const {p,phase,axis,bend,spread,period,lifetime,ink} of PROTON_SEA) {
+        const angle=TAU*phase;
+        const center=add(p,[.045*Math.sin(t*.62+angle),.044*Math.cos(t*.49-angle),.054*Math.sin(t*.42+angle)]);
+        const mid=P.s(center);
+        glow(ctx,mid[0],mid[1],Math.min(R*(.25+.035*Math.sin(t*.84+angle)),210),ink+'a0',alpha*.12);
+
+        // A field fluctuation separates into two marks and closes again. Its time and
+        // path are illustrative. Zooming or reversing the camera never restarts it.
+        const cycle=t/period+phase, age=(cycle-Math.floor(cycle))*period/lifetime;
+        if (age >= 1) continue;
+        const open=Math.sin(Math.PI*age), gap=spread*open;
+        const light=alpha*ease(age/.22)*ease((1-age)/.25);
+        const offset=add(times(axis,gap),times(bend,gap*.45*Math.sin(TAU*age+angle)));
+        const a=P.s(sub(center,offset)), b=P.s(add(center,offset));
+        const arc=P.s(add(center,times(bend,open*spread*.53)));
+        const radius=clamp(R*.014,1.15,3.9);
+        ctx.strokeStyle=ink; ctx.lineWidth=clamp(R*.004,.66,1.5); ctx.globalAlpha=light*.4;
+        ctx.beginPath(); ctx.moveTo(a[0],a[1]); ctx.quadraticCurveTo(arc[0],arc[1],b[0],b[1]); ctx.stroke();
+        glow(ctx,a[0],a[1],radius*3.4,ink+'ef',light*.64);
+        glow(ctx,b[0],b[1],radius*2.7,ink+'a8',light*.47);
+        // A filled point and a fine ring keep the pair legible beside the larger valence markers.
+        ctx.globalAlpha=light*.94; ctx.fillStyle=ink; ctx.strokeStyle=ink;
+        ctx.beginPath(); ctx.arc(a[0],a[1],radius*.75,0,TAU); ctx.fill();
+        ctx.lineWidth=clamp(radius*.41,.7,1.4);
+        ctx.beginPath(); ctx.arc(b[0],b[1],radius*.85,0,TAU); ctx.stroke();
       }
       // Bundles of open field contours exchange light between the markers. Depth,
       // phase and width vary across each bundle, so the visitor can turn through it.
@@ -2651,7 +2793,9 @@ const redSizes = (() => {
         }
       }
       const r=clamp(R*.071,2.8,quarkRadius(view.w,view.h));
-      for(const [i,a] of sq.entries()) quarkMarker(ctx,a[0],a[1],r,i,t,alpha);
+      for (const [i,a] of sq.entries()) {
+        if (i || view.S > QUARK_CENTER_SPAN) quarkMarker(ctx,a[0],a[1],r,i,t,alpha);
+      }
     },3);
     return sq;
   }
@@ -2687,9 +2831,14 @@ const redSizes = (() => {
       if (view.explorer) {
         const caption=clamp((into-.2)*2.5)*gone*(1-narrowing(S,7e-16,3e-16));
         B.f(c,ctx=>{
-          for (const [i,a] of sq.entries()) redInk.note(ctx,QUARKS[i]+' quark',a[0],a[1]+clamp(R*.15,14,29),B.alpha*caption,'center',redInk.INK,true);
+          for (const [i,a] of sq.entries()) {
+            const label = i ? caption : caption*(1-narrowing(S,QUARK_CENTER_SPAN,QUARK_STOP_SPAN));
+            redInk.note(ctx,QUARKS[i]+' quark',a[0],a[1]+clamp(R*.15,14,29),B.alpha*label,'center',redInk.INK,true);
+          }
         },3.1);
-        for (const [i,q] of qs.entries()) B.name(q,QUARKS[i]+' quark',{focus:k,hitRadius:clamp(R*.12,14,27),pickOnly:true});
+        for (const [i,q] of qs.entries()) {
+          if (i || S > QUARK_CENTER_SPAN) B.name(q,QUARKS[i]+' quark',{focus:k,hitRadius:clamp(R*.12,14,27),pickOnly:true});
+        }
         B.name(add(c,apply(PROTON_AXES,[.10,.66,.03])),'Gluon field',{focus:clamp((into-.3)*2)*gone,body:c,hitRadius:18});
       } else B.f(c, ctx => {
         ctx.globalAlpha = B.alpha * k * .8; ctx.strokeStyle = '#ffe3a8'; ctx.lineWidth = Math.max(1, Math.min(R * .02, 6));
@@ -2795,7 +2944,10 @@ const redSizes = (() => {
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
   }
   function deeper(ctx, view, time, dims, names, drawTheory, visitorTurn, models) {
-    const { w, h, W, px, R } = view, show = ease(Math.log(SIZES.proton * .9 / W) / Math.log(3)); if (show < .01) return;
+    const { w, h, W, px, R, S } = view;
+    const centered = view.explorer && S <= QUARK_CENTER_SPAN;
+    const show = view.explorer ? narrowing(S,QUARK_CENTER_SPAN,1.1e-16) : ease(Math.log(SIZES.proton * .9 / W) / Math.log(3));
+    if (show < .01 && !centered) return;
     const cx = w / 2, cy = h / 2, largest = Math.max(w, h);
     // A direction in the scene to the screen (y down).
     const turn = v => [R[0] * v[0] + R[1] * v[1] + R[2] * v[2], -(R[3] * v[0] + R[4] * v[1] + R[5] * v[2]), R[6] * v[0] + R[7] * v[1] + R[8] * v[2]];
@@ -2804,9 +2956,9 @@ const redSizes = (() => {
     const field = ctx.createRadialGradient(cx, cy, 0, cx, cy, largest * .75);
     field.addColorStop(0, '#1f1622'); field.addColorStop(.55, '#0f1019'); field.addColorStop(1, '#090b10');
     ctx.globalAlpha = show; ctx.fillStyle = field; ctx.fillRect(0, 0, w, h);
-    // The glyph marks an unresolved quark. Retire it as the explorer passes its size bound.
-    const quark = show * (1 - ease(Math.log(2e-19 / (drawTheory ? view.S : W)) / Math.log(3)));
-    const glyph = view.explorer || drawTheory ? quark : show;
+    const depth = clamp((S-QUARK_PASS_SPAN)/(QUARK_STOP_SPAN-QUARK_PASS_SPAN));
+    const quark = view.explorer ? ease(depth)**2 : show * (1 - ease(Math.log(2e-19 / (drawTheory ? S : W)) / Math.log(3)));
+    const glyph = drawTheory ? quark : show;
     const qr = view.explorer ? quarkRadius(w,h) : clamp(Math.min(w, h) * .03, 12, 26);
     if (!view.explorer && glyph > .01) { glow(ctx, cx, cy, qr * 3.2, '#ffe6c840', glyph); ball(ctx, cx, cy, qr, KIND_INK.q, glyph); }
     const shortSide = view.S * px, marks = models ? explorerMarks(models) : MARKS;
@@ -2853,8 +3005,8 @@ const redSizes = (() => {
       // Keep the center of the size guide open to the visible up quark.
       names.push({ at:[mx,my], lines:label, alpha, hitRadius:r, innerRadius:view.explorer && quark > .15 ? qr*1.5 : 0, pickOnly:true, guide:true });
     }
-    // The translucent rulers go behind the bright quark that the camera followed here.
-    if (view.explorer && glyph > .01) quarkMarker(ctx,cx,cy,qr,0,time,glyph);
+    // Draw the tracked marker once, above the field and its rulers, until its plane is behind the camera.
+    if (centered && depth > .001) quarkMarker(ctx,cx,cy,qr,0,time,1,depth);
     // Inside the proton, on the way down to one of its quarks: say where the frame is.
     const inside = show * ease(Math.log(THINGS[index.proton].span / 2 / W) / Math.log(2)) * (1 - ease(Math.log(THINGS[index.quark].span * 12 / W) / Math.log(3)));
     if (inside > .02) names.push({ at: [w / 2, redInk.room.top + 40], lines: w < 600 ? INSIDE_NARROW : INSIDE, alpha: inside, leader: false });
@@ -2862,7 +3014,7 @@ const redSizes = (() => {
       if (view.explorer) {
         const narrow=w<600;
         names.push({at:[cx,narrow ? cy+clamp(shortSide*.24,76,104) : cy],body:[cx,cy],hitRadius:Math.max(16,qr*1.5),
-          lines:linesOf('Up quark · radius unresolved'),alpha:quark,leader:!narrow});
+          lines:linesOf('Up quark · radius unresolved'),alpha:quark,caption:narrowing(S,QUARK_CENTER_SPAN,QUARK_STOP_SPAN),leader:!narrow});
       } else names.push({at:[cx,cy],lines:w<600 ? QUARK_NAME_NARROW : QUARK_NAME,alpha:quark,leader:true});
     }
     if (!drawTheory) for (const [from, to, words] of CAPTIONS) {
@@ -3740,7 +3892,7 @@ const redSizes = (() => {
     if (on < .01) return;
     let K = B.as(B.alpha * on);
     const surfaceAlpha = K.alpha;
-    B.f([sight.x, sight.y, 0], ctx => {
+    view.skinPaint = B.f([sight.x, sight.y, 0], ctx => {
       const soft = ease((blur - 1.1) / 2.2);
       if (soft < 1) {
         const sharpAlpha = surfaceAlpha * (1 - soft) / (1 - surfaceAlpha * soft);
@@ -3752,6 +3904,7 @@ const redSizes = (() => {
         blurred(ctx, dev / density, g => drawSurface(g, M, box, sight, view.w, view.h, 1, null, false, cut, null, density), 'source-over', surfaceAlpha * soft);
       }
     }, -.2);
+    view.skinPaint.barrier = true;
     // What stands off the surface (hairs, lifting flakes, bacteria) blurs away with it, a little sooner.
     { const crisp = 1 - ease((blur - 1.5) / 6); if (crisp < 1) K = K.as(K.alpha * crisp); }
     // How strongly something `size` µm across shows: from `lo` pixels up, until it is `hi` pixels.
@@ -3838,6 +3991,9 @@ const redSizes = (() => {
   // Below about 2 µm the zoom passes the reach of light: the warm tissue and cytoplasm give way,
   // gradually over some ten steps of the slider, to the dark ground the molecules are drawn on.
   const molecularAt = S => narrowing(S, 2.4e-6, 6e-7);
+  // The metaphase plate and its selected chromosome occupy one optical layer.
+  // Release their ordering above the tissue together as the view reaches its DNA.
+  const plateLift = S => (MCELL + .5) * (1 - narrowing(S, 1.6e-6, 700e-9));
   // How far the view has become a fluorescence microscope's: none while the dividing cell is one
   // of many in the basal layer (55 µm across), all of it once the cell fills the frame (14 µm).
   const fluoAt = S => narrowing(S, 5.5e-5, 1.4e-5);
@@ -4549,7 +4705,8 @@ const redSizes = (() => {
     const C = B.as(B.alpha * show), cellPx = B.px * MCELL, reveal = basalSharp(focal, B.px), detail = plateShows(focal, cellPx), inner = ease((cellPx - 90) / 50);
     const f = focusAt(1.5e-5, S);
     // Its membrane: a fine line, faintly brighter, once the plane in focus cuts the cell.
-    lifted(C, view, MCELL + .5).f([0, 0, 0], (ctx, s) => {
+    const L = lifted(C, view, plateLift(S));
+    L.f([0, 0, 0], (ctx, s) => {
       const r = MCELL * C.px * s[3], a = C.alpha * reveal;
       ctx.lineWidth = Math.max(1, r * .012); ctx.strokeStyle = '#f0c8d6'; ctx.globalAlpha = a * .22; ctx.beginPath(); ctx.arc(s[0], s[1], r * .995, 0, TAU); ctx.stroke();
     }, MCELL + 1);
@@ -4560,16 +4717,16 @@ const redSizes = (() => {
     // contents (the tissue round it shows only faintly, as unstained tissue does), and a caption
     // says what the colors are.
     const fl = fluoAt(S), FI = fluoInks(S), veil = fl * show;
-    if (veil > .01) lifted(C, view, MCELL + .5).f([0, 0, 0], ctx => { ctx.save(); ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = .86 * veil; ctx.fillStyle = FLUO.field; ctx.fillRect(-view.w, -view.h, 3 * view.w, 3 * view.h); ctx.restore(); }, -MCELL - .3);
+    if (veil > .01) L.f([0, 0, 0], ctx => { ctx.save(); ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = .86 * veil; ctx.fillStyle = FLUO.field; ctx.fillRect(-view.w, -view.h, 3 * view.w, 3 * view.h); ctx.restore(); }, -MCELL - .3);
     FLUO_CAPTION = veil * reveal;
     if (detail < .01) return;
     // What is inside the cell is drawn in a few passes, each stroke and fill straight from the
     // models' own points (nothing is made anew for a frame): the spindle's clear region and the
     // cytoplasm's organelles first, then the chromosomes from the farthest to the nearest, nine at
     // a time, each with its two kinetochore fibres, its sisters and its kinetochores.
-    // (All of it painted after the cell's body, which the basal plane paints at the cell's middle:
-    // this frame is half a micrometer and the cell's radius nearer the eye.)
-    const L = lifted(C, view, MCELL + .5), D = L.as(C.alpha * detail), px = D.px, pl = L.pl, at = atOf(pl), q = Q4, w = view.w, h = view.h, A = D.alpha;
+    // The shared lift puts the plate above the cytoplasm at cell scale and subsides
+    // as the tissue leaves the optical section.
+    const D = L.as(C.alpha * detail), px = D.px, pl = L.pl, at = atOf(pl), q = Q4, w = view.w, h = view.h, A = D.alpha;
     const curve = (ctx, pts, upto) => { at(pts[0][0], pts[0][1], pts[0][2], q); ctx.moveTo(q[0], q[1]); for (let i = 1; i < upto; i++) { const p = pts[i]; at(p[0], p[1], p[2], q); ctx.lineTo(q[0], q[1]); } };
     // (Whether a curve from a to b can be in the frame at all: not when both ends are off it on one side, with room for its bow.)
     const off = (a, b, m) => { at(a[0], a[1], a[2], q); const x = q[0], y = q[1]; at(b[0], b[1], b[2], q); return (x < -m && q[0] < -m) || (x > w + m && q[0] > w + m) || (y < -m && q[1] < -m) || (y > h + m && q[1] > h + m); };
@@ -4705,6 +4862,9 @@ const redSizes = (() => {
     { key:'mitosis', title:'Dividing cell', note:'A basal cell in metaphase: rounded up, its nucleus gone, its 46 chromosomes lined up on the spindle', span:1.5e-5, travel:12, hold:HOLD, centre:SKIN.M },
   ];
   const explorerStops = STOPS.flatMap(s => s.key==='droplet' ? HAND_STOPS : s.key==='cell' || s.key==='sparrow' ? [] : s.key==='pigeon' ? [{ ...s, span: 2.6 }] : s.key==='nucleus' ? [chromosomeStop, chromatidStop]
+    : s.key==='quark' ? [{...s,span:QUARK_STOP_SPAN,note:'One up quark in the proton. Its radius is unresolved.',
+      past:{span:QUARK_PASS_SPAN,name:'Reference radius',note:'Past the quark marker, the circles compare distances inside the proton.'}},
+      {key:'quark-bound',title:'Quark radius bound',span:s.span,note:'Scattering puts an upper bound of 0.43 attometers on the effective quark radius.'}]
     : s.key==='pore' ? [loopStop,{...s,note:'A channel in the nuclear envelope of the cell next door, with viruses alongside for scale.'},chromatinStop] : [s]);
   // Red's film in marks from the start of the zoom (red/story.js keeps the same schedule): each
   // stop's travel, eased in log width, to its span, then its hold, narrowing by 15%. `centre`
@@ -4890,8 +5050,8 @@ const redSizes = (() => {
     if (poreFocus>0) C = add(C,times(sub(add(THINGS[index.pore].centre,cellShift),C),poreFocus));
     // Through the skin the plane in focus goes down with the frame at its own steady pace (diveDepth).
     if (o.explorer && !o.centre && !o.end && S < HAND_STOPS[1].span * HOLD_RATE && S > DIVE[1]) C = add(C, times(SKIN.U, (depthOf(C) - diveDepth(S)) * 1e-6));
-    // Land on the same up quark before its screen-sized marker takes over the field.
-    const closing = o.centre ? 0 : narrowing(S, THINGS[index.proton].span * HOLD_RATE, o.explorer ? 7.5e-16 : THINGS[index.quark].span);
+    // Line up with the moving quark before passing its position on the viewing axis.
+    const closing = o.centre ? 0 : narrowing(S, THINGS[index.proton].span * HOLD_RATE, o.explorer ? QUARK_CENTER_SPAN : THINGS[index.quark].span);
     if (closing > 0) C = add(C,times(sub(quarkAt(time,o.explorer),C),closing));
     const base = baseView(S, o.explorer && !o.end), hx = .5 * w / short(w, h), hy = .5 * h / short(w, h);
     const visitorTurn = flat(turn);
@@ -4906,7 +5066,7 @@ const redSizes = (() => {
       if (wHand > 0) R = wHand >= 1 ? tissue : fromQuat(slerp(quatOf(R), quatOf(tissue), wHand));
     }
     const view = { R, px: w / W, cx: w / 2, cy: h / 2, C, w, h, W, S, D: EYE, hx, hy, at: o.at ?? marksAt(S), end: o.end, explorer: o.explorer, bee: null };
-    view.particles = o.particles; view.poreFocus = poreFocus; view.surfaceLayer = o.surfaceLayer;
+    view.particles = o.particles; view.poreFocus = poreFocus; view.surfaceLayer = o.surfaceLayer; view.drawHand = o.drawHand;
     view.screen = q => { const f = view.D / Math.max(view.D * .1, view.D - q[2]); return [view.cx + q[0] * view.px * f, view.cy - q[1] * view.px * f, q[2], f]; };
     // What is in the air sits round the point the zoom closes on (the droplet), moving by the
     // clock; it is named while it is inside the frame.
@@ -4934,7 +5094,7 @@ const redSizes = (() => {
       // What flies over the hand goes out of focus as the plane in focus sinks into the skin (as the
       // skin's own surface does), so a turned view deep in the skin never shows it over the cells.
       // (So do the dust and the pollen in the air over it: 700 µm over the skin they are far out of focus by then.)
-      const overhead = o.explorer && (thing.flyX || i === index.droplet) && S < 5e-3 ? 1 - ease((depthOf(C) - 2) / 12) : 1;
+      const overhead = o.explorer && (thing.flyX || i === index.leaf || i === index.droplet) && S < 5e-3 ? 1 - ease((depthOf(C) - 2) / 12) : 1;
       if (overhead < .01) continue;
       SIZE = thing.span; thing.build(builder(pl, items, dims, names, thing.fly ? thing.shows * overhead : overhead, focus, time), time, view); SIZE = 0;
       if (o.explorer && thing.flyX) overSkin.push([from, items.length]);
@@ -4945,14 +5105,24 @@ const redSizes = (() => {
       SIZE = span; build(builder(pl, items, dims, names, 1, focus, time), time, view); SIZE = 0;
       if (aboveSkin) overSkin.push([from, items.length]);
     }
-    // What is over the skin is painted after it, even when the view is turned: the skin is one
-    // item at the depth where the middle of the frame meets it, so something over the skin off to
-    // one side could otherwise sort under it and vanish while its name stayed.
-    if (overSkin.length) {
-      const e = [view.R[6], view.R[7], view.R[8]], eu = dot(e, SKIN.U), skinZ = Math.abs(eu) > .05 ? dot(sub(SKIN.P0, C), SKIN.U) / eu : -Infinity;
-      for (const [a, b] of overSkin) { let least = Infinity; for (let n = a; n < b; n++) least = Math.min(least, items[n].z); const lift = skinZ + 2e-7 - least; if (lift > 0) for (let n = a; n < b; n++) items[n].z += lift; }
-    }
+    // The hand is one opaque paint operation. Place it behind its surface residents
+    // without moving any flyer's physical depth relative to the drifting leaf.
+    if (view.skinPaint) for (const [from, to] of overSkin)
+      for (let i = from; i < to; i++) view.skinPaint.z = Math.min(view.skinPaint.z, items[i].z - 2e-7);
     liquid(items, view, time);
+    // Draw the part behind the tangent to the hand first. The street's actual
+    // opaque hand mesh covers it only where the fingers or palm cross the leaf.
+    if (view.drawHand) {
+      const farLeaf = [];
+      paintLeaf(farLeaf, view, true);
+      ctx.save();
+      for (const it of farLeaf) it.draw(ctx);
+      ctx.restore();
+      const handHit = farLeaf.length ? {} : null;
+      view.drawHand(ctx, handHit);
+      view.handCovers = handHit?.covers;
+    }
+    paintLeaf(items, view);
     items.sort((a, b) => a.z - b.z);
     if (GLZ) {
       // Each unbroken run of solids is drawn on the card and laid on before the next 2D item.
@@ -4967,7 +5137,7 @@ const redSizes = (() => {
       }
       while (parts.filter(p => p.gl).length > (o.runs ?? RUNS)) {
         let best = -1;
-        for (let i = 1; i + 1 < parts.length; i++) if (!parts[i].gl && parts[i - 1].gl && parts[i + 1].gl && (best < 0 || parts[i].list.length < parts[best].list.length)) best = i;
+        for (let i = 1; i + 1 < parts.length; i++) if (!parts[i].gl && !parts[i].list.some(it => it.barrier) && parts[i - 1].gl && parts[i + 1].gl && (best < 0 || parts[i].list.length < parts[best].list.length)) best = i;
         if (best < 0) break;
         const [a, flat, b] = parts.splice(best - 1, 3);
         parts.splice(best - 1, 0, flat, { gl: true, list: a.list.concat(b.list) });
@@ -5011,9 +5181,22 @@ const redSizes = (() => {
     // went unnamed (Brandon, 2026-11-25: "things like the nuclear pore and the virus are
     // unlabled").
     all = names.map(n => n.lines[0]);
-    for (const d of dims) d.alpha *= dimShows(d,w,h);
+    lastLeaf = view.leaf || null;
+    for (const d of dims) {
+      if (lastLeaf) {
+        const mid = times(add(d.a, d.b), .5);
+        d.alpha *= d.text === '12 cm' ? Number(!lastLeaf.handHides(...mid)) : 1-lastLeaf.coverage(...mid);
+      }
+      d.alpha *= dimShows(d,w,h);
+    }
     for (const n of names) {
       const [x,y] = n.at, onScreen = x >= 0 && x <= w && y >= 0 && y <= h;
+      if (lastLeaf && n.lines[0] === OAK_NAME) {
+        if (lastLeaf.handHides(...n.at)) n.alpha = 0;
+      } else if (lastLeaf) {
+        const p = n.body || n.at;
+        n.alpha *= 1 - Math.max(lastLeaf.coverage(...p), lastLeaf.coverage(...n.at));
+      }
       n.strength = n.alpha;                                         // the thing's own, before its name fades at the frame's edge
       n.bodyVisible = n.hitRadius && n.alpha>.12 && x+n.hitRadius>=0 && x-n.hitRadius<=w && y+n.hitRadius>=0 && y-n.hitRadius<=h;
       if (!(n.priority && onScreen)) n.alpha *= nameShows(n, w, h);
@@ -5065,12 +5248,13 @@ const redSizes = (() => {
     return view.bee;
   }
   // The named thing at a point of the last frame drawn (the name as written, for its note), or null.
-  let picks = [], all = [];
+  let picks = [], all = [], lastLeaf = null;
   function pick(x, y) {
     let best = null, least = 1, innerGuide = null, guideCount = 0;
     for (const p of picks) {
       const distance = Math.hypot(x - p.x, y - p.y), d = distance / p.r;
       if (distance < p.innerRadius || d >= 1) continue;
+      if (lastLeaf && (p.text === OAK_NAME ? lastLeaf.handHides(x,y) : lastLeaf.coverage(x,y,p.at[2]) > .5)) continue;
       if (p.guide) {
         guideCount++;
         if (!innerGuide || p.r < innerGuide.r) innerGuide = p;
@@ -5078,6 +5262,7 @@ const redSizes = (() => {
       if (d < least) { least = d; best = p; }
     }
     // Several centered disks can cover one point. Choose the innermost disk that covers the tap.
+    if (lastLeaf && lastLeaf.coverage(x,y,-Infinity) > .5 && (!best || best.text === OAK_NAME)) return OAK_NAME;
     return (guideCount > 1 ? innerGuide : best)?.text ?? null;
   }
   // Every name the last frame had, in view or not (for the check that each has a note).

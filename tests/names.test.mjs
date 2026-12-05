@@ -50,6 +50,68 @@ function names() {
   return [...seen];
 }
 
+test('the zoom centers one valence quark, crosses its marker, then exposes the separate radius bound', () => {
+  const inks = ['#ff966e', '#63efb4', '#79acff'];
+  sizes.layout({chrome:0, press:true});
+  const quarkStop = sizes.explorerStops.find(s=>s.key==='quark');
+  const boundStop = sizes.explorerStops.find(s=>s.key==='quark-bound');
+  assert.equal(quarkStop.title,'Up quark');
+  assert.equal(boundStop.title,'Quark radius bound');
+  for (const [w,h] of [[370,468],[940,640]]) {
+    const render = (span, time, turn) => {
+      const markers = [], particles = [];
+      const ctx = new Proxy({}, {get(obj,key) {
+        if (key === 'createRadialGradient') return (_x,_y,_r,x,y,r) => ({
+          addColorStop(_stop,color) {
+            if (inks.includes(color)) this.marker = {x,y,r,color};
+          },
+        });
+        if (key === 'fill') return () => {
+          const marker = obj.fillStyle?.marker;
+          if (inks.includes(marker?.color)) markers.push({...marker,alpha:obj.globalAlpha});
+        };
+        return obj[key] ?? any();
+      }});
+      ink.begin();
+      sizes.zoom(ctx,w,h,span*w/sizes.short(w,h),time,turn,{explorer:true,particles});
+      return {markers,particles};
+    };
+    for (const time of [0,2.7,43]) {
+      const {markers,particles} = render(3.2e-15,time,null);
+      assert.deepEqual(markers.map(p=>p.color),inks);
+      assert.deepEqual(particles.map(p=>p.id),[0,1,2]);
+      const [a,b,c] = markers;
+      const area = Math.abs((b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x))/2;
+      assert.ok(area > .012*Math.min(w,h)**2, 'valence markers collapsed in the starting view');
+      for (const [i,p] of markers.entries()) {
+        assert.equal(sizes.pick(p.x,p.y),i===2 ? 'Down quark' : 'Up quark');
+        assert.ok(Math.abs(particles[i].pan - (2*p.x/w-1)) < 1e-7);
+      }
+      for (const turn of [null, [0,0,1,0,1,0,-1,0,0]]) {
+        const sample = span => {
+          const coral = render(span,time,turn).markers.filter(p=>p.color===inks[0]);
+          assert.ok(coral.length<=1,'selected marker drawn twice');
+          if (coral.length) assert.ok(Math.hypot(coral[0].x-w/2,coral[0].y-h/2)<1e-6,'off-axis passage');
+          return {r:coral[0]?.r,alpha:coral[0]?.alpha,hit:sizes.pick(w/2,h/2)};
+        };
+        const spans = [7.5e-16,quarkStop.span,4.1e-16,3e-16,2e-16,1.8e-16,1e-16,boundStop.span];
+        const inward = spans.map(sample);
+        assert.deepEqual(spans.toReversed().map(sample).reverse(),inward);
+        assert.match(inward[1].hit,/^Up quark/);
+        assert.equal(inward[1].alpha,1);
+        for (let i=2;i<=4;i++) {
+          assert.ok(inward[i].r>inward[i-1].r,'marker did not open out');
+          assert.ok(inward[i].alpha<inward[i-1].alpha,'core stayed bright through focus');
+        }
+        for (const past of inward.slice(5)) {
+          assert.equal(past.r,undefined,'quark marker followed the camera past its plane');
+          assert.doesNotMatch(past.hit??'',/^Up quark/);
+        }
+      }
+    }
+  }
+});
+
 test('every name in the zoom below 24 m opens a note', () => {
   const all = names();
   assert.ok(all.length > 60, `only ${all.length} names found`);
@@ -73,6 +135,62 @@ test('a named thing in the frame can be pressed, whether or not its name is writ
   assert.ok(found.size >= 4, `only ${[...found].join(', ')} can be pressed`);
   assert.ok(![...found].some((n) => !/[A-Za-z]{3}/.test(n)), 'a bare figure is offered to press');
   assert.equal(sizes.pick(-500, -500), null);
+});
+
+test('the proton sea fluctuates in pairs at fixed magnification and retraces at a fixed clock', () => {
+  const w=386, h=500, inks=new Set(['#d5a9dc','#9bd5d4','#e8bd91']);
+  sizes.layout({chrome:0});
+  function frame(time, span=1.75e-15, turn=null) {
+    const filled=[], hollow=[];
+    let circle=null;
+    const ctx=new Proxy({globalAlpha:1}, {get(obj,key) {
+      if (key==='beginPath') return () => { circle=null; };
+      if (key==='arc') return (x,y) => { circle=[x,y]; };
+      if (key==='fill' || key==='stroke') return () => {
+        const ink=key==='fill' ? obj.fillStyle : obj.strokeStyle;
+        if (circle && inks.has(ink)) (key==='fill' ? filled : hollow).push([...circle,obj.globalAlpha]);
+      };
+      return obj[key] ?? any();
+    }});
+    ink.begin();
+    sizes.zoom(ctx,w,h,span*w/sizes.short(w,h),time,turn,{explorer:true});
+    assert.equal(filled.length,hollow.length);
+    return filled.map((p,i)=>({p,q:hollow[i]}));
+  }
+  const times=Array.from({length:23},(_,i)=>43+i*.16);
+  const frames=times.map(t=>frame(t));
+  assert.ok(new Set(frames.map(pairs=>pairs.length)).size>2, 'the same pairs were drawn throughout');
+  for (const pairs of frames) {
+    assert.ok(pairs.some(({p,q})=>p[2]>.45 && Math.hypot(p[0]-q[0],p[1]-q[1])>8));
+    assert.ok(pairs.every(({p,q})=>p[2]===q[2]), 'only one member of a pair faded');
+  }
+  const close=frame(43,.8e-15);
+  assert.equal(frame(43,2.5e-18).length,0);
+  assert.deepEqual(frame(43,.8e-15),close);
+  assert.deepEqual(frame(43),frames[0]);
+  const turned=frame(43,1.75e-15,[0,0,1,0,1,0,-1,0,0]);
+  assert.deepEqual(turned.map(({p})=>p[2]),frames[0].map(({p})=>p[2]));
+  assert.notDeepEqual(turned[0].p.slice(0,2),frames[0][0].p.slice(0,2));
+});
+
+test('an unlabeled dust particle retains its hit area without a floating marker in the explorer', () => {
+  const w = 386, h = 500;
+  const markers = [];
+  const ctx = new Proxy({}, { get(obj,key) {
+    if (key === 'arc') return (x,y,r) => {
+      if (r === 4.5 && obj.fillStyle === ink.PLATE) markers.push([x,y]);
+    };
+    return obj[key] ?? any();
+  }});
+  sizes.layout({ chrome: 0, press: true });
+  ink.begin();
+  sizes.zoom(ctx,w,h,.0014,43,null,{explorer:true});
+  assert.deepEqual(markers,[]);
+  const hits = [];
+  for (let x = 0; x < w; x += 4) for (let y = 0; y < h; y += 4) {
+    if (sizes.pick(x,y)?.startsWith('Fine dust')) hits.push([x,y]);
+  }
+  assert.ok(hits.length > 0);
 });
 
 // Draw one subject at a time with the real projection and materials but no labels.
@@ -111,6 +229,36 @@ test('the projected pore rim persists as individual subunits resolve', () => {
   }
 });
 
+test('the leaf, bee and mosquito can be seen as soon as their silhouettes resolve', () => {
+  for (const [key, width] of [['leaf',2.4], ['bee',.72], ['mosquito',.25]]) {
+    assert.ok(subject(key,width).fill > .1, key + ' missing at ' + width + ' m');
+  }
+});
+
+test('the louse and tick resolve on approach and can each be pressed at their stop', () => {
+  const ctx = any();
+  for (const [key, title] of [['tick', 'Blacklegged tick'], ['louse', 'Head louse']]) {
+    assert.equal(subject(key, 12).fill, 0);
+    assert.ok(subject(key, .25).fill > .1, title + ' missing on approach');
+    assert.equal(subject(key, 35e-6).fill, 0, title + ' still visible inside skin');
+    const stop = sizes.explorerStops.find(s => s.key === key);
+    assert.equal(stop.title, title);
+    for (const [w, h] of [[920, 610], [350, 520]]) {
+      sizes.layout({ chrome: 0, press: true });
+      ink.begin();
+      sizes.zoom(ctx, w, h, stop.span * w / sizes.short(w,h), 43, null, { explorer:true });
+      let hit;
+      for (let x = 6; x < w && !hit; x += 8) for (let y = 6; y < h && !hit; y += 8) {
+        const label = sizes.pick(x, y);
+        if (label?.startsWith(title)) hit = label;
+      }
+      assert.ok(hit, title + ' has no visible tap target at ' + w + ' px');
+      assert.equal(noteFor(hit, []).title, title);
+      assert.ok(noteFor(title, []).body.length, 'stop also opens the specimen note');
+    }
+  }
+});
+
 test('the main path follows chromosome 2 and the pore is a separate view at the same width', () => {
   const sequence = sizes.explorerStops.map(s => s.key);
   assert.deepEqual(sequence.slice(sequence.indexOf('mitosis'), sequence.indexOf('dna') + 1),
@@ -143,6 +291,105 @@ test('the main path follows chromosome 2 and the pore is a separate view at the 
     assert.equal(noteFor(sizes.pick(w/2,h/2),[]).key,'chromatin');
     atStop('nucleosome');
     assert.equal(noteFor(sizes.pick(w/2,h/2),[]).key,'nucleosome');
+  }
+});
+
+test('the size spheres share a center and the closed string shows one Planck length to scale', async () => {
+  const { drawTheory, THEORY_RADII, THEORY_STOPS } = await import('../scale/theory.js');
+  const spheres = (width, w = 386, h = 443, turn = null) => {
+    const fills = [];
+    const ctx = new Proxy({}, { get(obj,key) {
+      if (key === 'createRadialGradient') return (x0,y0,r0,x,y,r) => {
+        if (Math.abs(r0 - r * .05) < 1e-8 && r > 3) fills.push([x,y,r]);
+        return {addColorStop() {}};
+      };
+      return obj[key] ?? any();
+    }});
+    ink.begin();
+    sizes.zoom(ctx,w,h,width,0,turn,{explorer:true,drawTheory,theoryRadii:THEORY_RADII});
+    for (const [x,y] of fills) assert.deepEqual([x,y],[w/2,h/2]);
+    return fills.map(s => s[2]);
+  };
+  for (const [width, radius] of [[2.5e-18,1e-18], [4.4e-24,1e-24], [1.1e-29,THEORY_RADII[1].size],
+    [4e-26,1e-26], [9.7e-32,sizes.SIZES.gut], [4.2e-35,sizes.SIZES.planck]]) {
+    assert.ok(spheres(width).some(px => Math.abs(px - radius * 386 / width) < 1e-7), 'missing sphere at ' + width);
+  }
+  const loopSpan = THEORY_STOPS.find(stop => stop.key === 'string').span;
+  const loopRadius = THEORY_RADII.find(mark => mark.comparePlanck).size;
+  for (const [w,h] of [[350,520],[920,610]]) {
+    const side = sizes.short(w,h);
+    for (const turn of [null,[0,0,1, 0,1,0, -1,0,0]]) {
+      const quarkSpan = 2.5e-18, bound = sizes.SIZES.quark * side / quarkSpan;
+      spheres(quarkSpan*w/side,w,h,turn);
+      assert.match(sizes.pick(w/2,h/2),/radius bound/);
+      assert.match(sizes.pick(w/2+bound*.72,h/2),/radius bound/);
+      assert.match(sizes.pick(w/2+bound*1.45,h/2),/^Reference radius/);
+      for (const span of [loopSpan,4.5e-34]) {
+        const radii = spheres(span*w/side,w,h,turn);
+        assert.equal(radii.length,2);
+        assert.ok(Math.abs(radii[0] - loopRadius*side/span) < 1e-7);
+        assert.ok(Math.abs(radii[1] - sizes.SIZES.planck*side/span) < 1e-7);
+        assert.ok(sizes.named().includes('Planck length'));
+        assert.equal(sizes.pick(w/2 + radii[1]/2,h/2),'Planck length');
+        assert.match(sizes.pick(w/2 + radii[0]*.8,h/2),/^Closed string/);
+      }
+      const [planck,...others] = spheres(4.2e-35*w/side,w,h,turn);
+      assert.ok(Math.abs(planck - sizes.SIZES.planck*side/4.2e-35) < 1e-7);
+      assert.equal(others.length,0);
+    }
+  }
+});
+
+test('the visible neighboring histone cores keep their material through the DNA approach', () => {
+  sizes.layout({ chrome: 0 });
+  const sample = width => {
+    const alphas = [];
+    const ctx = new Proxy({ globalAlpha: 1 }, { get(obj,key) {
+      if (key === 'createRadialGradient') return () => ({
+        addColorStop(stop, color) {
+          if (stop === .55 && color === '#b3896a') alphas.push(obj.globalAlpha);
+        },
+      });
+      return obj[key] ?? any();
+    }});
+    ink.begin();
+    sizes.zoom(ctx,386,443,width,0,null,{explorer:true,only:['nucleosome'],measured:[]});
+    return alphas.filter(alpha => alpha >= .95).length;
+  };
+  const widths = [77e-9, 44e-9, 22e-9];
+  const counts = widths.map(sample);
+  assert.deepEqual(widths.toReversed().map(sample).reverse(), counts);
+  for (const [i,count] of counts.entries()) {
+    assert.ok(count >= 2, 'only ' + count + ' solid histone cores at ' + widths[i] + ' m');
+  }
+});
+
+test('packed chromatin surrounds the chosen loop and recedes at the DNA scale', () => {
+  const w=386, h=443;
+  sizes.layout({chrome:0});
+  function field(nm, turn) {
+    let x, y;
+    const quadrants=[0,0,0,0];
+    const ctx=new Proxy({globalAlpha:1}, {get(obj,key) {
+      if (key==='translate') return (px,py) => { x=px; y=py; };
+      if (key==='createRadialGradient') return () => ({addColorStop(stop,color) {
+        if (stop===.55 && color==='#79655c' && obj.globalAlpha>.15 &&
+            x>=0 && x<=w && y>=0 && y<=h) quadrants[Number(x>w/2)+2*Number(y>h/2)]++;
+      }});
+      return obj[key]??any();
+    }});
+    ink.begin();
+    sizes.zoom(ctx,w,h,nm*1e-9*w/sizes.short(w,h),0,turn,{explorer:true,only:['nucleosome'],measured:[]});
+    return quadrants;
+  }
+  for (const turn of [null,[0,0,1,0,1,0,-1,0,0]]) {
+    const widths=[145,105,77,43,24,9], seen=widths.map(nm=>field(nm,turn));
+    assert.deepEqual([...widths].reverse().map(nm=>field(nm,turn)).reverse(),seen);
+    // On the exposed face, neighbors reach into every quadrant. Seen edge-on,
+    // they cluster on the side where the chromatid continues behind the locus.
+    for (const counts of seen.slice(0,3)) assert.ok(counts.filter(n=>n>0).length >= (turn ? 2 : 4));
+    assert.ok(seen[3].some(n=>n>0), 'the histones lost their immediate neighbors');
+    assert.equal(seen.at(-1).reduce((a,b)=>a+b),0);
   }
 });
 

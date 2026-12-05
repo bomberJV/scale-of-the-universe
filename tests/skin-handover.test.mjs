@@ -6,11 +6,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
 const source = fs.readFileSync(new URL('../home/red/sizes.js', import.meta.url), 'utf8');
-const begin = source.indexOf('    OPS.length = 0; let bare = relief <= .004'), end = source.indexOf('    if (MISSING.length > 1)', begin);
+const begin = source.indexOf('    OPS.length = 0;'), end = source.indexOf('    if (MISSING.length > 1)', begin);
 assert.ok(begin >= 0 && end > begin);
 const select = new Function('TILES', 'coming', 'outward', 'tileFrame', 'FADE_STEP', 'CHILD_BACKING', `
   const L=5, TILE=256, T=1, OPS=[], MISSING=[], TILE_STATS={bare:0};
-  const relief=1, a0=0, a1=0, b0=0, b1=0, M=[1,0,0,1,0,0], w=1, h=1, cx=0, cy=0;
+  const a0=0, a1=0, b0=0, b1=0, M=[1,0,0,1,0,0], w=1, h=1, cx=0, cy=0;
+  const tileAt=key=>TILES.get(key);
   const tileKey=(L,i,j)=>[L,i,j].join(':'), squareShows=()=>true;
   ${source.slice(begin, end)}
   return { OPS, MISSING, bare };

@@ -7,6 +7,16 @@ const ease = x => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
 const progress = (width, a, b) => ease(Math.log(width / a) / Math.log(b / a));
 const product = (a, b) => a.map(row => [0, 1, 2].map(j => row[0] * b[0][j] + row[1] * b[1][j] + row[2] * b[2][j]));
 
+function levelAxes(heading, lean) {
+  const c = Math.cos(lean), s = Math.sin(lean), cg = Math.cos(heading), sg = Math.sin(heading);
+  return [[cg, -sg, 0], [c * sg, c * cg, s], [-s * sg, -s * cg, c]];
+}
+
+function handTilt(yaw, pitch) {
+  const a = Math.cos(yaw), b = Math.sin(yaw), c = Math.cos(pitch), s = Math.sin(pitch);
+  return [[a, 0, -b], [-s * b, c, -s * a], [c * b, s, c * a]];
+}
+
 // By this width the local map can meet the globe at New York. The larger
 // globe stays spherical, including the location of its New York marker.
 export const REGIONAL_WIDTH = 4.5e6;
@@ -64,9 +74,16 @@ function keepApproachSide(orbit, surface, nextOrbit, nextSurface) {
 
 export class SurfaceCamera {
   constructor() { this.reset(); }
-  reset() { this.orbit = identity(); this.heading = 0; this.lean = LEAN; }
+  reset() { this.orbit = identity(); this.heading = 0; this.lean = LEAN; this.handYaw = 0; this.handPitch = 0; this.handArc = null; }
 
   turn(dx, dy, width) {
+    // Sliding round the focused spot on the hand stays on its outward hemisphere.
+    if (width >= .65) this.handArc = null;
+    const hand = progress(width, .65, .12) * progress(width, 7e-6, 22e-6);
+    this.handYaw = clamp(this.handYaw + dx * .005 * hand, -.53, .53);
+    this.handPitch = clamp(this.handPitch + dy * .005 * hand, -.42, .42);
+    if (hand === 1) return;
+    dx *= 1 - hand; dy *= 1 - hand;
     const ground = surfaceWeight(width);
     const previousSurface = ground > 0 && ground < 1 ? this.streetView(width) : null;
     if (ground > 0) {
@@ -85,6 +102,29 @@ export class SurfaceCamera {
     this.orbit = previousSurface ? keepApproachSide(this.orbit, previousSurface, nextOrbit, this.streetView(width)) : nextOrbit;
   }
 
+  // The tangent frame is level on screen when seen head-on. Its third axis points
+  // into the tissue, in the same east/south/down coordinates as the street lens.
+  handView(width, outward) {
+    const into = [-outward[0], outward[1], outward[2]];
+    const h = Math.hypot(into[0], into[1]);
+    const right = h > 1e-9 ? [-into[1] / h, into[0] / h, 0] : [1, 0, 0];
+    const local = handTilt(this.handYaw, this.handPitch);
+    if (width <= .12) {
+      const down = [-into[2] * right[1], into[2] * right[0], h];
+      return { street: product(local, [right, down, into]), local };
+    }
+    const road = this.streetView(width), weight = progress(width, .65, .12);
+    const targetHeading = Math.atan2(-right[1], right[0]), streetHeading = Math.atan2(-road[0][1], road[0][0]);
+    // Unwrap the heading along the route already on screen. Re-selecting the
+    // shortest arc every frame flips the camera as a drag crosses 180 degrees.
+    const previous = this.handArc ?? 0, difference = targetHeading - streetHeading - previous;
+    this.handArc = previous + Math.atan2(Math.sin(difference), Math.cos(difference));
+    const heading = targetHeading - (1 - weight) * this.handArc;
+    const lean = Math.acos(clamp(road[2][2], -1, 1)) * (1 - weight) + Math.atan2(h, into[2]) * weight;
+    const tilt = handTilt(this.handYaw * weight, this.handPitch * weight);
+    return { street: product(tilt, levelAxes(heading, lean)), local };
+  }
+
   streetView(width) {
     const street = 1 - progress(width, 3000, 30000), eyeLevel = 1 - progress(width, 1.5, 9);
     const streetLean = Math.max(this.lean, .15 + .67 * (1 - progress(width, 350, 900)));
@@ -96,8 +136,7 @@ export class SurfaceCamera {
     const roofClearance = 600 * progress(width, 650, 1300);
     const closestEye = width / (2 * Math.tan(31 * Math.PI / 180));
     tilt = Math.min(tilt, Math.acos(Math.min(1, roofClearance / closestEye)));
-    const g = this.heading - GRID * street, c = Math.cos(tilt), s = Math.sin(tilt), cg = Math.cos(g), sg = Math.sin(g);
-    return [[cg, -sg, 0], [c * sg, c * cg, s], [-s * sg, -s * cg, c]];
+    return levelAxes(this.heading - GRID * street, tilt);
   }
 
   view(width) {

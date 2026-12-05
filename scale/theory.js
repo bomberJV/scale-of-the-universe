@@ -6,14 +6,14 @@ const SEESAW_LENGTH = HBAR_C / 1e14;
 export const THEORY_STOPS = [
   { key: 'compact', title: 'Compact dimension', span: 6.4 * COMPACT_RADIUS, note: 'Hypothesis · Example radius of a circular direction, 10⁻²⁴ m' },
   { key: 'seesaw', title: 'Seesaw neutrino', span: 4 * SEESAW_LENGTH, note: 'Hypothesis · A heavy partner could explain light neutrino masses' },
-  { key: 'string', title: 'Closed string', span: 5.5 * LOOP_RADIUS, note: 'Hypothesis · A standing wave on a loop drawn at an example size' },
+  { key: 'string', title: 'Closed string', span: 5.5 * LOOP_RADIUS, note: 'Hypothesis · A standing wave with a chosen loop radius of about 6.2 Planck lengths' },
 ];
 
 const clamp = x => Math.max(0, Math.min(1, x));
 export const THEORY_RADII = [
   { size: COMPACT_RADIUS, name: ['Compact dimension · chosen radius'], figure: 'R = 10⁻²⁴ m', kind: 't' },
   { size: SEESAW_LENGTH, name: ['Seesaw neutrino · mass scale'], figure: 'ħ/Mc ≈ 2 × 10⁻³⁰ m', kind: 't' },
-  { size: LOOP_RADIUS, name: ['Closed string · chosen loop radius'], figure: 'R = 10⁻³⁴ m', kind: 't' },
+  { size: LOOP_RADIUS, comparePlanck: true, name: ['Closed string · chosen loop radius'], figure: 'R = 10⁻³⁴ m', kind: 't' },
 ];
 export function theoryCompanion(span, side) {
   if (span > 2e-20 || span < 8e-35) return null;
@@ -75,6 +75,7 @@ function compact(ctx, view, time, turn, alpha) {
   // A marker makes one full circuit of the identified coordinate.
   const marker = ring(0, .8 + time * .7);
   ctx.globalAlpha = alpha; dot(ctx, marker[0], marker[1], 6, '#2a2625'); dot(ctx, marker[0], marker[1], 3.4, '#ffe2a9');
+  return { edge: ring(0, .4), anchor: ring(0, .4 + Math.PI) };
 }
 
 function seesaw(ctx, view, alpha) {
@@ -147,11 +148,19 @@ function stringMode(ctx, view, time, turn, alpha) {
   stroke(ctx, loop(1), violet, .9); stroke(ctx, loop(-1), violet, .9);
   const wave = loop(Math.cos(phase));
   ctx.globalAlpha = alpha*.13; stroke(ctx, wave, violet, 8);
-  ctx.globalAlpha = alpha; stroke(ctx, wave, '#d6b9ef', 2.4);
+  // Shade by depth so the near and far strands can still be followed in an edge-on view.
+  for (let i=0; i<wave.length-1; i+=4) {
+    const near = clamp((wave[i+2][2]+1)/2);
+    ctx.globalAlpha = alpha*(.48 + .52*near);
+    stroke(ctx, wave.slice(i,i+5), '#e3c5f5', 1.65 + .9*near);
+  }
   for (let i=0; i<6; i++) {
     const angle = Math.PI*i/3, p=at(Math.cos(angle), Math.sin(angle), 0);
+    ctx.globalAlpha = alpha*(.8 + .2*clamp((p[2]+1)/2));
     dot(ctx, p[0], p[1], 2.5, gold);
   }
+  // Opposite nodes stay fixed while the wave oscillates and turn with the visitor.
+  return { edge: at(-.5, -Math.sqrt(3)/2, 0), anchor: at(.5, Math.sqrt(3)/2, 0) };
 }
 
 // The panel plots three periods on the same length interval as the main frame.
@@ -170,14 +179,11 @@ function probeWave(ctx, view, alpha) {
 }
 
 export function drawTheory(ctx, view, time, turn, mark, alpha) {
-  // Only a spatial model belongs inside its reference sphere. Its radius is always in
-  // meters, projected by the same pixels-per-meter scale as the rim and dimension line.
-  if (mark !== THEORY_RADII[0] && mark !== THEORY_RADII[2]) return;
-  const radius = mark.size * view.px;
-  ctx.save(); ctx.beginPath(); ctx.arc(view.cx, view.cy, radius, 0, TAU); ctx.clip();
-  if (mark === THEORY_RADII[0]) compact(ctx, view, time, turn, alpha*.8);
-  else stringMode(ctx, view, time, turn, alpha*.88);
+  if (mark !== THEORY_RADII[0] && mark !== THEORY_RADII[2]) return null;
+  ctx.save();
+  const anchors = mark === THEORY_RADII[0] ? compact(ctx, view, time, turn, alpha) : stringMode(ctx, view, time, turn, alpha);
   ctx.restore();
+  return anchors;
 }
 
 export function theoryFigure(key, frameWidth) {

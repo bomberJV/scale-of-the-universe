@@ -19,6 +19,11 @@ module.exports = async function checkMicroscopePath(page, stop) {
     }, value);
   }
 
+  await stop('Skin surface');
+  await stop('Granular layer');
+  await read('Granular layer');
+  await stop('Spinous layer');
+  await stop('Granular layer');
   await stop('Chromosome');
   await read('Chromosome 2');
   await stop('Nuclear pore');
@@ -27,6 +32,30 @@ module.exports = async function checkMicroscopePath(page, stop) {
   await stop('Chromatin loop');
   assert.equal(await page.locator('#width').textContent(), width);
   await read('Chromatin loop');
+  // On the long arm, the blue chromosomes of the plate must stay behind the gold
+  // sister while its folded surface comes into focus, including on the way back.
+  await stop('Sister chromatid');
+  const arm = Number(await slider.inputValue()), view = page.locator('#view');
+  await view.scrollIntoViewIfNeeded();
+  for (const part of [.45, .65, .8, .65, .45]) {
+    await setScale(Math.round(arm + (Number(scale) - arm) * part));
+    const counts = await view.evaluate(async canvas => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const sample = document.createElement('canvas');
+      sample.width = sample.height = 32;
+      const pen = sample.getContext('2d');
+      pen.drawImage(canvas, canvas.width*.3, canvas.height*.3, canvas.width*.4, canvas.height*.4, 0, 0, 32, 32);
+      const { data } = pen.getImageData(0, 0, 32, 32);
+      let gold = 0, blue = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const r = data[i], g = data[i+1], b = data[i+2];
+        if (r > g + 8 && g > b + 5) gold++;
+        if (b > r + 25 && b > g + 12) blue++;
+      }
+      return { gold, blue };
+    });
+    assert.ok(counts.gold > 200 && counts.blue < 250, 'the gold arm was obscured by the plate: ' + JSON.stringify(counts));
+  }
   // Free zoom at that same scale should follow the long arm of the chromosome.
   await stop('Dividing cell');
   await setScale(scale);

@@ -126,7 +126,7 @@ function hearSource(id, x, y, depth, level) {
 // frame's shape in measure().
 const SMALL = [...redSizes.explorerStops, ...THEORY_STOPS].filter(s => s.title).sort((a, b) => a.span - b.span);
 const STOPS = [
-  ...SMALL.map(s => [s.title, null, s.note]),
+  ...SMALL.map(s => [s.title, null, s.note, s.past]),
   ["Beagle puppy", 3.6, "A beagle on a lead at the Times Square crossing"],
   ["Man walking the puppy", 7, "The dog and his walker on the pedestrian refuge"],
   ["Cars", 22, "A yellow cab, a sedan, an SUV and a pickup, 4.6 to 5.9 m"],
@@ -136,7 +136,7 @@ const STOPS = [
   ["Milky Way", null, "100,000 light-years across"], ["Local Group", 4.2e6 * LY, "Andromeda, 2.6 million light-years away"],
   ["Virgo Cluster", 1.3e8 * LY, "The nearest large cluster"], ["Laniakea", 1.5e9 * LY, "Our supercluster, 520 million light-years across"],
   ["Great walls", 4.2e9 * LY, "The CfA2 and Sloan Great Walls, and the Boötes Void"], ["Everything we can see", null, "93 billion light-years across"],
-].map(([name, width, note]) => ({ name, width, note }));
+].map(([name, width, note, past]) => ({ name, width, note, past }));
 
 const list = $("#stops");
 let poreSelected = false, poreFocus = 0;
@@ -218,10 +218,14 @@ setPullBack({ text: (c, t, x, y) => noteText(c, t, x, y) });
 // What is at a point of the frame: a name or description written there, a thing in the street,
 // or, in the zoom below 8 m, a named thing itself.
 function thingAt(x, y) {
-  if (lw >= Math.log10(24)) return textAt(x, y) || cityFound?.pick?.(x, y);
+  const caption = textAt(x, y);
+  if (caption) return caption;
   const streetObject = cityFound?.pick?.(x, y);
-  if (streetObject === "Beagle puppy" || streetObject === "Man walking the puppy") return streetObject;
-  return textAt(x, y) || redSizes.pick(x, y) || streetObject;
+  if (lw >= Math.log10(24)) return streetObject;
+  // At the hand the street hit is the whole walker's bounding box. Let a
+  // visible foreground specimen open its own note, including beyond a finger.
+  if (lw >= Math.log10(.65) && (streetObject === "Beagle puppy" || streetObject === "Man walking the puppy")) return streetObject;
+  return redSizes.pick(x, y) || streetObject;
 }
 // The text at a point: the whole name for either line of one written on two (red/ink.js).
 // A figure written over a thing (a measure across it) leaves the press to the thing.
@@ -266,16 +270,19 @@ function draw() {
     // goes into his skin (the shared zoom takes over once the skin fills the frame).
     const onHand = below(W, .45, 5), hand = onHand > 0 ? handTarget(clock) : null;
     const aim = c => onHand > 0 ? [c[0] + (hand[0] - c[0]) * onHand, c[1] + (hand[1] - c[1]) * onHand, TARGET[2] + (hand[2] - TARGET[2]) * onHand] : c;
-    // Close in, the camera keeps to the back of his hand, within 55° of facing it squarely, so a
-    // view turned earlier never carries it through his hand to the target on the far side.
-    const streetV = W < 1.5 ? onBack(camera.streetView(W), W) : V;
+    const handCamera = W < .65 && W > 5e-6 ? camera.handView(W, handFacing(clock)) : null;
+    let drawHand = null;
+    const streetV = handCamera?.street || (W < 1.5 ? camera.streetView(W) : V);
     // Behind his hand the street goes out of focus, the way it would behind a macro lens: soft is
     // the blur. Until it shows, the street is drawn as it is above, in one pass.
     const soft = W < streetFocus ? clamp(Math.log10(streetFocus / W) * 4.5, 0, 14) : 0;
     const streetShown = (W >= streetFocus || soft < .35) && W <= REGIONAL_WIDTH;
-    // The skin of his hand covers the frame once it is 2.2 cm across (sizes.js draws it opaque
-    // from 2.4 cm on the frame's shorter side), and nothing behind it is drawn from there down.
-    const underSkin = W <= .022;
+    // The street can be culled once the back of the hand fills the frame. The
+    // lit hand mesh itself continues down to the optical close-up.
+    // A tilted camera can still see the street past the far knuckles. Keep the
+    // background at that angle until the detailed surface covers those corners.
+    const oblique = handCamera ? clamp((1 - handCamera.local[2][2]) / .14, 0, 1) : 0;
+    const underSkin = W <= .022 - .016 * oblique;
     const streetCentre = () => aim(cityViews.midtown.centre.map((v, i) => v + (mapCentre[i] - v) * mapWeight(W)));
     const earth = 1 - below(W, 6e4, 3e5);
     if (earth > .01) {
@@ -360,17 +367,21 @@ function draw() {
       }
       // A veil, so what is in focus stands out.
       ctx.save(); ctx.globalAlpha = clamp(soft / 14, 0, .45) * (1 - .5 * daylight().day); ctx.fillStyle = "#0a120f"; ctx.fillRect(0, 0, w, h); ctx.restore();
-      // The walker and his dog stay sharp: the lens is focused on his hand. They are drawn whole
-      // until the skin of his hand (drawn over them by the shared zoom) covers the frame, then
-      // not at all: no fade, so no extra full-size layer for Safari to hold, and their hidden
-      // sides never show through.
-      const pair = street(ctx, w, h, W, clock, 1, streetV, streetLens, barking(), true, aim(cityViews.midtown.centre), 'pair');
-      if (pair.objects?.length) { const base = cityFound; cityFound = { ...pair, pick: (x, y) => pair.pick(x, y) || (base && base.pick(x, y)) }; seenPuppy = pair.puppy || seenPuppy; }
+      // At a few centimeters the back of the hand occludes the dog and walker.
+      // Keep the street behind any exposed edge, and only shade the hand itself.
+      const focused = W <= .033 - .018 * oblique;
+      drawHand = (g, hit) => {
+        const pair = street(g, w, h, W, clock, 1, streetV, streetLens, barking(), true, aim(cityViews.midtown.centre), focused ? 'hand' : 'pair', hit);
+        if (pair.objects?.length) { const base = cityFound; cityFound = { ...pair, pick: (x, y) => pair.pick(x, y) || (base && base.pick(x, y)) }; seenPuppy = pair.puppy || seenPuppy; }
+      };
     }
-    else if (underSkin && VOID) { ctx.fillStyle = "#ff00ff"; ctx.fillRect(0, 0, w, h); }
+    else if (underSkin) {
+      if (VOID) { ctx.fillStyle = "#ff00ff"; ctx.fillRect(0, 0, w, h); }
+      if (W > .006) drawHand = (g, hit) => street(g, w, h, W, clock, 1, streetV, streetLens, 0, true, hand, 'hand', hit);
+    }
     // Safari keeps a canvas's memory until it is resized; give the blur's canvases up when unused.
     if (back && (streetShown || underSkin)) { back.width = back.height = 0; back = null; backFound = null; if (backMid) { backMid.width = backMid.height = 0; backMid = null; } }
-    if (W < 24) { ctx.save(); field.bee = air(ctx, w, h, W, clock, V, sound.active ? field.particles : null, poreFocus, fullBlur && place === "skin" ? skinLayer : null); ctx.restore(); }
+    if (W < 24) { ctx.save(); field.bee = air(ctx, w, h, W, clock, V, sound.active ? field.particles : null, poreFocus, fullBlur && place === "skin" ? skinLayer : null, handCamera?.local, drawHand); ctx.restore(); }
   } else if (lw <= range.galaxy) {
     Z.beyond(0);
     // Move the focus along the disc as it comes into view. Both scenes rotate
@@ -407,23 +418,6 @@ function draw() {
   settling = redInk.settling() || redSizes.busy() || lightsBusy() || (lw > range.galaxy && far.busy());
   endLightsFrame(W);
   drawWaves();
-}
-// A street view turned, as the frame narrows from 60 to 15 cm, until its line of sight is within
-// 55° of looking straight onto the back of the walker's hand. Rows: right, down, ahead, in
-// east, south and down.
-function onBack(view, W) {
-  const k = below(W, .15, .6);
-  if (k <= 0) return view;
-  const [e, n, up] = handFacing(clock), into = [-e, n, up];          // into the back of the hand, in east, south, down
-  const f = view[2], cos = clamp(f[0] * into[0] + f[1] * into[1] + f[2] * into[2], -1, 1), angle = Math.acos(cos), most = 55 * Math.PI / 180;
-  if (angle <= most) return view;
-  // Turn the line of sight toward the hand by the excess, on the great circle between them.
-  const turn = (angle - most) * k, side = into.map((x, i) => x - cos * f[i]), sl = Math.hypot(...side);
-  if (sl < 1e-9) return view;
-  const ahead = f.map((x, i) => x * Math.cos(turn) + side[i] / sl * Math.sin(turn));
-  let right = [-ahead[1], ahead[0], 0]; const rl = Math.hypot(...right) || 1; right = right.map(x => x / rl);
-  const down = [ahead[1] * right[2] - ahead[2] * right[1], ahead[2] * right[0] - ahead[0] * right[2], ahead[0] * right[1] - ahead[1] * right[0]];
-  return [right, down, ahead];
 }
 // The wavelengths that fit this frame, in their strip.
 function drawWaves() { wavesMove = waves(sctx, w, stripTall, 10 ** lw, reduced ? 0 : clock, reduced); }
@@ -501,7 +495,8 @@ function readout() {
     best.button.setAttribute("aria-current", "true");
     activeStop = best;
   }
-  const caption = borough || best;
+  const past = best.past && W * redSizes.short(w,h) / w <= best.past.span;
+  const caption = borough || (past ? best.past : best);
   if (here.textContent !== caption.name) here.textContent = caption.name;
   const note = returning ? "The camera follows the route back toward the Times Square crossing." : caption.note;
   if (hereNote.textContent !== note) hereNote.textContent = note;

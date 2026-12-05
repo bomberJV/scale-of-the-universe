@@ -74,7 +74,7 @@ const { chromium, webkit, devices } = require('playwright');
       assert.equal(await page.evaluate(() => skinCopies), 0);
     });
     await visit('paint', async page => {
-      const info = await page.evaluate(() => { scaleBenchmark.setWidth(.07); window.failSkinPaint = true; scaleBenchmark.warm(); return scaleBenchmark.status(); });
+      const info = await page.evaluate(() => { scaleBenchmark.setWidth(.027); window.failSkinPaint = true; scaleBenchmark.warm(); return scaleBenchmark.status(); });
       assert.equal(info.skinLayer.failed, true); assert.equal(info.streetLayer, 'in main canvas');
       assert.equal(info.skinLayer.allocated, false); assert.equal(await page.evaluate(() => skinCopies), 0);
     });

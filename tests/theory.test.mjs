@@ -25,7 +25,7 @@ function drawing() {
 }
 function draw(span, mark, time = .25, orientation = identity) {
   const w = 800, h = 520, ctx = drawing();
-  drawTheory(ctx, { S:span, W:span*w/h, w, h, px:h/span, cx:w/2, cy:h/2 },time,orientation,mark,1);
+  ctx.model = drawTheory(ctx, { S:span, W:span*w/h, w, h, px:h/span, cx:w/2, cy:h/2 },time,orientation,mark,1);
   return ctx;
 }
 
@@ -53,21 +53,30 @@ test('a fixed, visible reference radius spans every interval from the quark boun
   }
 });
 
-test('only genuinely spatial models draw over the main bubbles and follow their physical scale', () => {
+test('only spatial models have geometry, centered on the projected radius and label anchors', () => {
   const [compact,seesaw,string] = THEORY_RADII;
   assert.equal(draw(4*seesaw.size,seesaw).strokes.length,0);
   assert.equal(draw(8e-32,sizes.referenceAt(8e-32,THEORY_RADII)).strokes.length,0);
   assert.ok(draw(6.4e-24,compact).strokes.length>5);
   const span=5.5e-34, a=draw(span,string,.25,turned), b=draw(span,string,1,turned);
-  assert.equal(a.arcs.length,7); // clipping circle and six stationary nodes
+  assert.equal(a.arcs.length,6); // six stationary nodes
   assert.deepEqual(a.arcs,b.arcs);
   assert.notDeepEqual(a.strokes,b.strokes);
   const closer=draw(span/1.5,string,.25,turned);
-  assert.ok(Math.abs(closer.arcs[0][2] - a.arcs[0][2]*1.5) < 1e-9);
-  a.arcs.slice(1).forEach(([x,y],i)=>{
-    assert.ok(Math.abs(closer.arcs[i+1][0]-400 - 1.5*(x-400))<1e-9);
-    assert.ok(Math.abs(closer.arcs[i+1][1]-260 - 1.5*(y-260))<1e-9);
-  });
+  for (const [i,[x,y]] of a.arcs.entries()) {
+    assert.ok(Math.abs(closer.arcs[i][0]-400 - 1.5*(x-400))<1e-9);
+    assert.ok(Math.abs(closer.arcs[i][1]-260 - 1.5*(y-260))<1e-9);
+  }
+  for (const model of [compact,string]) for (const orientation of [identity,turned]) {
+    const { edge,anchor }=draw(5.5*model.size,model,0,orientation).model;
+    assert.ok(Math.abs((edge[0]+anchor[0])/2-400)<1e-9);
+    assert.ok(Math.abs((edge[1]+anchor[1])/2-260)<1e-9);
+    if (model===string) {
+      const { arcs }=draw(5.5*model.size,model,0,orientation);
+      assert.ok(Math.hypot(edge[0]-arcs[4][0],edge[1]-arcs[4][1])<1e-9);
+      assert.ok(Math.hypot(anchor[0]-arcs[1][0],anchor[1]-arcs[1][1])<1e-9);
+    }
+  }
 });
 
 test('wave and force figures track the frame width without replacing their canvas', () => {

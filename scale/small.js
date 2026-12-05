@@ -32,7 +32,7 @@ const card = () => {
   return gl;
 };
 
-export function air(ctx, w, h, W, time, V, particles, poreFocus = 0, surfaceLayer = null) {
+export function air(ctx, w, h, W, time, V, particles, poreFocus = 0, surfaceLayer = null, handTurn = null, drawHand = null) {
   const F = [1, -1, -1], turn = [0, 1, 2].flatMap(i => [0, 1, 2].map(j => F[i] * V[i][j] * F[j]));
-  return redSizes.zoom(ctx, w, h, W, time, turn, { explorer: true, particles, drawTheory, theoryRadii: THEORY_RADII, poreFocus, surfaceLayer, gl: card() });
+  return redSizes.zoom(ctx, w, h, W, time, turn, { explorer: true, particles, drawTheory, theoryRadii: THEORY_RADII, poreFocus, surfaceLayer, handTurn, drawHand, gl: card() });
 }

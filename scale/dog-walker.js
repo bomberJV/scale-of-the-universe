@@ -62,7 +62,11 @@ export function handFrame(actor) {
   return { a, b, n, elbow, at: (x, y, zn) => [0, 1, 2].map(i => hand[i] + a[i] * x + b[i] * y + n[i] * zn) };
 }
 // The middle of the back of his hand, on the skin, in street coordinates (u, v, height).
-export const handPoint = actor => handFrame(actor).at(-.036, 0, DORSUM_TOP(-.036, 0));
+export const handPoint = actor => handFrame(actor).at(...DIVE);
+export function handNormal(actor) {
+  const { a, b, n } = handFrame(actor), [, , , nx, ny, nz] = DIVE_ROUND[0];
+  return n.map((z, i) => a[i] * nx + b[i] * ny + z * nz);
+}
 
 // ── a small painter for lit meshes ──────────────────────────────────────────────────────────
 // Light in the street at night: the lamps and screens above and toward the camera's usual side
@@ -106,6 +110,23 @@ class Painter {
     if (a + e < -R || a - e > R) return true;
     const c1 = o[1] + X[1] * x + Y[1] * y + Z[1] * z, d = c1 * this.fy, f = c2 * this.fz;
     return d + f < -R || d - f > R;
+  }
+  // A rectangle covered by the solid middle of the lead hand. Work only on
+  // geometry behind its farthest point; pieces of sleeve and the other fingers
+  // remain visible around its silhouette even when the camera leans.
+  hideBehindHand(fr) {
+    const points = [[-.088,-.014,0],[-.069,-.028,0],[-.029,-.033,0],[-.011,-.021,0],
+      [-.011,.017,0],[-.025,.030,0],[-.066,.029,0],[-.089,.017,0]].map(p => this.cam(fr,p));
+    if (points.some(p => p[2] <= this.near)) return;
+    const center = this.scr(this.cam(fr, [-.049,0,0])), rim = points.map(p => this.scr(p));
+    let size = Infinity;
+    for (let i = 0; i < rim.length; i++) {
+      const a = rim[i], b = rim[(i+1) % rim.length], dx = b[0]-a[0], dy = b[1]-a[1];
+      const edge = Math.abs(dx*(center[1]-a[1]) - dy*(center[0]-a[0]));
+      size = Math.min(size, edge / (Math.abs(dx) + Math.abs(dy) || 1));
+    }
+    size -= 2;
+    if (size > 45) this.handCover = [center[0]-size,center[1]-size,center[0]+size,center[1]+size,Math.max(...points.map(p=>p[2]))];
   }
   // A frame in the street (origin and three axes, in u, v, height) as camera space.
   frame(origin, ax, ay, az) {
@@ -169,7 +190,7 @@ class Painter {
       const nx = Nl[3 * k], ny = Nl[3 * k + 1], nz = Nl[3 * k + 2];
       Nc[3 * k] = X0 * nx + Y0 * ny + Z0 * nz; Nc[3 * k + 1] = X1 * nx + Y1 * ny + Z1 * nz; Nc[3 * k + 2] = X2 * nx + Y2 * ny + Z2 * nz;
     };
-    const near = this.near, w = this.w, h = this.h, box = this.box, ink = m.ink, spec = m.spec, items = this.items, first = items.length;
+    const cover = this.handCover, near = this.near, w = this.w, h = this.h, box = this.box, ink = m.ink, spec = m.spec, items = this.items, first = items.length;
     const inner = mat.inner, innerRows = m.innerRows, rowBias = m.rowBias, texMask = m.texMask && m.texAlpha > 0 ? m.texMask : null, texAlpha = m.texAlpha;
     const gain = this.gain, flat = mat.flat || null;
     const lit = (k, back) => {
@@ -196,6 +217,9 @@ class Painter {
       const x0 = S[2 * k0], x1 = S[2 * k1], x2 = S[2 * k2], x3 = S[2 * k3], y0 = S[2 * k0 + 1], y1 = S[2 * k1 + 1], y2 = S[2 * k2 + 1], y3 = S[2 * k3 + 1];
       if ((x0 < -2 && x1 < -2 && x2 < -2 && x3 < -2) || (x0 > w + 2 && x1 > w + 2 && x2 > w + 2 && x3 > w + 2) ||
           (y0 < -2 && y1 < -2 && y2 < -2 && y3 < -2) || (y0 > h + 2 && y1 > h + 2 && y2 > h + 2 && y3 > h + 2)) continue;
+      if (cover && Math.min(z0,z1,z2,z3) > cover[4] &&
+          Math.min(x0,x1,x2,x3) > cover[0] && Math.max(x0,x1,x2,x3) < cover[2] &&
+          Math.min(y0,y1,y2,y3) > cover[1] && Math.max(y0,y1,y2,y3) < cover[3]) continue;
       // Facing: the quad's own normal, turned to agree with its points' normals.
       const ax = C[3 * k2] - C[3 * k0], ay = C[3 * k2 + 1] - C[3 * k0 + 1], az = z2 - z0, bx = C[3 * k3] - C[3 * k1], by = C[3 * k3 + 1] - C[3 * k1 + 1], bz = z3 - z1;
       let gx = ay * bz - az * by, gy = az * bx - ax * bz, gz = ax * by - ay * bx;
@@ -209,7 +233,7 @@ class Painter {
       lit(k0, back); lit(k1, back); lit(k2, back); lit(k3, back);
       // One record for each quad, kept from frame to frame.
       const id = i * nT + j, q = quads[id] || (quads[id] = { z: 0, m, k0, k1, k2, k3, back: false, tex: 0, turn: 0 });
-      q.z = mz / 4 - bias - (rowBias ? rowBias[i] : 0); q.back = back; q.tex = texMask ? texMask[id] * texAlpha : 0; q.turn = turn;
+      q.z = mz / 4 - bias - (rowBias ? rowBias[i] : 0); q.back = back; q.relief = m.relief; q.tex = texMask ? texMask[id] * texAlpha : 0; q.turn = turn;
       if (x0 < box[0]) box[0] = x0; if (x1 < box[0]) box[0] = x1; if (x2 < box[0]) box[0] = x2; if (x3 < box[0]) box[0] = x3;
       if (y0 < box[1]) box[1] = y0; if (y1 < box[1]) box[1] = y1; if (y2 < box[1]) box[1] = y2; if (y3 < box[1]) box[1] = y3;
       if (x0 > box[2]) box[2] = x0; if (x1 > box[2]) box[2] = x1; if (x2 > box[2]) box[2] = x2; if (x3 > box[2]) box[2] = x3;
@@ -245,8 +269,14 @@ class Painter {
       const span = Math.max(Math.abs(x0 - mx) + Math.abs(y0 - my), Math.abs(x1 - mx) + Math.abs(y1 - my), Math.abs(x2 - mx) + Math.abs(y2 - my), Math.abs(x3 - mx) + Math.abs(y3 - my));
       // Two triangles, each shaded by a gradient that matches its three corners exactly (for
       // brightness), so shading runs on smoothly across every edge. Each grows half a pixel.
-      if (span < 2.5) {
-        const a = 3 * k0, b = 3 * k1, c = 3 * k2, d = 3 * k3;
+      const a = 3 * k0, b = 3 * k1, c = 3 * k2, d = 3 * k3;
+      // A subpixel color change needs a single opaque fill. Reserve the two
+      // gradient triangles for surfaces whose curvature produces a visible ramp.
+      let uniform = true;
+      for (let i = 0; i < 3; i++) {
+        if (Math.max(L[a+i], L[b+i], L[c+i], L[d+i]) - Math.min(L[a+i], L[b+i], L[c+i], L[d+i]) > .009) { uniform = false; break; }
+      }
+      if (span < 2.5 || uniform) {
         ctx.fillStyle = css3((L[a] + L[b] + L[c] + L[d]) / 4, (L[a + 1] + L[b + 1] + L[c + 1] + L[d + 1]) / 4, (L[a + 2] + L[b + 2] + L[c + 2] + L[d + 2]) / 4);
         const grow = span > 0 ? 1 + .6 / span : 1;
         ctx.beginPath();
@@ -310,8 +340,7 @@ function tri(ctx, L, css, ax, ay, bx, by, cx, cy, ka, kb, kc) {
 }
 // The skin's furrows as a repeating tile in the hand's own millimeters, mapped onto a quad by
 // the affine map through three of its corners, so the pattern stays on the skin as it turns.
-// Furrows in three directions 0.45 mm apart (normals at 30, 90 and 150 degrees), the tile cut so
-// each family repeats exactly; a pale rim beside each furrow, and the odd pore.
+// Branching microrelief about half a millimeter apart, with a pale rim beside each furrow.
 const TILE = [18 * .45 / .866, 16 * .45];
 let skinTile = null;
 function tilePattern(ctx) {
@@ -320,23 +349,23 @@ function tilePattern(ctx) {
   if (typeof document === 'undefined') return skinTile;
   const c = document.createElement('canvas'), W = Math.round(TILE[0] * 30), Hh = Math.round(TILE[1] * 30); c.width = W; c.height = Hh;
   const g = c.getContext('2d'); if (!g) return skinTile;
-  const k = W / TILE[0], gap = .45 * k;
+  // Unequal plateaus separated by branching primary and secondary furrows. Wrap
+  // the node jitter so each seam meets its neighbor when the tile repeats.
+  const cols = 17, rows = 14;
+  const noise = (i, j, key) => hash((i % cols + cols) % cols + 711 * key, (j % rows + rows) % rows);
+  const node = (i, j) => [(i + .29 * Math.sin(j * TAU / rows) + .62 * (noise(i,j,1) - .5) + .45 * (j & 1)) * W / cols,
+    (j + .35 * Math.sin(i * TAU / cols) + .55 * (noise(i,j,2) - .5)) * Hh / rows];
   g.lineCap = 'round';
-  for (const [ang, ink, wd, al, shift] of [[Math.PI / 6, '#ecc3a6', 1.1, .5, .07], [Math.PI / 2, '#ecc3a6', 1.1, .45, .07], [5 * Math.PI / 6, '#ecc3a6', 1, .4, .07], [Math.PI / 6, '#8f5e48', 1.3, .55, 0], [Math.PI / 2, '#8f5e48', 1.25, .5, 0], [5 * Math.PI / 6, '#8f5e48', 1.15, .42, 0]]) {
-    const nx = Math.cos(ang), ny = Math.sin(ang), dx = -ny, dy = nx;
-    g.strokeStyle = ink;
-    for (let n = -30; n <= 30; n++) {
-      const strength = n % 2 ? .7 : 1;
-      g.globalAlpha = al * strength; g.lineWidth = wd * (.7 + .5 * strength);
-      g.beginPath();
-      for (let q = -30; q <= 30; q++) {
-        const along = q * gap * .6, off = (n + shift) * gap;
-        let x = nx * off + dx * along, y = ny * off + dy * along;
-        const wob = gap * .12 * Math.sin(TAU * (x / W * 2 + y / Hh * 3)) + gap * .08 * Math.sin(TAU * (x / W * 5 - y / Hh * 2));
-        x += nx * wob + W / 2; y += ny * wob + Hh / 2;
-        if (q === -30) g.moveTo(x, y); else g.lineTo(x, y);
+  for (let j = -1; j <= rows; j++) for (let i = -1; i <= cols; i++) {
+    const p = node(i,j), right = node(i+1,j), below = node(i,j+1);
+    for (const [q,strength] of [[right,.36 + .58 * noise(i,j,3)], [below,.28 + .48 * noise(i,j,4)],
+      [node(i + (j & 1 ? 1 : -1), j+1), .05 + .32 * noise(i,j,5)]]) {
+      const dx = q[0]-p[0], dy = q[1]-p[1], bend = .2 * (noise(i,j,6)-.5);
+      const mx = (p[0]+q[0])/2 - dy*bend, my = (p[1]+q[1])/2 + dx*bend;
+      for (const [offset,color,alpha,width] of [[.85,'#ffe4c8',.43,1.3],[0,'#855441',.25,2.1],[0,'#744a3c',.36,.8]]) {
+        g.strokeStyle = color; g.globalAlpha = alpha * strength; g.lineWidth = width * (.7 + strength);
+        g.beginPath(); g.moveTo(p[0]+offset,p[1]+offset); g.quadraticCurveTo(mx+offset,my+offset,q[0]+offset,q[1]+offset); g.stroke();
       }
-      g.stroke();
     }
   }
   // Openings of sweat glands, about 0.05 mm across, a few per square millimeter on the back of the hand.
@@ -346,16 +375,41 @@ function tilePattern(ctx) {
   if (skinTile && !skinTile.setTransform) skinTile = false;
   return skinTile;
 }
+// Express the dive site's skin axes in hand coordinates. Each vertex keeps
+// its material coordinates as the hand moves, the camera turns, or the mesh
+// gains detail. The center of the baked field is the microscope's origin.
+let reliefPattern = null;
+function handMaterial(H) {
+  const basis = globalThis.redSizes?.handTextureBasis;
+  if (!basis || typeof document === 'undefined') return null;
+  const image = document.getElementById('hand-furrows');
+  if (!image?.complete || !image.naturalWidth) return null;
+  const normal = DIVE_ROUND[0].slice(3);
+  const right = unit3(cross3([H.a[2], H.b[2], H.n[2]], normal));
+  const up = cross3(normal, right), scale = image.naturalWidth / .032768;
+  const axis = i => right.map((r,j) => (r * basis[i] + up[j] * basis[i+1]) * scale);
+  return { image, u:axis(0), v:axis(3), middle:image.naturalWidth / 2 };
+}
 function texture(ctx, q, alpha) {
-  const pat = tilePattern(ctx); if (!pat) return;
+  const relief = q.relief;
+  const pat = relief ? (reliefPattern ??= ctx.createPattern(relief.image, 'repeat')) : tilePattern(ctx);
+  if (!pat?.setTransform) return;
   const { P, S } = q.m, a = q.k0, b = q.k1, c = q.k3;
-  // Pattern pixels for the hand's meters: 30 pixels to the millimeter.
-  const u0 = P[3 * a] * 30000, v0 = P[3 * a + 1] * 30000, u1 = P[3 * b] * 30000 - u0, v1 = P[3 * b + 1] * 30000 - v0, u3 = P[3 * c] * 30000 - u0, v3 = P[3 * c + 1] * 30000 - v0;
+  const at = (n, axis) => {
+    const k = 3 * n;
+    if (!relief) return P[k + axis] * 30000;
+    const row = axis ? relief.v : relief.u;
+    return relief.middle + row[0] * (P[k] - DIVE[0]) + row[1] * (P[k+1] - DIVE[1]) + row[2] * (P[k+2] - DIVE[2]);
+  };
+  const u0 = at(a,0), v0 = at(a,1), u1 = at(b,0) - u0, v1 = at(b,1) - v0, u3 = at(c,0) - u0, v3 = at(c,1) - v0;
   const det = u1 * v3 - u3 * v1; if (Math.abs(det) < 1e-9) return;
   const sx0 = S[2 * a], sy0 = S[2 * a + 1], x1 = S[2 * b] - sx0, y1 = S[2 * b + 1] - sy0, x3 = S[2 * c] - sx0, y3 = S[2 * c + 1] - sy0;
   const A = (x1 * v3 - x3 * v1) / det, C = (x3 * u1 - x1 * u3) / det, B = (y1 * v3 - y3 * v1) / det, D = (y3 * u1 - y1 * u3) / det;
   pat.setTransform(new DOMMatrix([A, B, C, D, sx0 - A * u0 - C * v0, sy0 - B * u0 - D * v0]));
-  ctx.globalAlpha = alpha * q.tex; ctx.fillStyle = pat; ctx.fill(); ctx.globalAlpha = alpha;
+  ctx.globalAlpha = alpha * q.tex; ctx.fillStyle = pat;
+  const compose = ctx.globalCompositeOperation;
+  if (relief) ctx.globalCompositeOperation = 'soft-light';
+  ctx.fill(); ctx.globalCompositeOperation = compose; ctx.globalAlpha = alpha;
 }
 const byte = x => x <= 0 ? 0 : x >= 1 ? 255 : Math.round(x * 255);
 const HEX = Array.from({ length: 256 }, (_, i) => (i < 16 ? '0' : '') + i.toString(16));
@@ -471,10 +525,10 @@ function drawOn(pt, m, path, style) {
     }
     run = []; key = Infinity;
   };
-  for (const [s, t] of path) {
+  for (const [s, t, local] of path) {
     const q = pt.host(m, s, t);
     if (!q || q.back) { end(); continue; }
-    const c = pt.on(m, s, t);
+    const c = local ? pt.cam(m.fr, local) : pt.on(m, s, t);
     if (c[2] <= pt.near) { end(); continue; }
     run.push({ c, p: pt.scr(c) }); key = Math.min(key, q.z);
     if (run.length > 9) { const last = run[run.length - 1]; end(); run = [last]; key = q.z; }
@@ -518,8 +572,8 @@ const FINGERS = [ // MCP joint [x, y], lengths, half-widths and half-heights at 
   { x: -.013, y: .0305, len: [.033, .019, .017], r: [[.0084, .0092], [.0083, .0075], [.0076, .0067], [.0071, .0061]] },
 ];
 const POSES = {
-  fist: { flex: [[80, 100, 50], [85, 100, 52], [88, 100, 50], [92, 98, 48]],
-    thumb: [[-.088, -.020, -.004], [-.050, -.047, -.010], [-.024, -.050, -.024], [-.006, -.046, -.034]] },
+  fist: { flex: [[52, 100, 58], [59, 103, 58], [66, 100, 54], [73, 96, 51]],
+    thumb: [[-.078, -.018, -.012], [-.055, -.034, -.007], [-.031, -.046, -.006], [-.007, -.043, -.017]] },
   relaxed: { flex: [[26, 44, 22], [30, 50, 24], [34, 54, 26], [38, 58, 28]],
     thumb: [[-.088, -.020, -.004], [-.052, -.046, -.012], [-.026, -.054, -.020], [-.006, -.056, -.024]] },
   // Round a paper cup about 8 cm across (CUP below): the fingers curl round its far side, the
@@ -539,10 +593,10 @@ function dorsumBumps(x, y) {
   let z = 0;
   for (const f of FINGERS) {
     // The heads of the metacarpals stand out when the fist is closed.
-    z += .0032 * Math.exp(-(((x - f.x + .004) / .008) ** 2) - (((y - f.y) / .0065) ** 2));
+    z += .006 * Math.exp(-(((x - f.x + .007) / .011) ** 2) - (((y - f.y) / .007) ** 2));
     // An extensor tendon from the middle of the wrist to each knuckle.
-    const k = clamp((x + .085) / (f.x + .08)), yy = lerp(-.004, f.y, k);
-    z += .0009 * Math.sin(Math.PI * clamp((x + .085) / .08)) * Math.exp(-(((y - yy) / .0026) ** 2));
+    const k = clamp((x + .088) / (f.x + .088)), yy = lerp(.4 * f.y, f.y, k);
+    z += .0018 * Math.sin(Math.PI * k) * Math.exp(-(((y - yy) / .0039) ** 2));
   }
   // The head of the ulna at the wrist, on the little finger's side.
   z += .0028 * Math.exp(-(((x + .103) / .008) ** 2) - (((y - .022) / .007) ** 2));
@@ -550,19 +604,41 @@ function dorsumBumps(x, y) {
 }
 // Rows closer together toward the knuckles, where the shape changes fastest.
 const dorsumX = s => DX0 + (DX1 - DX0) * (1 - (1 - s) ** 1.5);
+// The little-finger side ends nearer the wrist. Recessed webbing between
+// metacarpal heads gives the leading edge the same stagger as the fingers.
+function distalOffset(x, y) {
+  const k = ease((x + .042) / .043);
+  if (!k) return 0;
+  let web = 0;
+  for (let i = 1; i < FINGERS.length; i++) {
+    const mid = (FINGERS[i-1].y + FINGERS[i].y) * .5;
+    web = Math.max(web, Math.exp(-(((y - mid) / .004) ** 2)));
+  }
+  return k * (.008 * clamp((y + .004) / .043) ** 1.45 + .004 * web);
+}
 function dorsumFn(s, t) {
   const x = dorsumX(s), th = t * TAU, cs = Math.cos(th), sn = Math.sin(th), cap = dorsumCap(x);
-  const y = DW(x) * cap * spow(cs, .72);
-  const z = DC(x) + (sn >= 0 ? DT(x) : DB(x)) * cap * spow(sn, .82) + (sn > 0 ? dorsumBumps(x, y) * sn * sn * cap : 0);
-  return [x, y, z];
+  const y = DW(x) * cap * spow(cs, .72), along = x - distalOffset(x, y);
+  const z = DC(x) + (sn >= 0 ? DT(x) : DB(x)) * cap * spow(sn, .82) + (sn > 0 ? dorsumBumps(along, y) * sn * cap : 0);
+  return [along, y, z];
 }
-// The height of the back of the hand at (x, y), and the s, t on the surface there.
-function DORSUM_TOP(x, y) { const cap = dorsumCap(x), u = clamp(y / (DW(x) * cap), -1, 1), cs = spow(u, 1 / .72), sn = Math.sqrt(Math.max(0, 1 - cs * cs));
-  return DC(x) + DT(x) * cap * sn ** .82 + dorsumBumps(x, y) * sn * sn * cap; }
-const dorsumST = (x, y) => { const u = clamp(y / (DW(x) * dorsumCap(x)), -1, 1), cs = spow(u, 1 / .72); return [1 - (1 - clamp((x - DX0) / (DX1 - DX0))) ** (1 / 1.5), Math.acos(clamp(cs, -1, 1)) / TAU]; };
+// Invert the distal taper to anchor markings and the diving camera on the mesh.
+function dorsumRow(x, y) {
+  let row = x;
+  for (let i = 0; i < 5 && x > -.042; i++) row = x + distalOffset(row, y);
+  return row;
+}
+function DORSUM_TOP(x, y) {
+  const row = dorsumRow(x, y), cap = dorsumCap(row), u = clamp(y / (DW(row) * cap), -1, 1), cs = spow(u, 1 / .72), sn = Math.sqrt(Math.max(0, 1 - cs * cs));
+  return DC(row) + DT(row) * cap * sn ** .82 + dorsumBumps(x, y) * sn * cap;
+}
+function dorsumST(x, y) {
+  const row = dorsumRow(x, y), u = clamp(y / (DW(row) * dorsumCap(row)), -1, 1), cs = spow(u, 1 / .72);
+  return [1 - (1 - clamp((row - DX0) / (DX1 - DX0))) ** (1 / 1.5), Math.acos(clamp(cs, -1, 1)) / TAU];
+}
 
 function fingerTube(f, flex, mirror) {
-  const pts = [[f.x, f.y * mirror, .0085]];
+  const pts = [[f.x - .003, f.y * mirror, .011]];
   let th = 0;
   for (let k = 0; k < 3; k++) {
     th += flex[k] * Math.PI / 180;
@@ -583,7 +659,10 @@ function fingerInk(tb) {
     const th = t * TAU, dorsal = Math.sin(th);
     let k = 0; for (const j of tb.jointS.slice(1, 3)) k = Math.max(k, Math.exp(-(((s - j) / .05) ** 2)));
     const c = mix3(mix3(SKIN, SKIN_PALM, clamp(-dorsal * .8)), SKIN_RED, .55 * k * clamp(dorsal + .3));
-    return c;
+    // Light falls off in the grooves along the sides of the folded fingers,
+    // particularly where the proximal phalanx emerges from under its knuckle.
+    const sideShade = .09 * Math.cos(th) ** 2, rootShade = .15 * Math.exp(-(((s - .15) / .26) ** 2));
+    return mul(c, 1 - sideShade - rootShade);
   };
 }
 // Meshes cut once per part and level of detail.
@@ -616,23 +695,40 @@ function occluders(poseName, mirror) {
     const tb = handTubes(poseName, mirror), list = [...tb.fingers, tb.thumb].map(t => Array.from({ length: 25 }, (_, q) => { const f = t.at(q / 24); return [f.c, (f.w + f.h) / 2]; }));
     occCache.set(key, (p, self) => {
       let o = 0;
-      list.forEach((samples, i) => { if (i === self) return; let d = 1; for (const [c, r] of samples) if (r > .002) d = Math.min(d, Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]) - r); o += .45 * Math.exp(-((Math.max(0, d) / .004) ** 2)); });
+      list.forEach((samples, i) => {
+        if (i === self) return;
+        let d = .018;
+        for (const [c, r] of samples) {
+          if (r <= .002) continue;
+          const dx = p[0] - c[0], dy = p[1] - c[1], dz = p[2] - c[2], rr = dx*dx + dy*dy + dz*dz;
+          if (rr < (r+d)*(r+d)) d = Math.sqrt(rr) - r;
+          if (d <= 0) break;
+        }
+        o += .45 * Math.exp(-((Math.max(0, d) / .004) ** 2));
+      });
       const k = 1 - .45 * clamp(o);
       return k;
     });
   }
   return occCache.get(key);
 }
-function dorsumMesh(mirror, k, poseName) {
-  return cached('dorsum' + poseName + mirror + k, () => {
+function dorsumMesh(mirror, k, poseName, close) {
+  return cached('dorsum' + poseName + mirror + k + close, () => {
     const occ = occluders(poseName, mirror);
-    const fn = mirror < 0 ? (s, t) => { const p = dorsumFn(s, t); return [p[0], -p[1], p[2]]; } : dorsumFn, nS = cut(40, k, 6);
-    const dorsum = grid(fn, nS, cut(54, k, 12), true, (s, t, p) => {
+    const fn = mirror < 0 ? (s, t) => { const p = dorsumFn(s, t); return [p[0], -p[1], p[2]]; } : dorsumFn, nS = cut(40, k, close ? 18 : 6);
+    const dorsum = grid(fn, nS, cut(54, k, close ? 32 : 12), true, (s, t, p) => {
       const y = p[1] * mirror, knuckle = FINGERS.reduce((a, f) => Math.max(a, Math.exp(-(((p[0] - f.x) / .009) ** 2) - (((y - f.y) / .008) ** 2))), 0);
-      const palm = clamp(-Math.sin(t * TAU) * 1.4);
+      const dorsal = Math.max(0, Math.sin(t * TAU)), palm = clamp(-Math.sin(t * TAU) * 1.4);
+      // Subtle warm/cool changes follow the four metacarpals. The highlights
+      // and troughs remain fixed to their anatomy as the hand turns.
+      let hollow = 0;
+      for (let i = 1; i < FINGERS.length; i++) {
+        const k = clamp((p[0] + .088) / .08), axis = (FINGERS[i].y + FINGERS[i - 1].y) * .5 * (.4 + .6 * k);
+        hollow += Math.exp(-(((p[0] + .026) / .027) ** 2) - (((y - axis) / .0038) ** 2));
+      }
       // The furrows between the knuckles.
       const valley = ease((p[0] + .02) / .016) * FINGERS.slice(1).reduce((a, f, i) => Math.max(a, Math.exp(-(((y - (f.y + FINGERS[i].y) / 2) / .0035) ** 2))), 0) * (1 - palm);
-      return mottle(mul(mul(mix3(mix3(SKIN, SKIN_PALM, palm), SKIN_RED, .5 * knuckle * (1 - palm)), occ(p, -1)), 1 - .22 * valley), p);
+      return mottle(mul(mul(mix3(mix3(SKIN, SKIN_PALM, palm), SKIN_RED, .5 * knuckle * (1 - palm)), occ(p, -1)), 1 - .24 * valley - .075 * hollow * dorsal), p);
     }, { E: Array.from({ length: nS + 1 }, () => [1, 0, 0]), flip: mirror < 0 });
     // The wrist inside the cuff gives way to the sleeve in the painter's sort, so the cuff's edge stays clean.
     dorsum.rowBias = Float64Array.from({ length: nS }, (_, i) => dorsumX((i + .5) / nS) < -.096 ? -.012 : 0);
@@ -672,23 +768,66 @@ function exposure(pt, actor) {
 }
 function handParts(pt, fr, poseName, mirror) {
   const tb = handTubes(poseName, mirror), lvl = (c, L, n) => partLevel(pt, fr, c, L, n);
-  const dorsum = dorsumMesh(mirror, lvl([-.05, 0, .01], .15, 40), poseName);
-  const occ = occluders(poseName, mirror), fingers = tb.fingers.map((t, i) => { const k = lvl(t.at(.4).c, .1, 26); return { tb: t, m: cached(poseName + mirror + 'f' + i + k, () => tubeMesh(t, cut(26, k, 4), cut(26, k, 6), (s, tt, p) => mottle(mul(fingerInk(t)(s, tt), occ(p, i)), p))) }; });
+  const close = poseName === 'fist' && pt.px(pt.cam(fr, DIVE), .09) > 180;
+  const dorsum = dorsumMesh(mirror, lvl([-.05, 0, .01], .15, 40), poseName, close);
+  const occ = occluders(poseName, mirror), fingers = tb.fingers.map((t, i) => { const k = lvl(t.at(.4).c, .1, 26); return { tb: t, m: cached(poseName + mirror + 'f' + i + k + close, () => tubeMesh(t, cut(26, k, close ? 18 : 4), cut(26, k, close ? 16 : 6), (s, tt, p) => mottle(mul(fingerInk(t)(s, tt), occ(p, i)), p))) }; });
   const tk = lvl(tb.thumb.at(.5).c, .1, 24);
-  const thumb = { tb: tb.thumb, m: cached(poseName + mirror + 'thumb' + tk, () => tubeMesh(tb.thumb, cut(24, tk, 4), cut(28, tk, 6), (s, t, p) => mottle(mul(mix3(SKIN, SKIN_PALM, clamp(-Math.sin(t * TAU)) * .7), occ(p, 4)), p))) };
+  const thumb = { tb: tb.thumb, m: cached(poseName + mirror + 'thumb' + tk + close, () => tubeMesh(tb.thumb, cut(24, tk, close ? 16 : 4), cut(28, tk, close ? 16 : 6), (s, t, p) => mottle(mul(mix3(SKIN, SKIN_PALM, clamp(-Math.sin(t * TAU)) * .7), occ(p, 4)), p))) };
   const sk = lvl([-.2, 0, 0], .26, 10);
   const sleeve = cached('sleeve' + sk, () => tubeMesh(tb.sleeve, cut(10, sk, 3), cut(12, sk, 10), s => s > .88 ? rgb('#2f4a5e') : rgb('#4b657a')));
   return { dorsum, fingers, thumb, sleeve };
 }
 
+// Fixed local coordinates for surface markings. At each zoom only the visible
+// segments are projected; the veins and hairs need not be fitted to skin again.
+const handMarkCache = new Map();
+function handMarks(mirror) {
+  if (handMarkCache.has(mirror)) return handMarkCache.get(mirror);
+  const folds = [], veins = [], rims = [], hairs = [];
+  const anchor = (x, y) => [...dorsumST(x, y), [x, mirror * y, DORSUM_TOP(x, y)]];
+  for (const [i, f] of FINGERS.entries()) {
+    for (let j = 0; j < 3; j++) {
+      const path = [];
+      for (let q = 0; q <= 9; q++) {
+        const u = (2 * q / 9 - 1) * (.7 + .3 * hash(i, j + 31)) + .15 * Math.sin(i + 2*j);
+        const y = f.y + u * (.0065 - .0007 * j);
+        const x = f.x - .0115 - j * .0013 + .00115 * u * u + .0007 * u * Math.sin(i + j);
+        path.push(anchor(x, y));
+      }
+      folds.push(path);
+    }
+  }
+  // Shallow branching veins running toward the wrist, with a glancing rim.
+  for (const points of [[[-.019,-.016],[-.041,-.018],[-.068,-.024],[-.099,-.026]], [[-.016,.003],[-.037,-.0005],[-.061,-.008],[-.078,-.015]], [[-.021,.023],[-.047,.019],[-.074,.024],[-.095,.022]], [[-.065,-.022],[-.063,-.007],[-.066,.010],[-.055,.020]]]) {
+    const path = [], rim = [];
+    for (let j = 1; j < points.length; j++) {
+      const a = points[j - 1], b = points[j];
+      for (let q = 0; q < 6; q++) {
+        const t = q / 6, t2 = t*t, t3 = t*t2, p0 = points[Math.max(0, j-2)], p3 = points[Math.min(points.length-1, j+1)];
+        const curve = d => .5 * (2*a[d] + (b[d]-p0[d])*t + (2*p0[d]-5*a[d]+4*b[d]-p3[d])*t2 + (3*a[d]-3*b[d]+p3[d]-p0[d])*t3);
+        const x = curve(0), y = curve(1);
+        path.push(anchor(x, y)); rim.push(anchor(x,y-.0007));
+      }
+    }
+    veins.push(path); rims.push(rim);
+  }
+  for (let q = 0; q < 46; q++) {
+    const x = -.1 + hash(q, 7) ** 1.4 * .075, y = (hash(q, 8) * 1.6 - .6) * DW(x) * .85, len = .005 + .004 * hash(q, 9), ang = .45 + .5 * hash(q, 10), bend = (hash(q, 11) - .3) * .5;
+    hairs.push(Array.from({ length: 6 }, (_, r) => { const t = r / 5, a = ang + bend * t; return anchor(x + Math.cos(a) * len * t, y + Math.sin(a) * len * t); }));
+  }
+  const marks = { folds, veins, rims, hairs };
+  handMarkCache.set(mirror, marks);
+  return marks;
+}
 // Lines on the hand from close up: creases over the knuckles, veins, fine hairs, nails, and the
 // crossing lines of the skin's surface, which the shared zoom continues below about 4 cm.
-function handDetail(pt, H, parts, px, mirror, veins = 1, furrows = 1) {
+function handDetail(pt, H, parts, px, mirror, veins = 1) {
   const fine = ease((px - 160) / 260);
   if (fine <= 0) return;
   const { dorsum, fingers, thumb } = parts, wid = (m, k) => z => m * pt.F / z * k;
   // Creases over the middle and end joints of each finger.
   fingers.forEach(({ tb, m }, i) => {
+    if (!m.kept) return;
     for (const [ji, n, depth] of [[1, 4, .55], [2, 3, .4]]) {
       const sj = tb.jointS[ji];
       for (let c = 0; c < n; c++) {
@@ -702,7 +841,7 @@ function handDetail(pt, H, parts, px, mirror, veins = 1, furrows = 1) {
     for (let q = 0; q < 14; q++) { const a = q / 14 * TAU; poly.push([sTip - .055 + .042 * Math.cos(a) + (Math.cos(a) > 0 ? .012 * Math.cos(a) : 0), .25 + .085 * Math.sin(a)]); }
     fillOn(pt, m, sTip - .05, .25, poly, '#e3b8a6', .75 * ease((px - 90) / 120), ['#a87562', .45, .8]);
   });
-  { // The thumb's nail, which faces out of the fist.
+  if (thumb.m.kept) { // The thumb's nail, which faces out of the fist.
     const { tb, m } = thumb, sTip = tb.jointS[3], poly = [];
     for (let q = 0; q < 16; q++) { const a = q / 16 * TAU; poly.push([sTip - .055 + .042 * Math.cos(a) + (Math.cos(a) > 0 ? .012 * Math.cos(a) : 0), .25 + .09 * Math.sin(a)]); }
     fillOn(pt, m, sTip - .055, .25, poly, '#e2b6a4', .75 * ease((px - 60) / 90), ['#a06e5c', .5, 1]);
@@ -710,41 +849,21 @@ function handDetail(pt, H, parts, px, mirror, veins = 1, furrows = 1) {
     fillOn(pt, m, sTip - .1, .25, lun, '#f3dcd2', .5 * fine);
     for (let c = 0; c < 3; c++) { const s = tb.jointS[2] + (c - 1) * .015, path = []; for (let q = 0; q <= 8; q++) path.push([s, .1 + q / 8 * .3]); drawOn(pt, m, path, { ink: '#8a5a48', alpha: .3 * fine, width: wid(.0003, 1) }); }
   }
-  // Veins of the back of the hand: from between the knuckles into an arch, then toward the
-  // wrist on the thumb's side (cephalic) and the little finger's (basilic). Faint and bluish.
-  for (const path0 of [[[-.016, -.018], [-.04, -.022], [-.07, -.026], [-.1, -.028]], [[-.016, .002], [-.035, -.002], [-.056, -.01]], [[-.016, .021], [-.045, .02], [-.075, .023], [-.1, .024]], [[-.058, -.022], [-.06, -.005], [-.058, .012], [-.054, .021]]]) {
-    const path = [];
-    for (let q = 1; q < path0.length; q++) for (let r = 0; r < 5; r++) { const g = r / 5, a = path0[q - 1], b = path0[q]; path.push(dorsumST(lerp(a[0], b[0], g), lerp(a[1], b[1], g) + .0008 * Math.sin(q * 2 + r))); }
-    path.push(dorsumST(...path0[path0.length - 1]));
-    if (veins <= 0) continue;
-    drawOn(pt, dorsum, path, { ink: '#8393ac', alpha: .12 * fine * veins, width: wid(.0026, 1) });
-    drawOn(pt, dorsum, path.map(([s, t]) => [s, t - .006]), { ink: '#f3cdb0', alpha: .035 * fine * veins, width: wid(.001, 1) });
+  if (dorsum.kept) {
+    const marks = handMarks(mirror), a = fine * veins;
+    for (const path of marks.folds) drawOn(pt, dorsum, path, { ink: '#855947', alpha: .26 * a, width: wid(.00027, 1) });
+    for (const path of marks.veins) drawOn(pt, dorsum, path, { ink: '#788b83', alpha: .076 * a, width: wid(.0014, 1) });
+    for (const path of marks.rims) drawOn(pt, dorsum, path, { ink: '#f3cdb0', alpha: .04 * a, width: wid(.0006, 1) });
+    const hairs = ease((px - 450) / 500);
+    if (hairs > 0) for (const path of marks.hairs) drawOn(pt, dorsum, path, { ink: '#5b4233', alpha: .32 * hairs, width: wid(.00005, 1) });
   }
-  // Fine hairs on the back of the hand, lying distally and toward the little finger's side,
-  // denser toward the wrist (terminal hairs about 0.05 mm thick, 5 to 9 mm long).
-  const hairs = ease((px - 450) / 500);
-  if (hairs > 0) {
-    for (let q = 0; q < 46; q++) {
-      const x = -.1 + hash(q, 7) ** 1.4 * .075, y = (hash(q, 8) * 1.6 - .6) * DW(x) * .85, len = .005 + .004 * hash(q, 9), ang = .45 + .5 * hash(q, 10), bend = (hash(q, 11) - .3) * .5;
-      const path = []; for (let r = 0; r <= 5; r++) { const g = r / 5, a = ang + bend * g; path.push(dorsumST(x + Math.cos(a) * len * g, y + Math.sin(a) * len * g)); }
-      drawOn(pt, dorsum, path, { ink: '#5b4233', alpha: .32 * hairs, width: wid(.00005, 1) });
-    }
-  }
-  // The skin's surface: shallow furrows in three directions, about 0.45 mm apart, making the
-  // small diamonds seen on the back of a hand (microrelief; Lagarde and others, Skin Res.
-  // Technol. 2005), painted into the back of the hand's own quads as a texture.
-  dorsum.texAlpha = ease((px - 900) / 1400) * furrows;
 }
-// lead: the hand the explorer goes into. Its skin evens out to the skin's tone as the frame closes
-// on it (light.even.flat), by where each point will be in the frame that is 6 cm on its shorter
-// side, the camera having come down its line of sight to the point it goes in at: wholly within a
-// reach of that frame's middle, not at all 1.6 of its half-diagonals beyond the reach, the reach
-// growing from nothing to 1.2 half-diagonals. So all of the hand that will be in that frame is
-// the tone by then, however the view is turned; what will be out of it (the knuckles, the
-// fingers) keeps most of its shading while it is in the frame; and no point evens out in fewer
-// than six steps of the zoom. Its veins, which the skin's own drawing does not have, fade with it.
+// The normal lighting remains across the knuckles while the small central patch
+// exposed to the microscope settles to its tone.
 function paintHand(pt, H, poseName, mirror, sleeve, lead = false) {
-  const fr = pt.frame(H.origin, H.a, H.b, H.n), c = pt.cam(fr, [-.03, 0, .01]), px = pt.px(c, .19);
+  const fr = pt.frame(H.origin, H.a, H.b, H.n);
+  if (pt.outside(fr, [-.05, 0, -.012, sleeve ? .37 : .14], 0, 0)) return null;
+  const c = pt.cam(fr, [-.03, 0, .01]), px = pt.px(c, .19);
   if (px < 1.2) return null;
   if (px < 10) { // a few pixels: a single shaded blob
     const p = pt.scr(c); pt.item(c[2], ctx => { ctx.fillStyle = '#c99674'; ctx.beginPath(); ctx.arc(p[0], p[1], Math.max(.6, px * .3), 0, TAU); ctx.fill(); });
@@ -756,20 +875,25 @@ function paintHand(pt, H, poseName, mirror, sleeve, lead = false) {
   if (even) {
     // The point the explorer goes in at, in the camera; the camera's distance from it in that last
     // frame (city.js lensFor); and pixels there for a half-diagonal of the frame.
-    const D = pt.cam(fr, DIVE), wide = .06 * Math.max(1, pt.w / pt.h);
+    const D = pt.cam(fr, DIVE), wide = .006 * Math.max(1, pt.w / pt.h);
     skin = { ...SKIN_MAT, flat: { x: D[0], y: D[1], z: D[2], d: wide * pt.F / pt.w, k: pt.F / (Math.hypot(pt.w, pt.h) / 2), band, reach: (1.2 + band) * even, to: pt.even.tone } };
   }
+  // The mesh snapshots its texture weight while queuing the quads. Set it for
+  // this frame, including the first one after a jump or a mesh detail change.
+  parts.dorsum.relief = lead && px > 90 ? handMaterial(H) : null;
+  parts.dorsum.texAlpha = parts.dorsum.relief ? ease((px - 90) / 720)
+    : .76 * ease((px - 245) / 1300) * (lead && pt.gain ? 1 - pt.even.plain : 1);
   pt.mesh(fr, parts.dorsum, skin);
   // Where the fingers meet the back of the hand, the painter needs to know which lies in front:
   // seen from the back of the hand, the back of the hand; from anywhere else, the knuckles.
   const ol = Math.hypot(...fr.o) || 1, zl = Math.hypot(...fr.Z) || 1, facing = -dot(fr.o, fr.Z) / ol / zl;
-  const fingerBias = lerp(.008, -.006, ease((facing - .2) / .2));
+  const fingerBias = lerp(.005, -.024, ease((facing - .18) / .34));
   for (const f of parts.fingers) pt.mesh(fr, f.m, skin, 0, fingerBias);
-  pt.mesh(fr, parts.thumb.m, skin, 0, fingerBias + .002);
+  pt.mesh(fr, parts.thumb.m, skin, 0, fingerBias);
   if (sleeve) pt.mesh(fr, parts.sleeve, JACKET);
   // Ribbing round the cuff.
   if (sleeve && px > 220) for (let q = 0; q < 40; q++) { const t = q / 40; drawOn(pt, parts.sleeve, [[.9, t], [1, t]], { ink: '#20323f', alpha: .35 * ease((px - 220) / 300), width: z => .002 * pt.F / z }); }
-  handDetail(pt, H, parts, px, mirror, 1 - even, lead && pt.gain ? 1 - pt.even.plain : 1);
+  handDetail(pt, H, parts, px, mirror, 1 - even);
   return { fr, px, parts };
 }
 
@@ -1024,7 +1148,7 @@ function paintCup(pt, H) {
   const o = add(add(add(H.origin, mul(H.a, -.014)), mul(H.b, .006)), mul(H.n, -.061));
   const up = unit3(H.b), x = unit3(sub(H.a, mul(up, dot(H.a, up)))), y = cross3(up, x);
   const fr = pt.frame(o, x, y, up), c = pt.cam(fr, [0, 0, 0]), px = pt.px(c, .13);
-  if (px < 1.5) return;
+  if (px < 1.5 || pt.outside(fr, [0, 0, 0, .10], 0, 0)) return;
   if (px < 8) { const p = pt.scr(c); pt.item(c[2], ctx => { ctx.fillStyle = '#e9e5dc'; ctx.fillRect(p[0] - px * .3, p[1] - px * .45, px * .6, px * .9); }); return; }
   const k = detailFor(px * 3);
   pt.mesh(fr, cupMesh(k), PAPER);
@@ -1110,7 +1234,9 @@ function headParts(k) {
   return parts;
 }
 function paintHead(pt, actor, px) {
-  const hf = headFrame(actor), fr = pt.frame(hf.origin, hf.X, hf.Y, hf.Z), k = detailFor(Math.max(px * 5, 60)), parts = headParts(k), { head, cap } = parts;
+  const hf = headFrame(actor), fr = pt.frame(hf.origin, hf.X, hf.Y, hf.Z);
+  if (pt.outside(fr, [0, -.015, 0, .20], 0, 0)) return;
+  const k = detailFor(Math.max(px * 5, 60)), parts = headParts(k), { head, cap } = parts;
   // The face takes a little more of the signs' and the street's light than the hand does (its
   // lower half faces down and away from the lamps), so it reads as the same skin.
   pt.mesh(fr, head, FACE_MAT);
@@ -1158,28 +1284,31 @@ function paintClothes(pt, B, arms, tall) {
   const { torso, legs } = B, wd = m => z => m * pt.F / z, on = (m, pts, ink, a, width) => drawOn(pt, m, pts, { ink, alpha: a * show, width: wd(width) });
   const line = (pts, ink, a, width, back) => on(torso, pts.map(([x, z]) => torsoST(torso, x, z, back)), ink, a, width);
   const run = (x0, z0, x1, z1, n = 8) => Array.from({ length: n + 1 }, (_, q) => [lerp(x0, x1, q / n), lerp(z0, z1, q / n)]);
-  // The zip under its storm flap, up the middle to where the jacket stands open.
-  line(run(0, .805, 0, 1.315, 12), SEAM, .8, .003);
-  line(run(.016, .805, .016, 1.31, 12), '#6f8798', .35, .0015);
-  for (const side of [-1, 1]) {
-    line(run(0, 1.315, side * .1, 1.48, 6), '#1f2c36', .85, .0035);
-    // Flap pockets on the chest and lower down, each a little darker under its flap.
-    for (const [x0, x1, z0, z1, fz] of [[.045, .15, 1.155, 1.285, 1.25], [.035, .165, .87, 1.025, .99]]) {
-      const box = [...run(side * x0, z1, side * x1, z1, 4), ...run(side * x1, z1, side * x1, fz, 2), ...run(side * x1, fz, side * x0, fz, 4), ...run(side * x0, fz, side * x0, z1, 2)];
-      const [s0, t0] = torsoST(torso, side * (x0 + x1) / 2, (fz + z1) / 2);
-      fillOn(pt, torso, s0, t0, box.map(([x, z]) => torsoST(torso, x, z)), '#3b5265', .75 * show, [SEAM, .7 * show, Math.max(.6, wd(.002)(pt.on(torso, s0, t0)[2]))]);
-      line(run(side * x0, fz, side * x0, z0, 4), SEAM, .55, .002); line(run(side * x1, fz, side * x1, z0, 4), SEAM, .55, .002);
-      line(run(side * x0, z0, side * x1, z0, 4), SEAM, .4, .002);
+  if (torso.kept) {
+    // The zip under its storm flap, up the middle to where the jacket stands open.
+    line(run(0, .805, 0, 1.315, 12), SEAM, .8, .003);
+    line(run(.016, .805, .016, 1.31, 12), '#6f8798', .35, .0015);
+    for (const side of [-1, 1]) {
+      line(run(0, 1.315, side * .1, 1.48, 6), '#1f2c36', .85, .0035);
+      // Flap pockets on the chest and lower down, each a little darker under its flap.
+      for (const [x0, x1, z0, z1, fz] of [[.045, .15, 1.155, 1.285, 1.25], [.035, .165, .87, 1.025, .99]]) {
+        const box = [...run(side * x0, z1, side * x1, z1, 4), ...run(side * x1, z1, side * x1, fz, 2), ...run(side * x1, fz, side * x0, fz, 4), ...run(side * x0, fz, side * x0, z1, 2)];
+        const [s0, t0] = torsoST(torso, side * (x0 + x1) / 2, (fz + z1) / 2);
+        fillOn(pt, torso, s0, t0, box.map(([x, z]) => torsoST(torso, x, z)), '#3b5265', .75 * show, [SEAM, .7 * show, Math.max(.6, wd(.002)(pt.on(torso, s0, t0)[2]))]);
+        line(run(side * x0, fz, side * x0, z0, 4), SEAM, .55, .002); line(run(side * x1, fz, side * x1, z0, 4), SEAM, .55, .002);
+        line(run(side * x0, z0, side * x1, z0, 4), SEAM, .4, .002);
+      }
+      // Side seams, and the yoke across the back.
+      on(torso, Array.from({ length: 9 }, (_, q) => torsoST(torso, side * .3, .81 + q * .065, true)), SEAM, .5, .0025);
     }
-    // Side seams, and the yoke across the back.
-    on(torso, Array.from({ length: 9 }, (_, q) => torsoST(torso, side * .3, .81 + q * .065, true)), SEAM, .5, .0025);
+    line(run(-.17, 1.365, .17, 1.365, 10), SEAM, .5, .0025, true);
+    // The drawstring channel round the hem.
+    on(torso, Array.from({ length: 33 }, (_, q) => [(.846 - TORSO.z0) / (TORSO.z1 - TORSO.z0), q / 32]), SEAM, .6, .003);
   }
-  line(run(-.17, 1.365, .17, 1.365, 10), SEAM, .5, .0025, true);
-  // The drawstring channel round the hem.
-  on(torso, Array.from({ length: 33 }, (_, q) => [(.846 - TORSO.z0) / (TORSO.z1 - TORSO.z0), q / 32]), SEAM, .6, .003);
   // Sleeves: the seam where each is set into the shoulder, the cuff's edge and its tab, and
   // creases in the crook of the elbow.
   for (const { tb, m, shoulder, cuff, elbow } of arms) {
+    if (!m.kept) continue;
     if (shoulder) on(m, Array.from({ length: 25 }, (_, q) => [(tb.r0 + .05) / tb.L, q / 24]), SEAM, .55, .0025);
     if (cuff) { const sCuff = 1 - .05 / tb.L; on(m, Array.from({ length: 25 }, (_, q) => [sCuff, q / 24]), SEAM, .6, .0025); on(m, [[sCuff + .004, .2], [.997, .2]], SEAM, .5, .004); }
     if (elbow) {
@@ -1189,6 +1318,7 @@ function paintClothes(pt, B, arms, tall) {
   }
   // Jeans: the outer and inner seams, creases behind the knees, the hems' stitching.
   for (const { tb, m, side } of legs) {
+    if (!m.kept) continue;
     const outer = side > 0 ? 0 : .5;
     on(m, Array.from({ length: 13 }, (_, q) => [.06 + q / 12 * .93, outer]), '#7d8aa3', .35, .0018);
     on(m, Array.from({ length: 9 }, (_, q) => [.45 + q / 8 * .54, outer + .5]), '#1c2333', .4, .0018);
@@ -1196,25 +1326,52 @@ function paintClothes(pt, B, arms, tall) {
     on(m, Array.from({ length: 25 }, (_, q) => [.985, q / 24]), '#a08a5a', .4, .0012);
   }
   // Laces on the shoes.
-  if (tall > 380) for (const p of B.parts) if (p.shoe) {
+  if (tall > 380) for (const p of B.parts) if (p.shoe && p.m.kept) {
     const lace = []; for (let q = 0; q <= 8; q++) lace.push([.42 + q * .036, .25 + (q % 2 ? .05 : -.05)]);
     on(p.m, lace, '#d8d4c8', .8, .0035);
   }
 }
 
+// Keep the already projected, visible hand quads only when there is a leaf behind
+// the hand. The same silhouette gates its note and bracket; no canvas readback.
+function keepHandSilhouette(hit, items, first = 0) {
+  if (!hit) return;
+  const faces = items.slice(first).filter(q => q.m);
+  hit.covers = (x, y) => {
+    let s;
+    const crosses = (a, b) => {
+      a *= 2; b *= 2;
+      return (s[a+1] > y) !== (s[b+1] > y) && x < s[a] + (s[b]-s[a]) * (y-s[a+1]) / (s[b+1]-s[a+1]);
+    };
+    return faces.some(q => {
+      s = q.m.S;
+      return crosses(q.k0,q.k1) ^ crosses(q.k1,q.k2) ^ crosses(q.k2,q.k3) ^ crosses(q.k3,q.k0);
+    });
+  };
+}
+// Once the hand fills the frame, draw just its curved, lit, textured surface.
+export function drawLeadHand(ctx, actor, at, near, focal, w, h, handHit = null) {
+  const pt = new Painter(at, w, h, focal, near), H = handFrame(actor);
+  H.origin = actor.hand; pt.gain = exposure(pt, actor);
+  paintHand(pt, H, 'fist', 1, false, true);
+  keepHandSilhouette(handHit, pt.items);
+  pt.flush(ctx, 1);
+}
 // The whole walker. Returns his box on screen, or null when none of him is in view.
-export function drawWalker(ctx, actor, at, scr, near, focal, w, h, alpha) {
+export function drawWalker(ctx, actor, at, scr, near, focal, w, h, alpha, handHit = null) {
   const { u, v, z, sway } = actor, pt = new Painter(at, w, h, focal, near);
   const body = pt.frame([u, v, z], [1, 0, 0], [0, 1, 0], [0, 0, 1]);
   const mid = pt.cam(body, [0, 0, 1]), tall = pt.px(mid, 1.78);
   // Far away a few strokes are enough, and cheap.
   if (tall < 24 && mid[2] > near * 4) return drawTiny(ctx, actor, at, scr, near, focal, w, h, alpha);
   pt.gain = exposure(pt, actor);
+  const H = handFrame(actor); H.origin = actor.hand;
+  const hand = pt.frame(H.origin, H.a, H.b, H.n);
+  if (pt.px(pt.cam(hand, DIVE), .09) > 160) pt.hideBehindHand(hand);
   const B = bodyParts(detailFor(tall));
   for (const p of B.parts) pt.mesh(body, p.m, p.mat, sway, p.bias || 0);
   // The sleeves, cut each frame, as finely as their nearest part needs.
   const local = p => [p[0] - u, p[1] - v, p[2] - z];
-  const H = handFrame(actor); H.origin = actor.hand;
   const R = rightArm(actor), RH = { ...R.H, origin: add([u, v, z], R.H.origin) };
   // Each piece of sleeve is rigid in a frame of its own, so its mesh is cut once per level of
   // detail and only turned into place each frame.
@@ -1239,7 +1396,10 @@ export function drawWalker(ctx, actor, at, scr, near, focal, w, h, alpha) {
   // The hand round his coffee cup, and the one round the lead.
   paintHand(pt, RH, 'cup', -1, false);
   if (globalThis.SCALE_STREET_DETAIL !== false) paintCup(pt, RH);
+  pt.handCover = null;
+  const handStart = pt.items.length;
   paintHand(pt, H, 'fist', 1, false, true);
+  keepHandSilhouette(handHit, pt.items, handStart);
   paintClothes(pt, B, arms, tall);
   if (actor.dog) paintLead(pt, H, collarPoint(actor.dog, actor.dog.time ?? actor.time ?? 0));
   if (!pt.items.length) return null;
